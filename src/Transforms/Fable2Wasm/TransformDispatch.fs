@@ -926,9 +926,11 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         // a generic function of ANOTHER file (`onClick<'msg>` called from the app): the call site knows the type
         // arguments, so it gets its own specialised copy instead of the unresolved (i32-typed) original
         // (library functions are resolved by module-qualified name below; their short names are not unique)
-        // (a function of a file of a referenced PROJECT is also known by its file's name, but is specialised like any other)
+        // (a function of a file of a referenced PROJECT or of a PACKAGE is also known by its file's name, but is specialised like any other:
+        // a generic module value such as `Cmd.none` is a global, and only its specialisation is something a call can name)
         let isLibraryFunc =
             isCoreLibraryPath ctx importInfo.Path
+            && not (isPackageFile ctx.Compiler (resolveImportPath ctx importInfo.Path))
             && Map.containsKey (System.IO.Path.GetFileNameWithoutExtension importInfo.Path, selector) ctx.KnownFuncsByPath
         // a member or constructor of a generic CLASS (`Queue$1__Enqueue_…`, `Queue$1_$ctor`) is instantiated even when it
         // lives in the core library: its name is the class's, there is no plain-name collision to fear

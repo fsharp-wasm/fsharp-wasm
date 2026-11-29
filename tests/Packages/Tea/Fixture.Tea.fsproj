@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A library packed like FSharp.Graphics.Tea: a generic union and a generic module value (`Cmd.none`). Its file lands in the program's `fable_modules/`, and
+       a call of its generic function has to be specialised there as it is for a file of a referenced project; it was taken for a function of the core library
+       and called unspecialised, as a function that does not exist (`$Cmd_Cmd_none`, tests/Packages, 2026-11-29). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PackageId>Fixture.Tea</PackageId>
+    <Version>1.0.0</Version>
+    <Description>A package with a generic module value, for the test of how a program uses one (tests/Packages).</Description>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Tea.fs" />
+    <Content Include="*.fsproj;**/*.fs" Exclude="obj/**;bin/**" Pack="true" PackagePath="fable/" />
+  </ItemGroup>
+</Project>

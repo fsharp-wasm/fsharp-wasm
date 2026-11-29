@@ -13,12 +13,14 @@ dotnet build "$ROOT/tools/FSharp.Wasm.Cli" -c Release --nologo -v q > /dev/null
 CLI="$ROOT/tools/FSharp.Wasm.Cli/bin/Release/net10.0/fsharp-wasm.dll"
 
 DIR="$(mktemp -d)"; trap 'rm -rf "$DIR"' EXIT
-mkdir "$DIR/feed" "$DIR/app" "$DIR/app2"
+mkdir "$DIR/feed" "$DIR/app" "$DIR/app2" "$DIR/app3"
 cp -r "$HERE/Pkg" "$DIR/pkg"
 cp -r "$HERE/Cache" "$DIR/cache"
+cp -r "$HERE/Tea" "$DIR/tea"
 echo "==> Packing the fixtures..."
 dotnet pack "$DIR/pkg" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
 dotnet pack "$DIR/cache" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
+dotnet pack "$DIR/tea" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
 # the base library as a package, from the checkout of it that this repository carries (a version of its own, so that no released package is what is tested)
 dotnet pack "$ROOT/core/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release -p:Version=0.0.1-fixture -o "$DIR/feed" --nologo -v q > /dev/null
 
@@ -45,3 +47,13 @@ echo "==> Compiling the program that uses the package that uses Dictionary..."
 dotnet "$CLI" . --outDir out --noCache
 if command -v wasm-tools >/dev/null; then wasm-tools validate out/consumer2.wasm --features gc; fi
 node "$HERE/check-cache.mjs" out/consumer2.wasm
+
+# the third program: a package with a generic module value (`Cmd.none`), the shape of the Elmish library of the graphics stack.  The file is under the program's
+# `fable_modules/`, and a call of its generic function is specialised there as it is for a file of a referenced project.
+cp "$HERE/Consumer3/consumer3.fs" "$HERE/Consumer3/Consumer3.fsproj" "$DIR/app3/"
+cp "$DIR/app/nuget.config" "$DIR/app3/"
+cd "$DIR/app3"
+echo "==> Compiling the program that uses the package with a generic module value..."
+dotnet "$CLI" . --outDir out --noCache
+if command -v wasm-tools >/dev/null; then wasm-tools validate out/consumer3.wasm --features gc; fi
+node "$HERE/check-tea.mjs" out/consumer3.wasm
