@@ -13,16 +13,20 @@ dotnet build "$ROOT/tools/FSharp.Wasm.Cli" -c Release --nologo -v q > /dev/null
 CLI="$ROOT/tools/FSharp.Wasm.Cli/bin/Release/net10.0/fsharp-wasm.dll"
 
 DIR="$(mktemp -d)"; trap 'rm -rf "$DIR"' EXIT
-mkdir "$DIR/feed" "$DIR/app" "$DIR/app2" "$DIR/app3"
+mkdir "$DIR/feed" "$DIR/app" "$DIR/app2" "$DIR/app3" "$DIR/app4"
 cp -r "$HERE/Pkg" "$DIR/pkg"
 cp -r "$HERE/Cache" "$DIR/cache"
 cp -r "$HERE/Tea" "$DIR/tea"
+cp -r "$HERE/Top" "$DIR/top"
 echo "==> Packing the fixtures..."
 dotnet pack "$DIR/pkg" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
 dotnet pack "$DIR/cache" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
 dotnet pack "$DIR/tea" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
 # the base library as a package, from the checkout of it that this repository carries (a version of its own, so that no released package is what is tested)
 dotnet pack "$ROOT/core/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release -p:Version=0.0.1-fixture -o "$DIR/feed" --nologo -v q > /dev/null
+# the same sources once more, as a library that names the base library as its dependency (restored from the feed that was just made)
+dotnet pack "$DIR/cache" -c Release -p:WithCoreDependency=true -p:PackageId=Fixture.CacheDep -p:RestoreAdditionalProjectSources="$DIR/feed" -o "$DIR/feed" --nologo -v q > /dev/null
+dotnet pack "$DIR/top" -c Release -p:RestoreAdditionalProjectSources="$DIR/feed" -o "$DIR/feed" --nologo -v q > /dev/null
 
 cp "$HERE/Consumer/consumer.fs" "$HERE/Consumer/Consumer.fsproj" "$DIR/app/"
 cat > "$DIR/app/nuget.config" <<XML
@@ -57,3 +61,14 @@ echo "==> Compiling the program that uses the package with a generic module valu
 dotnet "$CLI" . --outDir out --noCache
 if command -v wasm-tools >/dev/null; then wasm-tools validate out/consumer3.wasm --features gc; fi
 node "$HERE/check-tea.mjs" out/consumer3.wasm
+
+# the fourth program: it references only a library two hops above the base library (Fixture.Top, which uses Fixture.CacheDep, which names the base library as its
+# dependency), with no PackageReference to the base library of its own.  The sources of the base library reach it through buildTransitive/ of its package (the build
+# assets of a dependency stop at the first hop), and come first.
+cp "$HERE/Consumer4/consumer4.fs" "$HERE/Consumer4/Consumer4.fsproj" "$DIR/app4/"
+cp "$DIR/app/nuget.config" "$DIR/app4/"
+cd "$DIR/app4"
+echo "==> Compiling the program that has the base library only through a library two hops above it..."
+dotnet "$CLI" . --outDir out --noCache
+if command -v wasm-tools >/dev/null; then wasm-tools validate out/consumer4.wasm --features gc; fi
+node "$HERE/check-cache.mjs" out/consumer4.wasm

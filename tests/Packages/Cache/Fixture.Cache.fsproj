@@ -11,6 +11,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Cache.fs" />
+    <!-- Packed a second time, as Fixture.CacheDep (run.sh): the shape of FSharp.Graphics.Primitives, which names the base library as its dependency so that a program that
+         references only the library gets its sources (the props file of the base library, in buildTransitive/).  Its dll stays out of the compile (ExcludeAssets): under
+         .NET the BCL's Dictionary is the one. -->
+    <PackageReference Include="FSharp.Wasm.Core" Version="0.0.1-fixture" PrivateAssets="none" ExcludeAssets="compile;runtime" Condition="'$(WithCoreDependency)' == 'true'" />
     <Content Include="*.fsproj;**/*.fs" Exclude="obj/**;bin/**" Pack="true" PackagePath="fable/" />
   </ItemGroup>
 </Project>
