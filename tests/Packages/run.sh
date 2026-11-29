@@ -13,10 +13,14 @@ dotnet build "$ROOT/tools/FSharp.Wasm.Cli" -c Release --nologo -v q > /dev/null
 CLI="$ROOT/tools/FSharp.Wasm.Cli/bin/Release/net10.0/fsharp-wasm.dll"
 
 DIR="$(mktemp -d)"; trap 'rm -rf "$DIR"' EXIT
-mkdir "$DIR/feed" "$DIR/app"
+mkdir "$DIR/feed" "$DIR/app" "$DIR/app2"
 cp -r "$HERE/Pkg" "$DIR/pkg"
-echo "==> Packing the fixture..."
+cp -r "$HERE/Cache" "$DIR/cache"
+echo "==> Packing the fixtures..."
 dotnet pack "$DIR/pkg" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
+dotnet pack "$DIR/cache" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
+# the base library as a package, from the checkout of it that this repository carries (a version of its own, so that no released package is what is tested)
+dotnet pack "$ROOT/core/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release -p:Version=0.0.1-fixture -o "$DIR/feed" --nologo -v q > /dev/null
 
 cp "$HERE/Consumer/consumer.fs" "$HERE/Consumer/Consumer.fsproj" "$DIR/app/"
 cat > "$DIR/app/nuget.config" <<XML
@@ -31,3 +35,13 @@ dotnet "$CLI" . --outDir out --noCache
 ls out/fable_modules/Fixture.Pkg.1.0.0/Numbers.fs > /dev/null   # the layout this test is about: the package's sources inside the program's folder
 if command -v wasm-tools >/dev/null; then wasm-tools validate out/consumer.wasm --features gc; fi
 node "$HERE/check.mjs" out/consumer.wasm
+
+# the second program: the base library by its package, and a package whose sources use Dictionary and Queue but do not name the library as a dependency.
+# The base library's sources have to be compiled first, wherever the program's props file puts them in the list.
+cp "$HERE/Consumer2/consumer2.fs" "$HERE/Consumer2/Consumer2.fsproj" "$DIR/app2/"
+cp "$DIR/app/nuget.config" "$DIR/app2/"
+cd "$DIR/app2"
+echo "==> Compiling the program that uses the package that uses Dictionary..."
+dotnet "$CLI" . --outDir out --noCache
+if command -v wasm-tools >/dev/null; then wasm-tools validate out/consumer2.wasm --features gc; fi
+node "$HERE/check-cache.mjs" out/consumer2.wasm

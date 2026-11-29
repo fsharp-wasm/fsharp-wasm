@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A library packed like the graphics libraries of the platform: it uses the BCL's Dictionary and Queue (the shape cache of FSharp.Graphics.Primitives) and
+       its nuspec does NOT name FSharp.Wasm.Core as a dependency. A program that uses it brings the base library itself, and the base library's sources have
+       to come before this package's, or `Dictionary` is checked against the BCL and the program does not compile (tests/Packages, 2026-11-29). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PackageId>Fixture.Cache</PackageId>
+    <Version>1.0.0</Version>
+    <Description>A package whose sources use Dictionary and Queue, for the test of how a program uses one (tests/Packages).</Description>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Cache.fs" />
+    <Content Include="*.fsproj;**/*.fs" Exclude="obj/**;bin/**" Pack="true" PackagePath="fable/" />
+  </ItemGroup>
+</Project>
