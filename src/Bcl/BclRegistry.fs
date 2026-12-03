@@ -89,6 +89,7 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$strCompare",        StringHelpers.makeStrCompareHelper
         "$strSplit",          StringHelpers.makeStrSplitHelper strArrTypeIdx
         "$strToChars",        StringHelpers.makeStrToCharsHelper charArrTypeIdx
+        "$strFromChars",      StringHelpers.makeStrFromCharsHelper charArrTypeIdx
         "$strJoin",           StringHelpers.makeStrJoinHelper  strArrTypeIdx
         "$strRepeat",         StringHelpers.makeStrRepeatHelper
         "$int64ToStr",        StringHelpers.makeInt64ToStrHelper

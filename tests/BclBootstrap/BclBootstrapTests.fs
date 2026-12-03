@@ -56,3 +56,28 @@ let testDiscriminateExcType () : int =
     | :? ArgumentException     -> 2
     | :? Exception             -> 3
     | _                        -> -1
+
+// ── a catch-all arm after a specific one reads the message of whatever was thrown ──
+// `| e -> e.Message` binds the caught value (an anyref) to a name that is declared `System.Exception`; what `failwith` throws must be the library's
+// class too, or the cast to it fails where the program catches what the library threw.
+exception NamedFault of string
+
+let thrownBy (n: int) : int =
+    match n with
+    | 1 -> raise (NamedFault "named")
+    | 2 -> failwith "plain"
+    | 3 -> raise (InvalidOperationException("op"))
+    | _ -> n
+
+let messageOf (n: int) : string =
+    try
+        string (thrownBy n)
+    with
+    | NamedFault m -> "F:" + m
+    | e -> e.Message
+
+let testCatchAllMessage () : int =
+    (if messageOf 1 = "F:named" then 1 else 0)
+    + (if messageOf 2 = "plain" then 10 else 0)
+    + (if messageOf 3 = "op" then 100 else 0)
+    + (if messageOf 4 = "4" then 1000 else 0)

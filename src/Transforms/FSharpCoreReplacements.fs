@@ -154,7 +154,10 @@ let tryHandleException (ctx: Ctx) (selector: string) (wArgs: WExpr list) (ty: WT
     match exnFullName with
     | None -> None
     | Some fullName ->
-        let typeIdx = getOrAddExnType ctx fullName
+        // A program that has the base library (`Exception.fs`) has these as classes, and `failwith` and `Exception(msg)` make that struct: a handler
+        // that reads `e.Message` of whatever was thrown then reads one layout.  A second struct of the same shape would be another type, and the
+        // cast to the class would fail where the program catches what the library threw.
+        let typeIdx = Map.tryFind fullName ctx.TypeRegistry |> Option.defaultWith (fun () -> getOrAddExnType ctx fullName)
         // Argument normalisation: exception constructors may receive a message
         // string, no args (parameterless), or additional args.  Normalise to
         // always produce a struct with exactly one field: message.
@@ -162,7 +165,12 @@ let tryHandleException (ctx: Ctx) (selector: string) (wArgs: WExpr list) (ty: WT
             match wArgs with
             | []        -> WExpr.ArrayNewFixed(StringTypeIdx, [], WType.Ref(StringTypeIdx, false)) // ""
             | msg :: _  -> msg   // first arg is always the message
-        Some(structNew typeIdx [msgArg] (WType.Ref(typeIdx, false)))
+        // the fields after the message (an ArgumentException's parameter name) start empty
+        let rest =
+            match ctx.TypeDefs.[typeIdx].Def with
+            | WTypeDef.Struct(_ :: fields, _) -> fields |> List.map (fun f -> makeNumericZero f.Type)
+            | _ -> []
+        Some(structNew typeIdx (msgArg :: rest) (WType.Ref(typeIdx, false)))
 
 // ─────────────────────────────────────────────────────────────────
 // Main dispatcher for FSharp.Core imports

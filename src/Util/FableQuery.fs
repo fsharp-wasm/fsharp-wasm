@@ -36,7 +36,7 @@ let private etaExpand (arity: int) (f: Expr) : (Ident list * Expr) option =
         idents, CurriedApply(f, idents |> List.map IdentExpr, resultOf f.Type arity, None))
 
 /// A constant, an immutable identifier or a plain field of one: evaluated again inside a lambda it gives the same value at no cost.
-let rec private isAtomicValue (e: Expr) : bool =
+let rec isAtomicValue (e: Expr) : bool =
     match e with
     // a field of an atom that is neither mutable nor computed (`n.Variant` of a record)
     | Get(target, GetKind.FieldGet fi, _, _) -> not fi.CanHaveSideEffects && isAtomicValue target
@@ -64,6 +64,43 @@ let private binaryShape (f: Expr) =
     | Lambda(a1, Lambda(a2, body, _), _)
     | Delegate([a1; a2], body, _, _)
     | Lambda(a1, Delegate([a2], body, _, _), _) -> Some([ a1; a2 ], body)
+    | _ -> None
+
+/// A function that is not written as a lambda and cannot be seen as one: the result of a call (`makeAdder 3`), a conditional (`if c then f else g`),
+/// a field, or a partial application whose bound argument is computed (`same rest.Head`, which throws on an empty list where it is applied,
+/// so it may not move into the lambda).  An atom, an import and a lambda are not opaque, and neither is a lambda behind atomic lets.
+let rec isOpaqueFunction (e: Expr) : bool =
+    let isFunction = match e.Type with LambdaType _ | DelegateType _ -> true | _ -> false
+    isFunction
+    && (match e with
+        | Lambda _ | Delegate _ | Import _ -> false
+        | IdentExpr i -> i.IsMutable
+        | Let(_, value, inner) when isAtomicValue value -> isOpaqueFunction inner
+        | _ -> true)
+
+/// A call of a module function (an import, or an instance method such as the `every` that `Array.forall` becomes, on a receiver that is an atom)
+/// with an opaque function argument, as the same call under a binding of that argument:
+/// `List.forall (same rest.Head) rest` is `let fn = same rest.Head in List.forall fn rest`.  What the handlers of the
+/// list, array and seq functions look for is a lambda; they eta-expand an atom, and `fn` is one.  The argument is
+/// evaluated once, before the call, as F# evaluates it, so it is bound only where nothing in front of it can have an
+/// effect: the arguments before it are atoms.  One argument per step; the bound call, compiled in turn, takes the next.
+let tryBindOpaqueFunctionArg (fresh: unit -> string) (call: Expr) : Expr option =
+    match call with
+    | Call(callee, info, typ, range)
+        when info.ThisArg.IsNone
+             && (match callee with
+                 | Import _ -> true
+                 | Get(receiver, GetKind.FieldGet _, _, _) -> isAtomicValue receiver
+                 | _ -> false) ->
+        let rec split before args =
+            match args with
+            | a :: after when isOpaqueFunction a -> Some(List.rev before, a, after)
+            | a :: after when isAtomicValue a -> split (a :: before) after
+            | _ -> None
+        split [] info.Args
+        |> Option.map (fun (before, f, after) ->
+            let fn = { Name = fresh (); Type = f.Type; IsMutable = false; IsThisArgument = false; IsCompilerGenerated = true; IsInlineIfLambda = false; Range = None }
+            Let(fn, f, Call(callee, { info with Args = before @ IdentExpr fn :: after }, typ, range)))
     | _ -> None
 
 /// Single-arg lambda or single-element delegate (or a function value, eta-expanded).

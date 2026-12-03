@@ -588,6 +588,31 @@ let makeStrToCharsHelper (arrTypeIdx: int) () : WFuncDecl =
                 arrGet
             ]))))
 
+/// Runtime helper: $strFromChars(chars, start, len) → the string of `len` characters of the array from `start` — what `String(chars)` and `String(chars, start, len)` give.
+/// A negative `len` means to the end of the array (the one-argument form).  arrTypeIdx must be the WasmGC array type for (array (mut i32)).
+let makeStrFromCharsHelper (arrTypeIdx: int) () : WFuncDecl =
+    let strRef   = WType.Ref(StringTypeIdx, false)
+    let arrRef   = WType.Ref(arrTypeIdx, false)
+    let i32      = WType.I32
+    let srcGet   = localGet "$sfc_src"   arrRef
+    let startGet = localGet "$sfc_start" i32
+    let lenGet   = localGet "$sfc_len"   i32
+    let nGet     = localGet "$sfc_n"     i32
+    let iGet     = localGet "$sfc_i"     i32
+    let resGet   = localGet "$sfc_res"   strRef
+    makeFunc "$strFromChars" [("$sfc_src", arrRef); ("$sfc_start", i32); ("$sfc_len", i32)] strRef (
+        WExpr.Let("$sfc_n", wasmIf (ltS lenGet (i32Const 0)) (sub (arrayLen srcGet) startGet) lenGet,
+        WExpr.Let("$sfc_res", arrayNew StringTypeIdx nGet (i32Const 0) strRef,
+        WExpr.LetMut("$sfc_i", i32Const 0,
+            sequence [
+                whileLoop "$sfc_loop" (ltS iGet nGet)
+                    (sequence [
+                        arraySet resGet iGet (arrayGet srcGet (add startGet iGet) i32)
+                        localSet "$sfc_i" (add iGet (i32Const 1))
+                    ])
+                resGet
+            ]))))
+
 /// Runtime helper: $strJoin(sep, arr) → join array of strings with separator.
 /// arrTypeIdx must be the WasmGC array type for (array (ref $WasmStr)).
 let makeStrJoinHelper (arrTypeIdx: int) () : WFuncDecl =

@@ -38,9 +38,15 @@ let buildClassCtor
         : WFuncDecl =
     let typeIdx = match instTy with WType.Ref(i, _) -> i | _ -> 0
     let fieldDefs = match ctx.TypeDefs.[typeIdx].Def with WTypeDef.Struct(fs, _) -> fs | _ -> []
+    // Fable renames a parameter that shadows another name of the module (`label` → `label_1`); the field it is kept in still has the plain name
+    let isRenamedParam (field: string) (param: string) =
+        param.Length > field.Length + 1 && param.StartsWith(field + "_") && param.Substring(field.Length + 1) |> Seq.forall System.Char.IsDigit
     let fieldValues =
         fieldDefs |> List.map (fun fd ->
-            match ctorParams |> List.tryFind (fun (n, _) -> n = fd.Name) with
+            let param =
+                ctorParams |> List.tryFind (fun (n, _) -> n = fd.Name)
+                |> Option.orElse (ctorParams |> List.tryFind (fun (n, _) -> isRenamedParam fd.Name n && not (fieldDefs |> List.exists (fun f -> f.Name = n))))
+            match param with
             | Some(n, t) -> WExpr.LocalGet(n, t)
             | None ->
                 match fd.Type with
@@ -387,6 +393,44 @@ let private recordDefault (ctx: Ctx) (typ: Type) (fields: WExpr list) : WExpr =
         else WExpr.StructNew(idx, fields, WType.Ref(idx, false))
     | _ -> WExpr.Nop
 
+/// `s.IndexOf` / `LastIndexOf` (from an index, optionally), `StartsWith`, `EndsWith` of a text: one place for the arguments of every form, whether the frontend
+/// emitted them as an instance call on the string or as `String.indexOf` with a StringComparison.
+let private searchString (ctx: Ctx) (op: string) (wStr: WExpr) (needle: WExpr) (fromIdx: WExpr option) : WExpr option =
+    let strT = WType.Ref(StringTypeIdx, false)
+    let call helper (a: WExpr) (b: WExpr) = WExpr.Call(ctx.UseHelper helper, [ a; b ], WType.I32)
+    match op, fromIdx with
+    | "indexOf", None -> Some(call "$strIndexOf" wStr needle)
+    // from an index: search the rest, then add the index back to a hit
+    | "indexOf", Some from ->
+        let rest = WExpr.Call(ctx.UseHelper "$strSubstring", [ wStr; from; WExpr.Binary(WBinaryOp.Sub, arrayLen wStr, from, WType.I32) ], strT)
+        let found = "$iofi_tmp"
+        Some(WExpr.Let(found, call "$strIndexOf" rest needle,
+                WExpr.If(WExpr.Compare(WCompareOp.GeS, WExpr.LocalGet(found, WType.I32), i32Zero),
+                         WExpr.Binary(WBinaryOp.Add, WExpr.LocalGet(found, WType.I32), from, WType.I32), i32Const -1, WType.I32)))
+    | "lastIndexOf", None -> Some(call "$strLastIndexOf" wStr needle)
+    // from an index: search the prefix up to and including it
+    | "lastIndexOf", Some from ->
+        let prefix = WExpr.Call(ctx.UseHelper "$strSubstring", [ wStr; i32Zero; WExpr.Binary(WBinaryOp.Add, from, i32One, WType.I32) ], strT)
+        Some(call "$strLastIndexOf" prefix needle)
+    | "startsWith", None -> Some(WExpr.Compare(WCompareOp.Eq, call "$strIndexOf" wStr needle, i32Zero))
+    | "endsWith", None ->
+        // pos >= 0 && (the suffix is empty || its LAST occurrence is at pos): the first one is not at the end when the suffix also occurs earlier
+        // ("6000".EndsWith "0" is true although "0" first occurs at 1)
+        let pos = WExpr.Binary(WBinaryOp.Sub, arrayLen wStr, arrayLen needle, WType.I32)
+        let posOk = WExpr.Compare(WCompareOp.GeS, pos, i32Zero)
+        let atEnd = WExpr.Compare(WCompareOp.Eq, call "$strLastIndexOf" wStr needle, pos)
+        let empty = WExpr.Compare(WCompareOp.Eq, arrayLen needle, i32Zero)
+        Some(WExpr.Binary(WBinaryOp.And, posOk, WExpr.Binary(WBinaryOp.Or, empty, atEnd, WType.I32), WType.I32))
+    | _ -> None
+
+/// Whether an argument of a String call is a `StringComparison` (a constant, or whatever expression computes one): its position among the arguments.
+let private stringComparisonArg (args: Fable.Expr list) : int option =
+    args
+    |> List.tryFindIndex (fun a ->
+        match a.Type with
+        | Fable.Type.Number(_, NumberInfo.IsEnum e) -> e.FullName = "System.StringComparison"
+        | _ -> false)
+
 let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) (wArgs: WExpr list) : WExpr =
     if isRecordConstructorCall ctx importInfo.Selector info typ then recordDefault ctx typ wArgs else
     let ty = mapTypeKnown ctx typ
@@ -628,24 +672,24 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // String char access: String.getCharAtIndex(str, idx) → array.get $WasmStr
     | "getCharAtIndex", [str; idx], _ ->
         WExpr.ArrayGet(str, idx, WType.I32)
-    // String.indexOf(str, needle) → $strIndexOf
-    // String
-    | "indexOf", [str; needle], WType.I32 ->
-        WExpr.Call(ctx.UseHelper("$strIndexOf"), [str; needle], WType.I32)
-    // String.startsWith(str, prefix) → $strIndexOf == 0
-    | "startsWith", [str; prefix], _ ->
-        WExpr.Compare(WCompareOp.Eq, WExpr.Call(ctx.UseHelper("$strIndexOf"), [str; prefix], WType.I32), i32Zero)
-    // String.endsWith(str, suffix) → check at (len(str) - len(suffix))
-    | "endsWith", [str; suffix], _ ->
-        let strLen  = arrayLen str
-        let sufLen  = arrayLen suffix
-        let pos     = WExpr.Binary(WBinaryOp.Sub, strLen, sufLen, WType.I32)
-        // pos >= 0 && ($strLastIndexOf(str, suffix) == pos || suffix is empty).  The LAST occurrence: the first one is not at the end
-        // when the suffix also occurs earlier ("6000".EndsWith "0" is true although "0" first occurs at 1).
-        let posOk   = WExpr.Compare(WCompareOp.GeS, pos, i32Zero)
-        let atEnd   = WExpr.Compare(WCompareOp.Eq, WExpr.Call(ctx.UseHelper("$strLastIndexOf"), [str; suffix], WType.I32), pos)
-        let empty   = WExpr.Compare(WCompareOp.Eq, sufLen, i32Zero)
-        WExpr.Binary(WBinaryOp.And, posOk, WExpr.Binary(WBinaryOp.Or, empty, atEnd, WType.I32), WType.I32)
+    // s.IndexOf / LastIndexOf / StartsWith / EndsWith (text, StringComparison [, start]): Fable passes (this, text, comparison [, start]) — the comparison
+    // before the start index.  Strings are compared by code unit here, so Ordinal and the culture comparisons are one.  The comparison is a constant most of
+    // the time but may be any expression, so it is read at run time: StringComparison is 0 CurrentCulture, 1 CurrentCultureIgnoreCase, 2 InvariantCulture,
+    // 3 InvariantCultureIgnoreCase, 4 Ordinal, 5 OrdinalIgnoreCase — the ones that ignore case are the odd ones, and compare lowercased copies.
+    | ("indexOf" | "lastIndexOf" | "startsWith" | "endsWith" as op), (str :: needle :: comparison :: rest), _
+        when wArgs.Length = info.Args.Length + 1 && stringComparisonArg info.Args = Some 1 ->
+        let strT = WType.Ref(StringTypeIdx, false)
+        wasm {
+            let! s = str
+            let! n = needle
+            let! c = comparison
+            let ignoreCase = WExpr.Binary(WBinaryOp.And, c, i32One, WType.I32)
+            let fold (e: WExpr) = WExpr.If(ignoreCase, WExpr.Call(ctx.UseHelper "$strToLower", [ e ], strT), e, strT)
+            return searchString ctx op (fold s) (fold n) (List.tryHead rest) |> Option.defaultValue WExpr.Nop
+        }
+    // String.indexOf(str, needle) → $strIndexOf, startsWith, endsWith
+    | ("indexOf" | "startsWith" | "endsWith" as op), [str; needle], _ when (op <> "indexOf" || ty = WType.I32) && (searchString ctx op str needle None).IsSome ->
+        (searchString ctx op str needle None).Value
     // String.substring(str, start, len) → $strSubstring
     | "substring", [str; start; len], _ ->
         WExpr.Call(ctx.UseHelper("$strSubstring"), [str; start; len], WType.Ref(StringTypeIdx, false))
@@ -1289,35 +1333,9 @@ let private transformCallCore
                     if needsString && a.Type = Fable.Type.Char then charToString w else w)
             let strRef = WType.Ref(StringTypeIdx, false)
             match fi.Name, mArgs with
-            | "indexOf", [needle] ->
-                WExpr.Call(ctx.UseHelper("$strIndexOf"), [wStr; needle], WType.I32)
-            | "indexOf", [needle; fromIdx] ->
-                // For indexOf with fromIndex: search in substring from fromIdx
-                let subLen = WExpr.Binary(WBinaryOp.Sub, arrayLen wStr, fromIdx, WType.I32)
-                let sub = WExpr.Call(ctx.UseHelper("$strSubstring"), [wStr; fromIdx; subLen], WType.Ref(StringTypeIdx, false))
-                let found = WExpr.Call(ctx.UseHelper("$strIndexOf"), [sub; needle], WType.I32)
-                // if found >= 0, add fromIdx back; else keep -1
-                let tmp = "$iofi_tmp"
-                WExpr.Let(tmp, found,
-                    WExpr.If(
-                        WExpr.Compare(WCompareOp.GeS, WExpr.LocalGet(tmp, WType.I32), i32Zero),
-                        WExpr.Binary(WBinaryOp.Add, WExpr.LocalGet(tmp, WType.I32), fromIdx, WType.I32),
-                        i32Const -1, WType.I32))
-            | "lastIndexOf", [needle] ->
-                WExpr.Call(ctx.UseHelper("$strLastIndexOf"), [wStr; needle], WType.I32)
-            | "lastIndexOf", [needle; fromIdx] ->
-                // For lastIndexOf with fromIndex: search in prefix up to fromIdx+1
-                let clamped = WExpr.Call(ctx.UseHelper("$strSubstring"), [wStr; i32Zero; WExpr.Binary(WBinaryOp.Add, fromIdx, i32One, WType.I32)], WType.Ref(StringTypeIdx, false))
-                WExpr.Call(ctx.UseHelper("$strLastIndexOf"), [clamped; needle], WType.I32)
-            | "startsWith", [prefix] ->
-                WExpr.Compare(WCompareOp.Eq, WExpr.Call(ctx.UseHelper("$strIndexOf"), [wStr; prefix], WType.I32), i32Zero)
-            | "endsWith", [suffix] ->
-                // the last occurrence must be at the end (see the module-level `endsWith` above)
-                let pos = WExpr.Binary(WBinaryOp.Sub, arrayLen wStr, arrayLen suffix, WType.I32)
-                let posOk = WExpr.Compare(WCompareOp.GeS, pos, i32Zero)
-                let atEnd = WExpr.Compare(WCompareOp.Eq, WExpr.Call(ctx.UseHelper("$strLastIndexOf"), [wStr; suffix], WType.I32), pos)
-                let empty = WExpr.Compare(WCompareOp.Eq, arrayLen suffix, i32Zero)
-                WExpr.Binary(WBinaryOp.And, posOk, WExpr.Binary(WBinaryOp.Or, empty, atEnd, WType.I32), WType.I32)
+            | ("indexOf" | "lastIndexOf" | "startsWith" | "endsWith" as op), (needle :: rest)
+                when rest.Length <= 1 && (op = "indexOf" || op = "lastIndexOf" || rest.IsEmpty) ->
+                (searchString ctx op wStr needle (List.tryHead rest)).Value
             | "substring", [start] ->
                 let len = WExpr.Binary(WBinaryOp.Sub, arrayLen wStr, start, WType.I32)
                 WExpr.Call(ctx.UseHelper("$strSubstring"), [wStr; start; len], strRef)
@@ -1410,8 +1428,13 @@ let private transformCallCore
 /// Entry point for every Fable call.  A seq pipeline that is consumed eagerly (`[ for … ]`, `[a .. b]`, `Seq.toArray …`)
 /// is fused into loops BEFORE its lazy, closure-based arguments are compiled; everything else takes the normal route.
 let transformCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (callee: Expr) (info: CallInfo) (typ: Type) : WExpr =
+    let call = Call(callee, info, typ, None)
+    // a function argument that is neither a lambda nor a name is bound first, so that the handlers below, which look for a lambda, find a name
+    match WasmGc.Util.FableQuery.tryBindOpaqueFunctionArg (fun () -> (LabelGen "fn").Tmp.TrimStart '$') call with
+    | Some bound -> eval ctx bound
+    | None ->
     match callee with
-    | Import _ when info.ThisArg.IsNone -> trySeqFusionInline eval ctx (Call(callee, info, typ, None))
+    | Import _ when info.ThisArg.IsNone -> trySeqFusionInline eval ctx call
     // `ResizeArray<T>(source)` with a source that is not a literal (a variable, a call, another ResizeArray): the frontend emits the JS `Array.from(source)`.  It is what the
     // `NewArray ArrayFrom` node already is (a copy of a list, seq, array or ResizeArray), so it is compiled as that, and the source is compiled once.
     | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Array" }, GetKind.FieldGet fi, _, _) when fi.Name = "from" && info.ThisArg.IsNone ->

@@ -127,6 +127,17 @@ let private lambdaInstantiation (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (b
         else { ctx with TypeSubst = fresh |> Map.fold (fun m name t -> Map.add name (mapTypeKnown ctx t) m) ctx.TypeSubst }
     | _ -> ctx
 
+/// The index of the field `name` in the struct of the declared type `typeIdx`.  A subtype repeats the fields of its parent first, so its own fields
+/// start after them: counted in the parent's struct, because the parent entity's F# fields leave out what a library class keeps in its constructor
+/// (`System.Exception`'s message), and an exception of the program, a subtype of it, has its payload after that.
+let private structFieldIndex (ctx: Ctx) (typeIdx: int) (ent: Fable.Entity) (name: string) : int =
+    let parentFieldCount =
+        match ctx.TypeDefs.[typeIdx].Def with
+        | WTypeDef.Struct(_, Some parentIdx) ->
+            (match ctx.TypeDefs.[parentIdx].Def with WTypeDef.Struct(fields, _) -> fields.Length | _ -> 0)
+        | _ -> 0
+    parentFieldCount + (ent.FSharpFields |> Seq.tryFindIndex (fun f -> f.Name = name) |> Option.defaultValue 0)
+
 let rec transformExpr (ctx: Ctx) (expr: Fable.Expr) : WExpr =
     let result = transformExprCore ctx expr
     match result, expr.Type with
@@ -146,6 +157,17 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
                 | _ -> false) ->
         match info.CallInfo.Args with
         | [ arg ] -> (NumericCasts.integerCast info.Macro (transformExpr ctx arg)).Value
+        | _ -> WExpr.Nop
+    // ── Emit: `String(chars)` and `String(chars, start, count)` — Fable's JS replacement is chars.join('') (.substr(start, count)) ──
+    | Fable.Expr.Emit(info, _, _)
+          when (info.Macro = "$0.join('')" || info.Macro = "$0.join('').substr($1, $2)")
+               && (match info.CallInfo.Args with
+                   | [ a ] | [ a; _; _ ] -> (match a.Type with Fable.Type.Array(Fable.Type.Char, _) -> true | _ -> false)
+                   | _ -> false) ->
+        let strRef = WType.Ref(StringTypeIdx, false)
+        match info.CallInfo.Args |> List.map (transformExpr ctx) with
+        | [ chars ] -> WExpr.Call(ctx.UseHelper "$strFromChars", [ chars; i32Const 0; i32Const -1 ], strRef)
+        | [ chars; start; count ] -> WExpr.Call(ctx.UseHelper "$strFromChars", [ chars; start; count ], strRef)
         | _ -> WExpr.Nop
     // ── Emit: ResizeArray.Add(x) emits "void ($0)" wrapping a .push() InstanceCall ──
     | Fable.Expr.Emit(info, _, _)
@@ -330,15 +352,11 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
             match _expr.Type with
             | Fable.Type.DeclaredType(entRef, _) ->
                 match declaredStructIdx ctx _expr.Type with
-                | Some _ ->
+                | Some typeIdx ->
                     let wObj = transformExpr ctx _expr
                     let wVal = transformExpr ctx value
                     let ent = ctx.Compiler.GetEntity(entRef)
-                    let fieldIdx =
-                        ent.FSharpFields
-                        |> Seq.tryFindIndex (fun f -> f.Name = fieldName)
-                        |> Option.defaultValue 0
-                    WExpr.StructSet(wObj, fieldIdx, wVal)
+                    WExpr.StructSet(wObj, structFieldIndex ctx typeIdx ent fieldName, wVal)
                 | None -> WExpr.Nop
             | _ -> WExpr.Nop
         // FSharpRef.set_Value → ExprSet(StringConst "contents")
@@ -468,19 +486,7 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
             match declaredStructIdx ctx expr.Type with
             | Some typeIdx ->
                 let ent = ctx.Compiler.GetEntity(entRef)
-                // For inherited types, parent fields come first in the struct layout
-                let parentFieldCount =
-                    match ent.BaseType with
-                    | Some baseT when baseT.Entity.FullName <> "System.Object" ->
-                        // Count parent's fields
-                        let parentEnt = ctx.Compiler.GetEntity(baseT.Entity)
-                        parentEnt.FSharpFields.Length
-                    | _ -> 0
-                let ownFieldIdx =
-                    ent.FSharpFields
-                    |> Seq.tryFindIndex (fun f -> f.Name = fieldInfo.Name)
-                    |> Option.defaultValue 0
-                let fieldIdx = parentFieldCount + ownFieldIdx
+                let fieldIdx = structFieldIndex ctx typeIdx ent fieldInfo.Name
                 // Cast if the object is typed as anyref/eqref (e.g., a catch variable) —
                 // struct.get requires the concrete ref type on the stack.
                 let targetRefTy = WType.Ref(typeIdx, false)
@@ -589,9 +595,18 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
 
     | Fable.Expr.DecisionTreeSuccess(targetIdx, boundValues, typ) ->
         // This should be handled within transformDecisionTree
-        let wArgs = boundValues |> List.map (transformExpr ctx)
+        let label = $"$target_{!ctx.TargetBase + targetIdx}"
+        let paramTypes = match ctx.JoinParamTypes.TryGetValue label with | true, tys -> tys | _ -> []
+        let wArgs =
+            boundValues
+            |> List.map (transformExpr ctx)
+            |> List.mapi (fun i w ->
+                // an anyref (the caught exception) handed to a target that declares a struct type is cast to it
+                match exprWType w, List.tryItem i paramTypes with
+                | WType.AnyRef, Some(WType.Ref(idx, _)) -> WExpr.Cast(w, WType.Ref(idx, false))
+                | _ -> w)
         let ty = mapTypeKnown ctx typ
-        WExpr.JoinApply($"$target_{!ctx.TargetBase + targetIdx}", wArgs, ty)
+        WExpr.JoinApply(label, wArgs, ty)
 
     // ── If/Then/Else ──────────────────────────────────────
     | IfThenElse(guard, thenExpr, elseExpr, _) ->

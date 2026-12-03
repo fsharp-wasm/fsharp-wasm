@@ -860,6 +860,52 @@ let tryArrayInline
                 })
             | _ -> None
         | _ -> None
+    // ── Array.fold2 / forAll2 / exists2 / iter2 over two arrays: in lockstep up to the shorter one; forall2 / exists2 stop at the first pair that decides ──
+    | "fold2" | "forAll2" | "exists2" | "iterate2" ->
+        let shape =
+            match selector, fableArgs with
+            | "fold2", [ TernaryLambda(acc, x, y, body); init; xs; ys ] -> Some(Some(acc, init), x, y, body, xs, ys)
+            | ("forAll2" | "exists2" | "iterate2"), [ BinaryLambda(x, y, body); xs; ys ] -> Some(None, x, y, body, xs, ys)
+            | _ -> None
+        match shape with
+        | None -> None
+        | Some(fold, x, y, body, xs, ys) ->
+            match arrElemT xs.Type, arrElemT ys.Type with
+            | Some xFT, Some yFT ->
+                let xT = mapTypeKnown ctx xFT
+                let yT = mapTypeKnown ctx yFT
+                let ctx' = ctx.WithLocal(x.Name, xT).WithLocal(y.Name, yT)
+                let ctx' = match fold with Some(acc, init) -> ctx'.WithLocal(acc.Name, mapTypeKnown ctx init.Type) | None -> ctx'
+                let wBody = transform ctx' body
+                // the state: the accumulator (fold2), the verdict so far (forall2 holds until a pair fails, exists2 fails until one holds), or nothing (iter2)
+                let stateT, init, continues, next =
+                    match selector, fold with
+                    | "fold2", Some(acc, init) ->
+                        mapTypeKnown ctx init.Type, transform ctx init, (fun _ -> i32Const 1),
+                        (fun st xv yv -> WExpr.Let(acc.Name, st, WExpr.Let(x.Name, xv, WExpr.Let(y.Name, yv, wBody))))
+                    | "iterate2", _ ->
+                        WType.I32, i32Const 0, (fun _ -> i32Const 1),
+                        (fun st xv yv -> WExpr.Sequence [ WExpr.Let(x.Name, xv, WExpr.Let(y.Name, yv, wBody)); st ])
+                    | _ ->
+                        let undecided = if selector = "forAll2" then 1 else 0
+                        WType.I32, i32Const undecided, (fun st -> eq st (i32Const undecided)),
+                        (fun _ xv yv -> WExpr.Let(x.Name, xv, WExpr.Let(y.Name, yv, wBody)))
+                ignore (getOrAddArrayTypeFor ctx xFT xT)
+                ignore (getOrAddArrayTypeFor ctx yFT yT)
+                Some(wasm {
+                    let! a = transform ctx xs
+                    let! b = transform ctx ys
+                    let! la = arrayLen a
+                    let! lb = arrayLen b
+                    let! n = wasmIf (ltS la lb) la lb
+                    let! st = mutTy stateT init
+                    let! i = mut (i32Const 0)
+                    while! (wasmAnd (continues st.Val) (ltS i.Val n)) do
+                        do! st.Set(next st.Val (arrayGet a i.Val xT) (arrayGet b i.Val yT))
+                        do! i.Set(add i.Val (i32Const 1))
+                    return st.Val
+                })
+            | _ -> None
     // ── Array.sortWith cmp arr — insertion sort with inline comparator ──
     | "sortWith" ->
         let cmpArgOpt = fableArgs |> List.tryHead

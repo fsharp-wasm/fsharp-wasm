@@ -243,6 +243,9 @@ type Ctx =
         /// DecisionTreeSuccess(localIdx) → JoinApply("$target_{TargetBase + localIdx}").
         /// Saved/restored around nested DecisionTree calls (LIFO via mutable mutation).
         TargetBase: int ref
+        /// The parameter types of each join point (`$target_N`): what the success node passes to it is cast to them where its own type is wider
+        /// (the exception a handler caught is an anyref, and the target that binds it as `e` declares `System.Exception`).
+        JoinParamTypes: System.Collections.Generic.Dictionary<string, WType list>
 
         /// Set to true when any wasm:memory intrinsic is lowered in this compilation.
         /// Controls whether a linear memory section is emitted in the output.
@@ -330,6 +333,7 @@ type Ctx =
             Array2DRegistry = System.Collections.Generic.Dictionary<string, int * int>()
             DecisionTreeCounter = ref 0
             TargetBase = ref 0
+            JoinParamTypes = System.Collections.Generic.Dictionary<string, WType list>()
             HasLinearMemory = ref false
             ClosureCounter = ref 0
             Diagnostics     = WasmGc.Core.Diagnostics.DiagnosticBag()

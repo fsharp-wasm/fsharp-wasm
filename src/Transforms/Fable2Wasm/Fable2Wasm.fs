@@ -97,6 +97,36 @@ let private isComputedValue (m: MemberDecl) =
     | Value((UnitConstant | BoolConstant _ | CharConstant _ | StringConstant _ | NumberConstant _ | Null _), _) -> false
     | _ -> true
 
+/// The slot a record or a union already has in the registry, if `fullName` was reserved by `reserveTypes` (the slot still carries its name).
+let private reservedSlot (ctx: Ctx) (fullName: string) : int option =
+    match Map.tryFind fullName ctx.TypeRegistry with
+    | Some idx when idx < ctx.TypeDefs.Count && ctx.TypeDefs.[idx].Name = fullName -> Some idx
+    | _ -> None
+
+/// A record or a union may mention a type that is declared after it in the same `type … and …` group (`type Expr = { Kind: ExprKind } and ExprKind = …`).
+/// Its fields are mapped when its own declaration is processed, and a type that is not in the registry yet maps to i32 — so the slots of every record and
+/// union of a declaration list are reserved first, and each declaration fills the slot it was given.
+let private reserveTypes (ctx: Ctx) (decls: Declaration list) : Ctx =
+    (ctx, decls)
+    ||> List.fold (fun c decl ->
+        match decl with
+        | ClassDeclaration classDecl when (reservedSlot c classDecl.Entity.FullName).IsNone && not (Map.containsKey classDecl.Entity.FullName c.TypeRegistry) ->
+            let ent = c.Compiler.GetEntity classDecl.Entity
+            let name = classDecl.Entity.FullName
+            if ent.IsFSharpRecord then
+                let idx = c.TypeDefs.Count
+                c.TypeDefs.Add({ Name = name; Def = WTypeDef.Struct([], None) })
+                c.WithTypeEntry(name, idx)
+            elif ent.IsFSharpUnion && not (ent.UnionCases |> List.forall (fun u -> u.UnionCaseFields.IsEmpty)) then
+                // the base and one subtype per case, at consecutive indices
+                let baseIdx = c.TypeDefs.Count
+                c.TypeDefs.Add({ Name = name; Def = WTypeDef.Struct([ { Name = "tag"; Type = WType.I32; Mutable = false } ], None) })
+                ent.UnionCases |> List.iteri (fun i _ -> c.TypeDefs.Add({ Name = $"{name}#{i}"; Def = WTypeDef.Struct([], Some baseIdx) }))
+                (c.WithTypeEntry(name, baseIdx), ent.UnionCases |> List.indexed)
+                ||> List.fold (fun c' (i, _) -> c'.WithTypeEntry($"{name}#{i}", baseIdx + 1 + i))
+            else c
+        | _ -> c)
+
 /// Process one Fable declaration into the shared ctx (mutates ctx.TypeDefs/Functions).
 /// Returns the updated immutable record (KnownFuncs accumulates across declarations).
 let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
@@ -168,14 +198,18 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
         ctx
     | ModuleDeclaration modDecl ->
         // Recurse into nested module declarations (library pre-scan is done in processFileIntoCtx).
-        (ctx, modDecl.Members) ||> List.fold processDecl
+        (reserveTypes ctx modDecl.Members, modDecl.Members) ||> List.fold processDecl
     | ClassDeclaration classDecl ->
         let ent = ctx.Compiler.GetEntity(classDecl.Entity)
         if ent.IsFSharpRecord then
-            let typeIdx = ctx.TypeDefs.Count
-            // reserve the slot first: mapping a field type can register further types (the list of this record's
+            // reserve the slot first (unless `reserveTypes` did): mapping a field type can register further types (the list of this record's
             // element type, …), and those must not take the index the registry already hands out
-            ctx.TypeDefs.Add({ Name = classDecl.Entity.FullName; Def = WTypeDef.Struct([], None) })
+            let typeIdx =
+                match reservedSlot ctx classDecl.Entity.FullName with
+                | Some idx -> idx
+                | None ->
+                    ctx.TypeDefs.Add({ Name = classDecl.Entity.FullName; Def = WTypeDef.Struct([], None) })
+                    ctx.TypeDefs.Count - 1
             let ctx' = ctx.WithTypeEntry(classDecl.Entity.FullName, typeIdx)
             // A field of a class type may be null (`{ Next = null }`, a collection that is made later): it is stored nullable, as the fields of a class are, and read back as the type the program
             // declared.  Records, unions, structs and interfaces cannot be null, so their fields stay as they are.
@@ -212,18 +246,20 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
             let isEnumLike = cases |> List.forall (fun c -> c.UnionCaseFields.IsEmpty)
             if isEnumLike then ctx
             else
-                let baseIdx = ctx.TypeDefs.Count
+                let reserved = reservedSlot ctx classDecl.Entity.FullName
+                let baseIdx = reserved |> Option.defaultValue ctx.TypeDefs.Count
                 let ctx' = ctx.WithTypeEntry(classDecl.Entity.FullName, baseIdx)
                 let ctx'' =
                     [ 0 .. cases.Length - 1 ]
                     |> List.fold (fun (c: Ctx) i ->
                         c.WithTypeEntry($"{classDecl.Entity.FullName}#{i}", baseIdx + 1 + i)) ctx'
-                ctx.TypeDefs.Add(
-                    { Name = classDecl.Entity.FullName
-                      Def = WTypeDef.Struct([{ Name = "tag"; Type = WType.I32; Mutable = false }], None) })
-                // reserve every case slot before mapping any field (a field's type may register new types)
-                cases |> List.iteri (fun i _ ->
-                    ctx.TypeDefs.Add({ Name = $"{classDecl.Entity.FullName}#{i}"; Def = WTypeDef.Struct([], Some baseIdx) }))
+                // reserve every case slot before mapping any field (a field's type may register new types), unless `reserveTypes` did
+                if reserved.IsNone then
+                    ctx.TypeDefs.Add(
+                        { Name = classDecl.Entity.FullName
+                          Def = WTypeDef.Struct([{ Name = "tag"; Type = WType.I32; Mutable = false }], None) })
+                    cases |> List.iteri (fun i _ ->
+                        ctx.TypeDefs.Add({ Name = $"{classDecl.Entity.FullName}#{i}"; Def = WTypeDef.Struct([], Some baseIdx) }))
                 cases |> List.iteri (fun i case ->
                     let dataFields =
                         case.UnionCaseFields
@@ -510,7 +546,7 @@ let processFileIntoCtx (ctx: Ctx) (com: ICompilerCore) (file: Fable.File) (isLas
     let scopeMaps = WasmGc.Pipeline.ScopeAnalyzer.analyzeModuleScope ctx file.Declarations
     let ctx = { ctx with ScopeMaps = Map.fold (fun m k v -> Map.add k v m) ctx.ScopeMaps scopeMaps }
 
-    (ctx, file.Declarations) ||> List.fold processDecl
+    (reserveTypes ctx file.Declarations, file.Declarations) ||> List.fold processDecl
 
 
 /// Compile one file from scratch, producing a WModule. Used for single-file projects

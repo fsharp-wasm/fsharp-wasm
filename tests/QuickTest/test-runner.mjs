@@ -978,6 +978,17 @@ check("string and ToString() of a union case without fields", 11111, exp.testUni
 check("Char.IsControl: U+0000..U+001F and U+007F..U+009F", 11111, exp.testCharIsControl());
 check("a local let rec function used as a value in its own body (List.sumBy size, List.map depth), and List.sumBy / maxBy / minBy / foldBack with a named function", 11111, exp.testLocalRecAsValue());
 check("a record with fields of a class type that start as null, are set, and are copied with null", 11111, exp.testRecordFieldNull());
+check("a string from characters: String(chars), String(chars, start, count), an empty array, a reversed one", 11111, exp.testStringFromChars());
+check("ranges over int64 / uint64: for, list, seq, a step, both directions, the ends of the type, empty ranges", 11111, exp.testRangeInt64());
+check("ranges over floats, float32, chars, uint32 above 2^31, byte, sbyte and int16 with a step", 11111, exp.testRangeKinds());
+check("ResizeArray searches: Exists, FindIndex, FindLastIndex, Find, FindLast, FindAll, RemoveAll, IndexOf with a start and a count", 11111, exp.testResizeArraySearch());
+check("ResizeArray ForEach, ConvertAll, GetRange, InsertRange", 11111, exp.testResizeArrayTransforms());
+check("fold2, forall2, exists2 over lists, arrays and sequences, and Array.iter2", 11111, exp.testFold2());
+check("string searches with a StringComparison: IndexOf, LastIndexOf, StartsWith, EndsWith", 11111, exp.testStringComparison());
+check("types of one `and` group that mention a type declared after them: a record to a union, a record to a record, a union to a record", 111, exp.testForwardTypes());
+check("fields of a class three levels down: declared with val (read and assigned) and held by the constructor (also when its parameter is renamed)", 1001, exp.testInheritedFields());
+
+check("a function argument that is not a lambda: a partial application with a computed argument, a conditional, a call; made once", 11111, exp.testOpaqueFunctionArgs());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

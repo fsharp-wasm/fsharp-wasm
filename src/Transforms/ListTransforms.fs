@@ -49,6 +49,22 @@ let private listElemTypes ctx (listArg: Fable.Expr) (resultType: Fable.Type) =
 let private withElem (ctx: Ctx) (farg: Ident) elemT = ctx.WithLocal(farg.Name, elemT)
 let private withElems (ctx: Ctx) (a: Ident) ta (b: Ident) tb = ctx.WithLocal(a.Name, ta).WithLocal(b.Name, tb)
 
+/// Two lists in lockstep: `state` starts as `init` and becomes `next state x y` for each pair of heads, until a list ends (the shorter one
+/// ends the walk, as in map2 and zip) or `continues state` is false (forall2 / exists2 stop at the first decision).  The result is the state.
+let private foldPairs
+        (sX: ListShape) (sY: ListShape) (stateT: WType) (wXs: WExpr) (wYs: WExpr) (init: WExpr)
+        (continues: WExpr -> WExpr) (next: WExpr -> WExpr -> WExpr -> WExpr) : WExpr =
+    wasm {
+        let! xp = mutTy sX.BaseTy wXs
+        let! yp = mutTy sY.BaseTy wYs
+        let! st = mutTy stateT init
+        while! (wasmAnd (continues st.Val) (wasmAnd (refIsNotNull xp.Val) (refIsNotNull yp.Val))) do
+            do! st.Set(next st.Val (sX.Head xp.Val) (sY.Head yp.Val))
+            do! xp.Set(sX.Tail xp.Val)
+            do! yp.Set(sY.Tail yp.Val)
+        return st.Val
+    }
+
 // ─────────────────────────────────────────────────────────────────
 // fold / reduce
 // ─────────────────────────────────────────────────────────────────
@@ -84,6 +100,16 @@ let tryListFoldInline
                     (fun acc elem -> WExpr.Let(farg1.Name, acc, WExpr.Let(farg2.Name, elem, wBody)))
             })
         | None -> None
+    // List.fold2 / Seq.fold2 f state xs ys
+    | "fold2", [TernaryLambda(acc, x, y, fbody); initArg; xsArg; ysArg] ->
+        match tryListTypeInfo ctx xsArg, tryListTypeInfo ctx ysArg with
+        | Some(xT, xCons), Some(yT, yCons) ->
+            let accT  = mapTypeKnown ctx initArg.Type
+            let wBody = transform ((withElems ctx x xT y yT).WithLocal(acc.Name, accT)) fbody
+            Some(foldPairs (mkListShape xT xCons) (mkListShape yT yCons) accT (transform ctx xsArg) (transform ctx ysArg) (transform ctx initArg)
+                    (fun _ -> i32Const 1)
+                    (fun a xv yv -> WExpr.Let(acc.Name, a, WExpr.Let(x.Name, xv, WExpr.Let(y.Name, yv, wBody)))))
+        | _ -> None
     | _ -> None
 
 // ─────────────────────────────────────────────────────────────────
@@ -239,6 +265,17 @@ let tryListExistsForAllInline
                  then listExists  (LabelGen "exi") s (transform ctx listArg) pred
                  else listForAll  (LabelGen "all") s (transform ctx listArg) pred)
         | None -> None
+    // forall2 / exists2 over two lists: the walk stops at the first pair that decides it
+    | (("exists2" | "forAll2") as sel), [BinaryLambda(a1, a2, fbody); xsArg; ysArg] ->
+        match tryListTypeInfo ctx xsArg, tryListTypeInfo ctx ysArg with
+        | Some(xT, xCons), Some(yT, yCons) ->
+            let wPred = transform (withElems ctx a1 xT a2 yT) fbody
+            // forall2 holds until a pair fails (the state is 1 while it does), exists2 fails until a pair holds (0 while it does)
+            let undecided = if sel = "forAll2" then 1 else 0
+            Some(foldPairs (mkListShape xT xCons) (mkListShape yT yCons) WType.I32 (transform ctx xsArg) (transform ctx ysArg) (i32Const undecided)
+                    (fun st -> eq st (i32Const undecided))
+                    (fun _ xv yv -> WExpr.Let(a1.Name, xv, WExpr.Let(a2.Name, yv, wPred))))
+        | _ -> None
     | _ -> None
 
 // ─────────────────────────────────────────────────────────────────

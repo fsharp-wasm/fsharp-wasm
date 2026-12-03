@@ -4719,3 +4719,185 @@ let testGenericUnitBinding () : int =
     let afterUnit = log.Value
     let v = aroundKeeping log (fun () -> 7)
     (if afterUnit = 111 then 100 else 0) + (if v = 7 then 10 else 0) + (if log.Value = 122 then 1 else 0)
+
+/// `String(chars)` and `String(chars, start, count)`: a string from characters.  (Fable's JS replacement is chars.join(''), which had no meaning here:
+/// "Unhandled Fable AST expression: Emit".)
+let testStringFromChars () : int =
+    let chars = [| 'a'; 'b'; 'c'; 'd' |]
+    let a = System.String(chars)
+    let b = System.String(chars, 1, 2)
+    let c = System.String(Array.zeroCreate<char> 0)
+    let d = System.String(Array.rev chars)
+    (if a = "abcd" then 10000 else 0) + (if b = "bc" then 1000 else 0) + (if c = "" then 100 else 0) + (if d = "dcba" then 10 else 0) + (if a.Length = 4 then 1 else 0)
+
+/// Ranges over the 64-bit integers: `for`, list and seq forms, both directions, a step, the ends of the type (no wrap-around), empty ranges.
+/// (Fable emits `Range.rangeInt64` / `rangeUInt64` / `rangeDouble` for these; only the int32 ones were compiled: "Unhandled import call 'rangeInt64'".)
+let testRangeInt64 () : int =
+    let mutable s = 0L
+    for i in 1L .. 4L do s <- s + i
+    let mutable edge = 0
+    for _ in System.Int64.MaxValue - 2L .. System.Int64.MaxValue do edge <- edge + 1
+    for _ in System.Int64.MinValue + 2L .. -1L .. System.Int64.MinValue do edge <- edge + 10
+    for _ in System.Int64.MinValue .. System.Int64.MaxValue .. System.Int64.MaxValue do edge <- edge + 100
+    let mutable down = 0L
+    for i in 10L .. -3L .. 0L do down <- down + i
+    let mutable u = 0
+    for _ in System.UInt64.MaxValue - 2UL .. System.UInt64.MaxValue do u <- u + 1
+    (if s = 10L && edge = 333 then 10000 else 0)
+    + (if down = 22L && [ 0L .. 3L .. 9L ] |> List.length = 4 then 1000 else 0)
+    + (if (List.sum [ 1L .. 100L ]) = 5050L && (seq { 1L .. 3L } |> Seq.sum) = 6L then 100 else 0)
+    + (if (List.length [ 5L .. 1L ]) = 0 && (List.length [ 1L .. -1L .. 5L ]) = 0 && (List.length [ 3UL .. 1UL ]) = 0 then 10 else 0)
+    + (if u = 3 && (List.sum [ 0UL .. 5UL .. 20UL ]) = 50UL then 1 else 0)
+
+/// Ranges over the other types: floats (repeated addition, as .NET does), chars, the small integers (counted without wrapping at the end of the type), uint32 above 2^31.
+let testRangeKinds () : int =
+    let mutable top = 0
+    for _ in 4294967294u .. 4294967295u do top <- top + 1
+    (if List.sum [ 0.0 .. 0.5 .. 2.0 ] = 5.0 && List.length [ 1.0 .. -0.25 .. 0.0 ] = 5 && List.sum [ 1.0 .. 3.0 ] = 6.0 then 10000 else 0)
+    + (if List.length [ 1.0f .. 0.5f .. 2.0f ] = 3 then 1000 else 0)
+    + (if List.sumBy int [ 'a' .. 'e' ] = 495 && List.length [ 'x' .. 'a' ] = 0 then 100 else 0)
+    + (if top = 2 && List.length [ 250uy .. 255uy ] = 6 then 10 else 0)
+    + (if List.length [ -128y .. 127y ] = 256 && List.length [ 0s .. 10s .. 30s ] = 4 then 1 else 0)
+
+/// ResizeArray searches by predicate: Exists, FindIndex, FindLastIndex, Find, FindLast, FindAll, RemoveAll, and IndexOf with a start and a count.
+/// (Exists / FindIndex / FindLastIndex / FindAll / RemoveAll were unhandled imports compiled to nothing; Find / FindLast produced invalid WebAssembly;
+/// IndexOf(x, start) ignored `start`.)
+let testResizeArraySearch () : int =
+    let r = ResizeArray<int>([ 3; 8; 5; 8; 1 ])
+    let all = r.FindAll(fun x -> x > 4)
+    let removed = ResizeArray<int>([ 3; 8; 5; 8; 1 ])
+    let n = removed.RemoveAll(fun x -> x = 8)
+    (if r.Exists(fun x -> x = 5) && not (r.Exists(fun x -> x = 7)) then 10000 else 0)
+    + (if r.FindIndex(fun x -> x = 8) = 1 && r.FindIndex(fun x -> x = 9) = -1 && r.FindLastIndex(fun x -> x = 8) = 3 then 1000 else 0)
+    + (if r.Find(fun x -> x > 4) = 8 && r.Find(fun x -> x > 99) = 0 && r.FindLast(fun x -> x > 4 && x < 8) = 5 then 100 else 0)
+    + (if all.Count = 3 && all.[0] = 8 && all.[1] = 5 && all.[2] = 8 && n = 2 && removed.Count = 3 && removed.[1] = 5 then 10 else 0)
+    + (if r.IndexOf(8, 2) = 3 && r.IndexOf(8, 4) = -1 && r.IndexOf(8, 1, 1) = 1 && r.IndexOf(8, 2, 1) = -1 && r.IndexOf(8) = 1 then 1 else 0)
+
+/// ResizeArray ForEach, ConvertAll, GetRange, InsertRange.
+let testResizeArrayTransforms () : int =
+    let r = ResizeArray<int>([ 3; 8; 5; 8; 1 ])
+    let mutable sum = 0
+    r.ForEach(fun x -> sum <- sum + x)
+    let doubled = r.ConvertAll(fun x -> x * 2)
+    let halves = r.ConvertAll(fun x -> float x / 2.0)
+    let part = r.GetRange(1, 3)
+    r.InsertRange(1, [ 7; 7 ])
+    (if sum = 25 then 10000 else 0)
+    + (if doubled.Count = 5 && doubled.[4] = 2 && doubled.[1] = 16 then 1000 else 0)
+    + (if halves.Count = 5 && Seq.sum halves = 12.5 then 100 else 0)
+    + (if part.Count = 3 && part.[0] = 8 && part.[1] = 5 && part.[2] = 8 then 10 else 0)
+    + (if r.Count = 7 && r.[0] = 3 && r.[1] = 7 && r.[2] = 7 && r.[3] = 8 && r.[6] = 1 then 1 else 0)
+
+/// The two-collection functions: fold2, forall2, exists2 over lists, arrays and sequences, and Array.iter2.
+let testFold2 () : int =
+    let mutable acc = 0
+    Array.iter2 (fun x y -> acc <- acc + x * y) [| 1; 2 |] [| 3; 4 |]
+    (if List.fold2 (fun a x y -> a + x * y) 0 [ 1; 2; 3 ] [ 4; 5; 6 ] = 32 && Array.fold2 (fun a x y -> a + x * y) 0 [| 1; 2; 3 |] [| 4; 5; 6 |] = 32 then 10000 else 0)
+    + (if Seq.fold2 (fun a x y -> a + x * y) 0 [ 1; 2; 3 ] [ 4; 5; 6 ] = 32 && List.fold2 (fun a x y -> a + string x + y) "" [ 1; 2 ] [ "a"; "b" ] = "1a2b" then 1000 else 0)
+    + (if List.forall2 (fun x y -> x < y) [ 1; 2 ] [ 3; 4 ] && not (List.forall2 (fun x y -> x < y) [ 1; 5 ] [ 3; 4 ]) && Array.forall2 (fun x y -> x < y) [| 1 |] [| 2 |] then 100 else 0)
+    + (if List.exists2 (fun x y -> x = y) [ 1; 2 ] [ 3; 2 ] && not (List.exists2 (fun x y -> x = y) [ 1; 2 ] [ 3; 4 ]) && Seq.exists2 (fun x y -> x = y) [ 1 ] [ 1 ] then 10 else 0)
+    + (if acc = 11 then 1 else 0)
+
+/// A comparison that is only known at run time (a parameter): StartsWith / EndsWith take any expression for it.
+let startsWithBy (comparison: System.StringComparison) (text: string) (prefix: string) = text.StartsWith(prefix, comparison)
+let endsWithBy (comparison: System.StringComparison) (text: string) (suffix: string) = text.EndsWith(suffix, comparison)
+
+/// String searches with a StringComparison (ordinal, ordinal ignoring case): IndexOf, LastIndexOf, StartsWith, EndsWith.
+/// (Fable passes the comparison as an extra argument; the overloads were unhandled imports compiled to nothing.  Fable accepts only a constant
+/// comparison for IndexOf / LastIndexOf, and any expression for StartsWith / EndsWith.)
+let testStringComparison () : int =
+    (if "hello world".IndexOf("wor", System.StringComparison.Ordinal) = 6 && "Hello".IndexOf("LL", System.StringComparison.OrdinalIgnoreCase) = 2
+        && "Hello".IndexOf("LL", System.StringComparison.Ordinal) = -1 then 10000 else 0)
+    + (if "Hello".StartsWith("he", System.StringComparison.OrdinalIgnoreCase) && not ("Hello".StartsWith("he", System.StringComparison.Ordinal))
+        && "Hello".EndsWith("LO", System.StringComparison.OrdinalIgnoreCase) && not ("Hello".EndsWith("LO", System.StringComparison.Ordinal)) then 1000 else 0)
+    + (if "a-b-a".LastIndexOf("A", System.StringComparison.OrdinalIgnoreCase) = 4 && "a-b-a".LastIndexOf("A", System.StringComparison.Ordinal) = -1 then 100 else 0)
+    + (if "abcabc".IndexOf("bc", 2, System.StringComparison.Ordinal) = 4 && "abcabc".IndexOf("BC", 2, System.StringComparison.OrdinalIgnoreCase) = 4 then 10 else 0)
+    + (if startsWithBy System.StringComparison.OrdinalIgnoreCase "Hello" "HE" && not (startsWithBy System.StringComparison.Ordinal "Hello" "HE")
+        && endsWithBy System.StringComparison.OrdinalIgnoreCase "Hello" "LO" && not (endsWithBy System.StringComparison.Ordinal "Hello" "LO")
+        && "abc".IndexOf("", System.StringComparison.Ordinal) = 0 && "abc".StartsWith("", System.StringComparison.Ordinal) then 1 else 0)
+
+/// A record or union that mentions a type declared after it in the same `type … and …` group: the field's type was unknown when the record's
+/// struct was made and became an i32 ("type mismatch: expected i32, found (ref $type)" when the module was validated).
+type FwdNode = { Pos: int; Kind: FwdKind }
+and FwdKind =
+    | FwdLit of int
+    | FwdAdd of FwdNode * FwdNode
+    | FwdNeg of FwdNode
+and FwdBox = { Inner: FwdLeaf; Label: string }
+and FwdLeaf = { Weight: int }
+and FwdChoice =
+    | FwdNone
+    | FwdSome of FwdLeaf
+
+let rec fwdEval (n: FwdNode) : int =
+    match n.Kind with
+    | FwdLit v -> v
+    | FwdAdd(a, b) -> fwdEval a + fwdEval b
+    | FwdNeg a -> -(fwdEval a)
+
+let testForwardTypes () : int =
+    let node pos kind : FwdNode = { Pos = pos; Kind = kind }
+    let tree = node 1 (FwdAdd(node 2 (FwdLit 30), node 3 (FwdNeg(node 4 (FwdLit 8)))))
+    let box : FwdBox = { Inner = { Weight = 7 }; Label = "w" }
+    let choice = FwdSome { Weight = 5 }
+    (if fwdEval tree = 22 && tree.Pos = 1 then 100 else 0)
+    + (if box.Inner.Weight = 7 && box.Label = "w" then 10 else 0)
+    + (match choice with FwdSome l when l.Weight = 5 -> 1 | _ -> 0)
+
+/// Fields of a class three levels down: its own fields come after those of every ancestor in the struct, for a read and for an assignment.
+/// (The offset was the number of F# fields of the parent alone, so a grandchild read a field of its parent, and an assignment ignored the parent altogether.)
+type FldBase() =
+    [<DefaultValue>] val mutable A: int
+type FldMid() =
+    inherit FldBase()
+    [<DefaultValue>] val mutable B: int
+type FldLeaf() =
+    inherit FldMid()
+    [<DefaultValue>] val mutable C: int
+
+/// Fields held by the constructor (not declared with `val`), three levels down: the same offset rule.  `capText` is also a module-level value, so Fable
+/// renames the constructor parameters to `capText_1`, and the field of the same name must still take it.
+let capText = "a module-level value that the constructor parameters below shadow"
+type CapBase(capText: string) =
+    member _.Text = capText
+type CapDerived(capText: string, code: int) =
+    inherit CapBase(capText)
+    member _.Code = code
+type CapLeaf(capText: string, code: int, flag: int) =
+    inherit CapDerived(capText, code)
+    member _.Flag = flag
+
+let testInheritedFields () : int =
+    let l = FldLeaf()
+    l.A <- 1
+    l.B <- 20
+    l.C <- 300
+    let m = l :> FldMid
+    m.B <- m.B + 5
+    let c = CapLeaf("abc", 7, 5)
+    (if l.A = 1 && l.B = 25 && l.C = 300 then 1000 else 0)
+    + (if c.Text.Length = 3 && c.Code = 7 && c.Flag = 5 then 1 else 0)
+
+// ── a function argument that is neither a lambda nor a name ──
+// `List.forall (same rest.Head) rest`: the partial application takes a computed argument (it throws on an empty list where it is applied, so it cannot move into
+// the lambda), `if flag then f else g` and `makeAdder 10` are calls and conditionals.  The handlers look for a lambda; the function is bound once, in front of the call.
+type FnTy = | FnA | FnB | FnC of int
+let fnSame (a: FnTy) (b: FnTy) = a = b
+let fnHeadAll (rest: FnTy list) = List.forall (fnSame rest.Head) rest
+let fnAnyLike (probe: FnTy list) (rest: FnTy list) = List.exists (fnSame probe.Head) rest
+let fnPick (flag: bool) (rest: FnTy list) = List.forall (if flag then fnSame FnA else fnSame FnB) rest
+let fnCounted (made: int ref) (k: int) = made.Value <- made.Value + 1; (fun x -> x + k)
+
+let testOpaqueFunctionArgs () : int =
+    let xs = [ FnA; FnA; FnA ]
+    let ys = [ FnA; FnB ]
+    let made = ref 0
+    let arrA = [| FnA; FnA |]
+    let mapped = List.map (fnCounted made 10) [ 1; 2; 3 ]
+    let arr = Array.map (fnCounted made 100) [| 1; 2 |]
+    (if fnHeadAll xs && not (fnHeadAll ys) then 1 else 0)
+    + (if fnAnyLike [ FnB ] ys && not (fnAnyLike [ FnC 1 ] ys) then 10 else 0)
+    + (if fnPick true xs && not (fnPick false xs) && fnPick false [ FnB; FnB ] then 100 else 0)
+    // the function is made once, not once per element
+    + (if mapped = [ 11; 12; 13 ] && arr = [| 101; 102 |] && made.Value = 2 then 1000 else 0)
+    + (if Array.forall (fnSame ys.Head) arrA && Seq.exists (fnSame (List.last ys)) (Seq.ofList ys) then 10000 else 0)

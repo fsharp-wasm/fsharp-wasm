@@ -52,6 +52,7 @@ const tests = [
   ['testArgumentExceptionParam → 1',         () => e.testArgumentExceptionParam(),        1],
   ['testThrowCatchArgumentException → 42',   () => e.testThrowCatchArgumentException(),  42],
   ['testDiscriminateExcType → 1',            () => e.testDiscriminateExcType(),           1],
+  ['testCatchAllMessage → 1111',             () => e.testCatchAllMessage(),            1111],
 ];
 
 let passed = 0, failed = 0;

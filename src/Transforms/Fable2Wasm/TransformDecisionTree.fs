@@ -25,6 +25,7 @@ let transformDecisionTree
         targets
         |> List.mapi (fun i (idents, body) ->
             let parms = idents |> List.map (fun id -> id.Name, mapTypeKnown ctx id.Type)
+            ctx.JoinParamTypes.[$"$target_{baseId + i}"] <- List.map snd parms
             let ctx' = (ctx, idents) ||> List.fold (fun c id -> c.WithLocal(id.Name, mapTypeKnown ctx id.Type))
             let wBody = eval ctx' body
             $"$target_{baseId + i}", parms, wBody
