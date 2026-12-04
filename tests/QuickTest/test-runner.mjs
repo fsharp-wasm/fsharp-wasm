@@ -989,6 +989,10 @@ check("types of one `and` group that mention a type declared after them: a recor
 check("fields of a class three levels down: declared with val (read and assigned) and held by the constructor (also when its parameter is renamed)", 1001, exp.testInheritedFields());
 
 check("a function argument that is not a lambda: a partial application with a computed argument, a conditional, a call; made once", 11111, exp.testOpaqueFunctionArgs());
+check("a generic function instantiated with unit reads the payload of a unit option (`Some st -> st`), and the option is still evaluated", 1111, exp.testUnitOption());
+check("a tuple with an element of type unit (a generic function instantiated with unit): the fields behind it are found by counting, the element itself is nothing", 1111, exp.testUnitTuple());
+check("a curried function with a unit parameter called through a generic function: the unit is applied as nothing, and its effect happens once", 1132, exp.testUnitStateHandler());
+check("a field of type unit (generic record, mutable record, union case, class, record of the program): no slot in the struct, the fields around it are found by counting, reading and writing it is only its effect", 258221062, exp.testUnitField());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

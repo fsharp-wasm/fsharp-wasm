@@ -322,7 +322,9 @@ let applyClosure (ctx: Ctx) (calleeTy: Fable.Type) (wClosure: WExpr) (fableArgs:
             | Some ds -> if isOpaque ds.[i] then argTy else mapTypeKnown ctx ds.[i]
             | None -> argTy)
     // Void-typed (unit) arguments are not passed at all.
-    let kept = List.zip argTys wArgs |> List.filter (fun (t, w) -> t <> WType.Void && exprWType w <> WType.Void)
+    let slots = List.zip argTys wArgs
+    let isKept (t: WType, w: WExpr) = t <> WType.Void && exprWType w <> WType.Void
+    let kept = slots |> List.filter isKept
     let funcTypeIdx = closureFuncType ctx (kept |> List.map fst) retTy
     let cti = getOrAddClosureBase ctx funcTypeIdx
     let direct (clo: WExpr) (args: WExpr list) = WExpr.ClosureApply(clo, args, funcTypeIdx, cti, 0, retTy)
@@ -335,29 +337,44 @@ let applyClosure (ctx: Ctx) (calleeTy: Fable.Type) (wClosure: WExpr) (fableArgs:
         if retTy = WType.Void && res <> WType.Void then WExpr.Sequence [ call; WExpr.Nop ] else call
     | _ ->
 
-    if kept.Length < 2 || kept.Length <> wArgs.Length then
+    if wArgs.Length < 2 then
         direct wClosure (List.map snd kept)
     else
         // The closure object may be n-ary (a delegate) or curried — `fun a -> fun b -> …` is built as one
         // closure per parameter.  Like F#'s OptimizedClosures.Adapt: take the n-ary entry when the object
         // has it, otherwise apply one argument at a time.  Closure and arguments are bound first (in the
         // original evaluation order), so both paths share them and nothing is evaluated twice.
+        // A unit argument is no parameter of the n-ary entry, but it is one of the curried chain: `fun a b () -> …`
+        // is three closures, the last of them without parameters.  It is evaluated where it stood, and applied as nothing.
         let id = System.Threading.Interlocked.Increment(ctx.ClosureCounter)
         let cloName = sprintf "$ap_clo_%d" id
         let cloRef = WExpr.LocalGet(cloName, exprWType wClosure)
-        let bound = kept |> List.mapi (fun i (declTy, a) -> sprintf "$ap_arg_%d_%d" id i, declTy, a)
-        let argRefs = bound |> List.map (fun (n, _, a) -> WExpr.LocalGet(n, exprWType a))
+        let steps =
+            slots |> List.mapi (fun i (t, w) ->
+                if isKept (t, w) then Choice1Of2(sprintf "$ap_arg_%d_%d" id i, t, w) else Choice2Of2 w)
+        let argRefs =
+            steps |> List.choose (function Choice1Of2(n, _, a) -> Some(WExpr.LocalGet(n, exprWType a)) | Choice2Of2 _ -> None)
 
         let curried =
-            let rec go (f: WExpr) (rest: (WType * WExpr) list) =
+            let rec go (f: WExpr) (rest: Choice<string * WType * WExpr, WExpr> list) =
                 match rest with
                 | [] -> f
-                | (declTy, arg) :: tail ->
+                | step :: tail ->
                     let ret = if tail.IsEmpty then retTy else closureSelfTy
-                    let fti = closureFuncType ctx [ declTy ] ret
-                    go (WExpr.ClosureApply(f, [ arg ], fti, getOrAddClosureBase ctx fti, 0, ret)) tail
-            go cloRef (List.zip (bound |> List.map (fun (_, t, _) -> t)) argRefs)
+                    let ps, args =
+                        match step with
+                        | Choice1Of2(n, declTy, a) -> [ declTy ], [ WExpr.LocalGet(n, exprWType a) ]
+                        | Choice2Of2 _ -> [], []
+                    let fti = closureFuncType ctx ps ret
+                    go (WExpr.ClosureApply(f, args, fti, getOrAddClosureBase ctx fti, 0, ret)) tail
+            go cloRef steps
 
         let dispatch = WExpr.If(WExpr.RefTest(cloRef, WType.Ref(cti, false)), direct cloRef argRefs, curried, retTy)
-        let withArgs = List.foldBack (fun (n, _, a) body -> WExpr.Let(n, a, body)) bound dispatch
+        let withArgs =
+            List.foldBack
+                (fun step body ->
+                    match step with
+                    | Choice1Of2(n, _, a) -> WExpr.Let(n, a, body)
+                    | Choice2Of2 w -> WExpr.Sequence [ w; body ])
+                steps dispatch
         WExpr.Let(cloName, wClosure, withArgs)

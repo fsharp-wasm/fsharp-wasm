@@ -127,16 +127,20 @@ let private lambdaInstantiation (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (b
         else { ctx with TypeSubst = fresh |> Map.fold (fun m name t -> Map.add name (mapTypeKnown ctx t) m) ctx.TypeSubst }
     | _ -> ctx
 
-/// The index of the field `name` in the struct of the declared type `typeIdx`.  A subtype repeats the fields of its parent first, so its own fields
-/// start after them: counted in the parent's struct, because the parent entity's F# fields leave out what a library class keeps in its constructor
-/// (`System.Exception`'s message), and an exception of the program, a subtype of it, has its payload after that.
-let private structFieldIndex (ctx: Ctx) (typeIdx: int) (ent: Fable.Entity) (name: string) : int =
+/// The index of the field `name` in the struct of the declared type `typeIdx` (an entity applied to `genericArgs`).  A subtype repeats the fields of its parent
+/// first, so its own fields start after them: counted in the parent's struct, because the parent entity's F# fields leave out what a library class keeps in
+/// its constructor (`System.Exception`'s message), and an exception of the program, a subtype of it, has its payload after that.  A field of type `unit` has no
+/// slot in the struct, so the fields before `name` count only when they hold a value.
+let private structFieldIndex (ctx: Ctx) (typeIdx: int) (ent: Fable.Entity) (genericArgs: Fable.Type list) (name: string) : int =
     let parentFieldCount =
         match ctx.TypeDefs.[typeIdx].Def with
         | WTypeDef.Struct(_, Some parentIdx) ->
             (match ctx.TypeDefs.[parentIdx].Def with WTypeDef.Struct(fields, _) -> fields.Length | _ -> 0)
         | _ -> 0
-    parentFieldCount + (ent.FSharpFields |> Seq.tryFindIndex (fun f -> f.Name = name) |> Option.defaultValue 0)
+    let before = fieldTypesOf ctx ent genericArgs ent.FSharpFields |> List.takeWhile (fun (f, _) -> f.Name <> name)
+    // a name the entity does not list (a field of a library class) keeps the first slot after the parent's, as it always did
+    let own = if before.Length = ent.FSharpFields.Length then 0 else before |> List.filter (fun (_, t) -> t <> WType.Void) |> List.length
+    parentFieldCount + own
 
 let rec transformExpr (ctx: Ctx) (expr: Fable.Expr) : WExpr =
     let result = transformExprCore ctx expr
@@ -350,13 +354,15 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
         | FieldSet fieldName ->
             // Mutable record field assignment (Phase 3)
             match _expr.Type with
-            | Fable.Type.DeclaredType(entRef, _) ->
+            | Fable.Type.DeclaredType(entRef, genArgs) ->
                 match declaredStructIdx ctx _expr.Type with
                 | Some typeIdx ->
                     let wObj = transformExpr ctx _expr
                     let wVal = transformExpr ctx value
                     let ent = ctx.Compiler.GetEntity(entRef)
-                    WExpr.StructSet(wObj, structFieldIndex ctx typeIdx ent fieldName, wVal)
+                    // a `unit` field is not kept: the object and the value are evaluated for what they may do
+                    if exprWType wVal = WType.Void then WExpr.Sequence [ wObj; wVal; WExpr.Nop ]
+                    else WExpr.StructSet(wObj, structFieldIndex ctx typeIdx ent genArgs fieldName, wVal)
                 | None -> WExpr.Nop
             | _ -> WExpr.Nop
         // FSharpRef.set_Value → ExprSet(StringConst "contents")
@@ -482,11 +488,14 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
     | Fable.Expr.Get(expr, GetKind.FieldGet fieldInfo, typ, _) ->
         let wExpr = transformExpr ctx expr
         match expr.Type with
-        | Fable.Type.DeclaredType(entRef, _) ->
+        | Fable.Type.DeclaredType(entRef, genArgs) ->
             match declaredStructIdx ctx expr.Type with
+            | Some _ when mapTypeKnown ctx typ = WType.Void ->
+                // a `unit` field is not kept in the struct: the object is evaluated, for what it may do, and the field is nothing
+                WExpr.Sequence [ wExpr; WExpr.Nop ]
             | Some typeIdx ->
                 let ent = ctx.Compiler.GetEntity(entRef)
-                let fieldIdx = structFieldIndex ctx typeIdx ent fieldInfo.Name
+                let fieldIdx = structFieldIndex ctx typeIdx ent genArgs fieldInfo.Name
                 // Cast if the object is typed as anyref/eqref (e.g., a catch variable) —
                 // struct.get requires the concrete ref type on the stack.
                 let targetRefTy = WType.Ref(typeIdx, false)
@@ -507,10 +516,18 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
         | _ -> i32Zero
 
     | Fable.Expr.Get(expr, GetKind.TupleIndex i, typ, _) ->
-        // Tuples are GC structs; field index matches tuple element index (0-based).
+        // Tuples are GC structs.  An element without a value (unit) has no field, so the field of element `i` is the number of elements with a value before it,
+        // and the element itself, if it is unit, is nothing (the tuple is evaluated and dropped, for what it may do).
         let wObj = transformExpr ctx expr
         let fieldTy = mapTypeKnown ctx typ
-        WExpr.StructGet(wObj, i, fieldTy)
+        match fieldTy with
+        | WType.Void -> WExpr.Sequence [ wObj; WExpr.Nop ]
+        | _ ->
+            let fieldIdx =
+                match expr.Type with
+                | Fable.Type.Tuple(elems, _) -> elems |> List.truncate i |> List.filter (fun t -> mapTypeKnown ctx t <> WType.Void) |> List.length
+                | _ -> i
+            WExpr.StructGet(wObj, fieldIdx, fieldTy)
 
     // ── DU field access (Phase 4) ─────────────────────────
     | Fable.Expr.Get(expr, GetKind.UnionField info, typ, _) ->
@@ -531,8 +548,17 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
         | Some caseTypeIdx ->
             // Cast from base ref to the concrete case subtype, then get the field.
             // Field 0 in the case struct is always the tag; data fields start at 1.
-            let castedObj = WExpr.Cast(wObj, WType.Ref(caseTypeIdx, false))
-            WExpr.StructGet(castedObj, info.FieldIndex + 1, mapTypeKnown ctx typ)
+            match mapTypeKnown ctx typ with
+            | WType.Void -> WExpr.Sequence [ wObj; WExpr.Nop ]      // a `unit` field has no slot: the case is evaluated and the field is nothing
+            | fieldTy ->
+                // the slots after the tag hold the fields that have a value, so the fields before this one count only when they do
+                let ent = ctx.Compiler.GetEntity(info.Entity)
+                let before =
+                    fieldTypesOf ctx ent info.GenericArgs ent.UnionCases.[info.CaseIndex].UnionCaseFields
+                    |> List.truncate info.FieldIndex
+                    |> List.filter (fun (_, t) -> t <> WType.Void)
+                    |> List.length
+                WExpr.StructGet(WExpr.Cast(wObj, WType.Ref(caseTypeIdx, false)), 1 + before, fieldTy)
         | None ->
             i32Zero
 
@@ -547,6 +573,10 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
         let wObj = transformExpr ctx expr
         let innerType = mapTypeKnown ctx typ
         match innerType with
+        | WType.Void ->
+            // `unit option` (a generic function instantiated with unit): the wrapper struct has no field, the payload is nothing.
+            // The option itself is still evaluated and dropped, for what it may do.
+            WExpr.Sequence [ wObj; WExpr.Nop ]
         | WType.Ref(innerIdx, false) ->
             // Direct-ref option: the option IS the inner ref, just cast to non-null.
             WExpr.Cast(wObj, WType.Ref(innerIdx, false))

@@ -470,13 +470,17 @@ let getOrAddRefCellType (ctx: Ctx) (innerWType: WType) : int =
         idx
 
 /// The struct type of a tuple whose elements have these WTypes: one type per shape, whoever asks first registers it.
+/// An element without a value (unit) has no field, as it has no value on the stack; a reader finds the field of element `i` by counting the elements with a value before it.
 let getOrAddTupleType (ctx: Ctx) (wTypes: WType list) : int =
     let key = wTypesKey wTypes
     match ctx.TupleRegistry.TryGetValue key with
     | true, idx -> idx
     | false, _ ->
         let idx = ctx.TypeDefs.Count
-        let fields = wTypes |> List.mapi (fun i ft -> { Name = $"Item{i + 1}"; Type = ft; Mutable = false })
+        let fields =
+            wTypes
+            |> List.mapi (fun i ft -> { Name = $"Item{i + 1}"; Type = ft; Mutable = false })
+            |> List.filter (fun f -> f.Type <> WType.Void)
         ctx.TypeDefs.Add({ Name = $"Tuple_{idx}"; Def = WTypeDef.Struct(fields, None) })
         ctx.TupleRegistry.[key] <- idx
         idx
@@ -767,6 +771,19 @@ let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
     | _ -> mapType t
 
 
+/// The mapped types of `fields` (the fields of a record or class, or of one union case) of `ent` instantiated with `genericArgs`: the entity's
+/// type parameters are bound to the (already mapped) arguments, and a use site with another binding in scope sees the entity's own.  A field of type
+/// `unit` (also `'T` bound to unit) maps to `Void`, which a struct does not keep: whoever lays out or indexes a struct skips those.
+and fieldTypesOf (ctx: Ctx) (ent: Fable.Entity) (genericArgs: Fable.Type list) (fields: Fable.Field list) : (Fable.Field * WType) list =
+    let inner =
+        if ent.GenericParameters.Length <> genericArgs.Length then ctx
+        else
+            let subst =
+                (ent.GenericParameters |> List.map (fun p -> p.Name), genericArgs |> List.map (mapTypeKnown ctx))
+                ||> List.zip |> Map.ofList
+            { ctx with TypeSubst = if subst.IsEmpty then ctx.TypeSubst else subst }
+    fields |> List.map (fun f -> f, mapTypeKnown inner f.FieldType)
+
 /// On-demand struct for ONE instantiation of a generic class (`Stack<'T>`), when the class was compiled from source: its
 /// fields with the class's type parameters bound to the (already mapped) type arguments.  Reference fields are stored
 /// nullable and every field is mutable — the constructor body assigns them.  `None` for anything else.
@@ -780,14 +797,11 @@ and registerGenericClass (ctx: Ctx) (entRef: Fable.EntityRef) (genericArgs: Fabl
         let idx = ctx.TypeDefs.Count
         ctx.GenericDuRegistry.[instKey] <- idx
         ctx.TypeDefs.Add({ Name = instKey; Def = WTypeDef.Struct([], None) })   // slot, filled below
-        let subst =
-            (ent.GenericParameters |> List.map (fun p -> p.Name), genericArgs |> List.map (mapTypeKnown ctx))
-            ||> List.zip |> Map.ofList
-        let inner = { ctx with TypeSubst = subst }
         let fields =
-            ent.FSharpFields
-            |> List.map (fun f ->
-                let ty = match mapTypeKnown inner f.FieldType with WType.Ref(i, _) -> WType.Ref(i, true) | t -> t
+            fieldTypesOf ctx ent genericArgs ent.FSharpFields
+            |> List.filter (fun (_, t) -> t <> WType.Void)
+            |> List.map (fun (f, t) ->
+                let ty = match t with WType.Ref(i, _) -> WType.Ref(i, true) | t -> t
                 { Name = f.Name; Type = ty; Mutable = true })
         ctx.TypeDefs.[idx] <- { Name = instKey; Def = WTypeDef.Struct(fields, None) }
         Some idx
@@ -809,10 +823,6 @@ and registerGenericUnion (ctx: Ctx) (entRef: Fable.EntityRef) (genericArgs: Fabl
     | Some ent when ent.IsFSharpUnion && ent.GenericParameters.Length = genericArgs.Length ->
         let baseIdx = ctx.TypeDefs.Count
         let cases = ent.UnionCases
-        let subst =
-            (ent.GenericParameters |> List.map (fun p -> p.Name), genericArgs |> List.map (mapTypeKnown ctx))
-            ||> List.zip |> Map.ofList
-        let inner = { ctx with TypeSubst = subst }
         // pre-register every index: a field can mention this union (a recursive type) or register further types
         ctx.GenericDuRegistry.[instKey] <- baseIdx
         for i in 0 .. cases.Length - 1 do
@@ -824,8 +834,8 @@ and registerGenericUnion (ctx: Ctx) (entRef: Fable.EntityRef) (genericArgs: Fabl
             ctx.TypeDefs.Add({ Name = $"{instKey}#{i}"; Def = WTypeDef.Struct([], Some baseIdx) })
         for i in 0 .. cases.Length - 1 do
             let dataFields =
-                cases.[i].UnionCaseFields
-                |> List.map (fun f -> { Name = f.Name; Type = mapTypeKnown inner f.FieldType; Mutable = false })
+                fieldTypesOf ctx ent genericArgs cases.[i].UnionCaseFields
+                |> List.map (fun (f, t) -> { Name = f.Name; Type = t; Mutable = false })
                 |> List.filter (fun f -> f.Type <> WType.Void)
             ctx.TypeDefs.[baseIdx + 1 + i] <-
                 { Name = $"{instKey}#{i}"
@@ -842,11 +852,10 @@ and registerGenericRecord (ctx: Ctx) (entRef: Fable.EntityRef) (genericArgs: Fab
         let idx = ctx.TypeDefs.Count
         ctx.GenericDuRegistry.[instKey] <- idx                         // first: a recursive field finds itself
         ctx.TypeDefs.Add({ Name = instKey; Def = WTypeDef.Struct([], None) })   // slot, filled below
-        let subst =
-            (ent.GenericParameters |> List.map (fun p -> p.Name), genericArgs |> List.map (mapTypeKnown ctx))
-            ||> List.zip |> Map.ofList
-        let inner = { ctx with TypeSubst = subst }
-        let fields = ent.FSharpFields |> List.map (fun f -> { Name = f.Name; Type = mapTypeKnown inner f.FieldType; Mutable = f.IsMutable })
+        let fields =
+            fieldTypesOf ctx ent genericArgs ent.FSharpFields
+            |> List.map (fun (f, t) -> { Name = f.Name; Type = t; Mutable = f.IsMutable })
+            |> List.filter (fun f -> f.Type <> WType.Void)
         ctx.TypeDefs.[idx] <- { Name = instKey; Def = WTypeDef.Struct(fields, None) }
         Some idx
     | _ -> None

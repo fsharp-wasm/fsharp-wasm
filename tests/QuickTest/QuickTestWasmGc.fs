@@ -4901,3 +4901,111 @@ let testOpaqueFunctionArgs () : int =
     // the function is made once, not once per element
     + (if mapped = [ 11; 12; 13 ] && arr = [| 101; 102 |] && made.Value = 2 then 1000 else 0)
     + (if Array.forall (fnSame ys.Head) arrA && Seq.exists (fnSame (List.last ys)) (Seq.ofList ys) then 10000 else 0)
+
+// ── the payload of an option is unit ──
+// A generic function instantiated with unit: `Some st -> st` reads a payload that has no value (the wrapper struct of a `unit option` has no field to read).
+let unitOptPick (decode: int -> 'S option) (init: 'S) : 'S =
+    match decode 1 with
+    | Some st -> st
+    | None -> init
+
+let testUnitOption () : int =
+    let hits = ref 0
+    unitOptPick (fun _ -> hits.Value <- hits.Value + 1; Some()) ()
+    unitOptPick (fun _ -> hits.Value <- hits.Value + 10; None) ()
+    let n = unitOptPick (fun k -> Some(k + 5)) 0
+    let found : unit option = Some()
+    (if hits.Value = 11 then 1 else 0)
+    + (if n = 6 then 10 else 0)
+    + (if (match found with Some () -> true | None -> false) then 100 else 0)
+    + (if Option.isSome found && Option.isNone (None: unit option) then 1000 else 0)
+
+// ── a tuple with an element of type unit ──
+// A generic function instantiated with unit returns `unit * 'a` or `'a * unit`: the element has no value, so the tuple has no field for it, and the fields behind it are found by counting.
+let unitPair (s: 'S) (l: int list) : 'S * int list = s, l
+let unitPairLast (s: 'S) (n: int) : int * 'S = n, s
+
+let testUnitTuple () : int =
+    let a, b = unitPair () [ 1; 2; 3 ]
+    let c, d = unitPair 5 [ 1 ]
+    let e, _ = unitPairLast () 7
+    let t = unitPair () [ 9; 9 ]
+    a
+    (if b.Length = 3 then 1 else 0)
+    + (if c = 5 && d.Length = 1 then 10 else 0)
+    + (if e = 7 then 100 else 0)
+    + (if (snd t).Length = 2 then 1000 else 0)
+
+// ── a curried function with a unit parameter, called through a generic function ──
+// `fun a b () -> …` is one closure per parameter, the last of them without any.  A caller that is instantiated with unit has no value for that argument and used to call the object as if it took two.
+let applyHandler (handle: int -> int -> 'S -> 'S * int list) (state: 'S) : int =
+    let _, xs = handle 1 2 state
+    xs.Length
+
+// a unit argument is an expression too: its effect happens once, where it stood
+let applyEffect (handle: int -> unit -> int) (r: int ref) : int = handle 7 (r.Value <- r.Value + 1)
+
+let testUnitStateHandler () : int =
+    let hits = ref 0
+    let a = applyHandler (fun a b () -> hits.Value <- hits.Value + 1; (), [ a; b ]) ()
+    let b = applyHandler (fun a b (s: int) -> s + 1, [ a; b; s ]) 5
+    let c = ref 0
+    let d = applyEffect (fun n () -> n * 2) c
+    a + 10 * b + 100 * hits.Value + (if d = 14 && c.Value = 1 then 1000 else 0)
+
+// ── a field of type unit in a record, a union case and a class ──
+// `unit` has no value, so the struct has no slot for it.  A generic type instantiated with unit (`Slot<unit>`, the state of a handler that
+// has none) must still find the fields before and behind it, and reading or writing the field itself is nothing but its effect.
+type UnitRec<'a> = { Tag: int; Payload: 'a; Last: int }
+type UnitMut<'a> = { mutable Cur: 'a; mutable Hits: int }
+type UnitOnly<'a> = { Only: 'a }
+type UnitCase<'a> = WithPayload of int * 'a * int | Plain of int
+type UnitFlags = { Id: int; Done: unit; Count: int }
+
+type UnitSlot<'a>(x: 'a) =
+    let mutable v = x
+    let mutable writes = 0
+    member _.Put(y: 'a) = v <- y; writes <- writes + 1
+    member _.Get() : 'a = v
+    member _.Writes = writes
+
+let mkUnitRec (x: 'a) : UnitRec<'a> = { Tag = 1; Payload = x; Last = 3 }
+let unitRecSum (r: UnitRec<'a>) : int = r.Tag + 10 * r.Last
+let unitRecPayload (r: UnitRec<'a>) : 'a = r.Payload
+let unitTouch (r: UnitMut<'a>) (v: 'a) : int = r.Cur <- v; r.Hits <- r.Hits + 1; r.Hits
+let unitCase (x: 'a) : UnitCase<'a> = WithPayload(4, x, 5)
+let unitCaseSum (c: UnitCase<'a>) : int = match c with WithPayload(a, _, b) -> a + 10 * b | Plain n -> n
+let unitCaseGet (c: UnitCase<'a>) (d: 'a) : 'a = match c with WithPayload(_, p, _) -> p | Plain _ -> d
+let unitWrap (x: 'a) : UnitOnly<'a> = { Only = x }
+let unitUnwrap (o: UnitOnly<'a>) : 'a = o.Only
+
+let testUnitField () : int =
+    let hits = ref 0
+    let bump () = hits.Value <- hits.Value + 1
+    // generic record: the fields around the unit one
+    let r = mkUnitRec ()
+    let a = unitRecSum r + (if (unitRecSum (mkUnitRec 7)) = 31 && unitRecPayload (mkUnitRec 7) = 7 then 1000 else 0)
+    unitRecPayload r
+    // generic record with mutable fields: assigning the unit field, then the one behind it
+    let m = { Cur = (); Hits = 0 }
+    unitTouch m () |> ignore
+    let b = unitTouch m ()
+    // generic union case: payload in the middle
+    let c = unitCase ()
+    let d = unitCaseSum c + unitCaseSum (unitCase "s") + (if unitCaseGet (unitCase 9) 0 = 9 then 100 else 0)
+    unitCaseGet c ()
+    // a record with nothing but the unit field
+    let o = unitWrap ()
+    unitUnwrap o
+    unitUnwrap (unitWrap (bump ()))
+    // a class
+    let s = UnitSlot<unit>(())
+    s.Put(())
+    s.Put(())
+    s.Get()
+    let s2 = UnitSlot<int>(1)
+    s2.Put 5
+    // a record of the program with a field of type unit
+    let f = { Id = 2; Done = bump (); Count = 9 }
+    f.Done
+    a + 100000 * b + 1000000 * d + 10 * s.Writes + s2.Get() * 10000000 + f.Id + f.Count + 10000 * hits.Value

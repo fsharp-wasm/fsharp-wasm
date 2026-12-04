@@ -225,6 +225,7 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
                 |> List.map (fun f ->
                     let ty = match mapTypeKnown ctx' f.FieldType with WType.Ref(i, false) when admitsNull f.FieldType -> WType.Ref(i, true) | t -> t
                     { Name = f.Name; Type = ty; Mutable = f.IsMutable })
+                |> List.filter (fun f -> f.Type <> WType.Void)      // a `unit` field has no value to keep
             ctx.TypeDefs.[typeIdx] <- { Name = classDecl.Entity.FullName; Def = WTypeDef.Struct(fields, None) }
             let ctx'' =
                 (ctx', classDecl.AttachedMembers)
@@ -323,6 +324,7 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
                         let ty = match mapTypeKnown ctx' f.FieldType with WType.Ref(i, _) -> WType.Ref(i, true) | t -> t
                         // mutable in the struct whatever F# says: the constructor body assigns every field once
                         { Name = f.Name; Type = ty; Mutable = true })
+                    |> List.filter (fun f -> f.Type <> WType.Void)      // a `unit` field has no value to keep
 
                 // Flattened layout: parent prefix fields + own new fields
                 let allFields, superTypeOpt =

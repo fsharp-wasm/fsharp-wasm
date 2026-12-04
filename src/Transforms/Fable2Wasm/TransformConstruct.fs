@@ -191,7 +191,9 @@ let transformValue (ctx: Ctx) (kind: ValueKind) (eval: Ctx -> Fable.Expr -> WExp
                 match (ctx.TypeDefs :> System.Collections.Generic.IList<_>).[typeIdx].Def with
                 | WTypeDef.Struct(fields, _) -> fields |> List.map (fun f -> f.Type)
                 | _ -> []
-            let padding = fieldTypes |> List.truncate (max 0 (fieldTypes.Length - wValues.Length)) |> List.map makeNumericZero
+            // (a `unit` value has no field in the struct)
+            let kept = wValues |> List.filter (fun w -> exprWType w <> WType.Void)
+            let padding = fieldTypes |> List.truncate (max 0 (fieldTypes.Length - kept.Length)) |> List.map makeNumericZero
             WExpr.StructNew(typeIdx, padding @ wValues, WType.Ref(typeIdx, false))
         | None ->
             // Record type not registered yet — emit stub
