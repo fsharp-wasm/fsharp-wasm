@@ -300,3 +300,21 @@ jobs:
           FSHARP_TUI_DIR: ${{ github.workspace }}/.deps/Amano.Tui
           FSHARP_CORE_DIR: ${{ github.workspace }}/.deps/fsharp-wasm-core
         run: bash tests/Dogfood/run.sh tui
+
+      - name: Check out fsharp-wasm-scada
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/checkout@v6
+        with:
+          repository: fsharp-wasm/fsharp-wasm-scada
+          ref: 20f638eec515256dcc3edbf4956f6579f44e81a8
+          path: .deps/fsharp-wasm-scada
+          submodules: true
+
+      # The soft PLC (IEC 61131-3 Structured Text) and the telemetry: their 71 checks run as a wasm module in Node, and the two control-room demos (the drawing library on the runtime's canvas)
+      # must compile, validate and keep `start`.  A real program that found ten faults of this compiler (docs/STATUS.md, 2026-12-04).
+      - name: Dogfood - fsharp-wasm-scada (the PLC, the telemetry and the control-room demos)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          FSHARP_COMPILER: ${{ steps.fsc.outputs.fsc }}
+          FSHARP_SCADA_DIR: ${{ github.workspace }}/.deps/fsharp-wasm-scada
+        run: bash tests/Dogfood/run.sh scada

@@ -6,6 +6,7 @@
 #   tests/Dogfood/run.sh widget-editor the widget editor of fsharp-wasm-ide: the whole FSharp.Graphics stack, as a module that must keep its exports
 #   tests/Dogfood/run.sh graphics-libs the tests of the charts of fsharp-wasm-graphics: the science charts, the charts on the data graph and the diagrams (plain checks, run in Node)
 #   tests/Dogfood/run.sh tui           Amano.Tui, the terminal UI library: its dashboard frame is drawn under .NET and as a wasm module, and the checksums must be the same
+#   tests/Dogfood/run.sh scada         fsharp-wasm-scada: the suites of the soft PLC (Structured Text) and the telemetry, and the two control-room demos (they must compile, validate and keep `start`)
 #
 # Why: the QuickTests are small programs written to hit one feature each.  A real program meets the combinations: since these libraries
 # compile, seven faults were found and fixed that no QuickTest had shown (equality of unions with lists, list-of-class equality, `contains`
@@ -17,11 +18,12 @@
 #   FSHARP_IDE_DIR         fsharp-wasm-ide, with `git submodule update --init`                  (default ../fsharp-wasm-ide)
 #   FSHARP_GRAPHICS_DIR    fsharp-wasm-graphics, with `git submodule update --init`             (default ../fsharp-wasm-graphics)
 #   FSHARP_TUI_DIR         Amano.Tui                                                            (default ../Amano.Tui)
+#   FSHARP_SCADA_DIR       fsharp-wasm-scada, with `git submodule update --init`                (default ../fsharp-wasm-scada)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-WHAT="${1:?usage: run.sh core-libs|newsletter|widget-editor|graphics-libs|tui}"
+WHAT="${1:?usage: run.sh core-libs|newsletter|widget-editor|graphics-libs|tui|scada}"
 OUT="$HERE/output/$WHAT"
 
 compile() {   # <project directory> <output directory>
@@ -101,6 +103,31 @@ case "$WHAT" in
     echo "$got"
     [ "$got" = "$want" ] || { echo "✗ the compiled module draws another frame than .NET does" >&2; exit 1; }
     echo "✓ the same frame under .NET and as WebAssembly GC"
+    ;;
+  scada)
+    SC="${FSHARP_SCADA_DIR:-$ROOT/../fsharp-wasm-scada}"
+    need "$SC/tests/Scada.WasmTests" fsharp-wasm-scada "$SC" FSHARP_SCADA_DIR
+    [ -d "$SC/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] && [ -d "$SC/lib/runtime/src" ] && [ -d "$SC/lib/wasmecto/src" ] \
+      || { echo "the submodules of $SC are empty: git submodule update --init" >&2; exit 2; }
+    source "$SC/build/env.sh"                 # FSHARP_WASM_CORE_DIR = its lib/fsharp-wasm-core
+    dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
+    echo "==> Compiling the suites of FSharp.Wasm.Plc and FSharp.Wasm.Telemetry..."
+    compile "$SC/tests/Scada.WasmTests" "$OUT/tests"
+    validate "$OUT/tests/WasmTests.wasm"
+    echo "==> Running WasmTests.wasm in Node..."
+    node "$ROOT/tests/Wasm/run.mjs" "$OUT/tests/WasmTests.wasm"
+    # the pages boot a module with `start`: both demos must still compile, validate and export it
+    for demo in Plc Scada; do
+      echo "==> Compiling the $demo demo (the Hmi library on the runtime's Browser.Canvas)..."
+      compile "$SC/demos/$demo" "$OUT/$demo"
+      validate "$OUT/$demo/$demo.wasm"
+      node -e '
+        const fs = require("fs");
+        const m = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+        const names = WebAssembly.Module.exports(m).map((e) => e.name);
+        if (!names.includes("start")) { console.error("the " + process.argv[2] + " module no longer exports `start`: " + names.join(", ")); process.exit(1); }
+        console.log("the " + process.argv[2] + " module is " + fs.statSync(process.argv[1]).size + " bytes and exports `start`");' "$OUT/$demo/$demo.wasm" "$demo"
+    done
     ;;
   widget-editor)
     IDE="${FSHARP_IDE_DIR:-$ROOT/../fsharp-wasm-ide}"

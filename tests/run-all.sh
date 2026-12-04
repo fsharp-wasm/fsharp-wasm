@@ -34,6 +34,7 @@ SUITES=(
   "widget-editor|tests/Dogfood/run.sh widget-editor"
   "graphics-libs|tests/Dogfood/run.sh graphics-libs"
   "tui|tests/Dogfood/run.sh tui"
+  "scada|tests/Dogfood/run.sh scada"
   "packages|tests/Packages/run.sh"
 )
 
