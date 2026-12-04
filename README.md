@@ -296,3 +296,4 @@ is fixed in the compiler, not worked around here).
 - [Fable](https://fable.io) — The F# to JavaScript/Python/Rust/Dart compiler that provides our frontend
 - [Bytecode Alliance](https://bytecodealliance.org/) — For `wasm-tools` and the Component Model
 - [WebAssembly Community Group](https://www.w3.org/community/webassembly/) — For the WasmGC specification
+- [Cloudflare](https://www.cloudflare.com/) — Workers is the first edge host for our WasmGC modules (see fsharp-wasm-edge)
