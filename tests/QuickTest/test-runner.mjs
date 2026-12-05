@@ -382,6 +382,7 @@ check("arrayPartitionAveragePick: Array.partition, average, averageBy, pick, fin
 check("arrayGroupByDistinctBy: Array.groupBy and distinctBy by int, string and tuple keys", 334656531, exp.testArrayGroupByDistinctBy());
 check("arrayWindowedChunkZip3: Array.windowed, chunkBySize, zip3, unzip3, mapi2, iteri2", 507715986, exp.testArrayWindowedChunkZip3());
 check("arrayRemoveInsertUpdate: Array.removeAt, insertAt, updateAt", 86521486, exp.testArrayRemoveInsertUpdate());
+check("referenceEqualsIsIdentity: obj.ReferenceEquals and PhysicalEquality compare identity, `=` content, a value is not null", 11684, exp.testReferenceEqualsIsIdentity());
 check("arrayLastEmpty: Array.last [||] raises", -1, exp.testArrayLastEmpty());
 check("seqLast: Seq.last of a seq", 3, exp.testSeqLast());
 check("listSortDesc: (sortDescending [3;1;4;1;5;9]).Head = 9", 9, exp.testListSortDesc(),);

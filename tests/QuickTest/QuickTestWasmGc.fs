@@ -1296,6 +1296,26 @@ let testArrayRemoveInsertUpdate () : int =
     let ws = Array.insertAt 1 "mid" [| "a"; "z" |]
     mixInts [ r0.Length; r0.[0]; r3.Length; r3.[2]; rBad; i0.Length; i0.[0]; i0.[1]; i2.[2]; i2.[3]; i4.[4]; i4.[3]; iBad; u1.[1]; u1.[2]; Array.sum u1; uBad; ws.Length; ws.[1].Length; ws.[2].Length ]
 
+// ── Identity: `obj.ReferenceEquals` and `LanguagePrimitives.PhysicalEquality` (found by the control room of fsharp-wasm-scada, 2026-12-05: a record copy `{ m with A = m.A }` was "the same" as `m`) ──
+type IdentityRecord = { IdA: int; IdB: string }
+type IdentityUnion = IdCircle of int | IdSquare of string
+
+/// Test: `obj.ReferenceEquals` and `PhysicalEquality` ask whether two values are the same object, whatever they hold (they compared by content before): a record, a union case, a tuple and an array, each against itself
+/// and against an equal copy; `=` stays a comparison of content; a value is not null.  One bit for each answer.
+let testReferenceEqualsIsIdentity () : int =
+    let p = { IdA = 1; IdB = "a" }
+    let copy = { p with IdA = p.IdA }
+    let u = IdCircle 1
+    let t = (1, "x")
+    let arr = [| 1; 2 |]
+    [ obj.ReferenceEquals(p, p); obj.ReferenceEquals(p, copy); p = copy
+      obj.ReferenceEquals(u, u); obj.ReferenceEquals(u, IdCircle 1); u = IdCircle 1
+      obj.ReferenceEquals(t, t); obj.ReferenceEquals(t, (1, "x"))
+      obj.ReferenceEquals(arr, arr); obj.ReferenceEquals(arr, [| 1; 2 |])
+      LanguagePrimitives.PhysicalEquality p copy; LanguagePrimitives.PhysicalEquality p p
+      obj.ReferenceEquals(p, null); obj.ReferenceEquals(null, p) ]
+    |> List.fold (fun acc b -> acc * 2 + (if b then 1 else 0)) 0
+
 /// Test: (List.sortDescending [3;1;4;1;5;9]).Head = 9
 let testListSortDesc () : int =
     (List.sortDescending [3; 1; 4; 1; 5; 9]).Head

@@ -16,6 +16,18 @@ open WasmGc.Transforms.TransformHelpers
 // Operation translation
 // ─────────────────────────────────────────────────────────────────
 
+/// A value that is an object (not a number, not a text): `ref.eq` tells whether two of them are the same one.
+let private isReference (w: WExpr) : bool =
+    match exprWType w with
+    | WType.Ref(idx, _) -> idx <> StringTypeIdx
+    | _ -> false
+
+/// The literal `null`: `obj.ReferenceEquals(x, null)` passes it as `Unchecked.defaultof<obj>`, which is the constant 0 here (an `obj` has no reference type of its own).
+let private isNull (w: WExpr) : bool =
+    match w with
+    | WExpr.Const(WConst.Null _) | WExpr.Const(WConst.I32 0) -> true
+    | _ -> false
+
 let transformOperation
     (ctx: Ctx)
     (eval: Ctx -> Fable.Expr -> WExpr)
@@ -72,17 +84,6 @@ let transformOperation
         elif (op = BinaryEqual || op = BinaryUnequal) && isClassInstance ctx left then
             let same = WExpr.Compare(WCompareOp.RefEq, eval ctx left, eval ctx right)
             if op = BinaryUnequal then WExpr.Unary(WUnaryOp.Eqz, same, WType.I32) else same
-        // ── Structural equality for records, data-carrying DUs, and tuples ──
-        elif (op = BinaryEqual || op = BinaryUnequal) &&
-             (match left.Type with
-              | Fable.Type.Tuple _ | Fable.Type.AnonymousRecordType _ -> true
-              | Fable.Type.DeclaredType(entRef, _) -> Map.containsKey entRef.FullName ctx.TypeRegistry
-              | _ -> false) then
-            // Ensure the wasm type is registered (mapTypeKnown may create a fresh TupleRegistry entry)
-            let wLeft = eval ctx left
-            let wRight = eval ctx right
-            let eq = structuralEquals ctx wLeft wRight
-            if op = BinaryUnequal then WExpr.Unary(WUnaryOp.Eqz, eq, WType.I32) else eq
         else
         let wLeft = eval ctx left
         let wRight = eval ctx right
@@ -105,9 +106,15 @@ let transformOperation
         | BinaryEqual | BinaryUnequal when (match exprWType wLeft with WType.Ref(i, _) -> i = StringTypeIdx | _ -> false) ->
             let eq = strEquals ctx wLeft wRight
             if op = BinaryUnequal then WExpr.Unary(WUnaryOp.Eqz, eq, WType.I32) else eq
-        | BinaryEqual | BinaryUnequal when structural ->
-            let eq = structuralEquals ctx wLeft wRight
-            if op = BinaryUnequal then WExpr.Unary(WUnaryOp.Eqz, eq, WType.I32) else eq
+        // A Binary node over two references is a comparison of identity.  The front end compiles `=` of a record, a union, a tuple or an array to a call of Util.equals (structural, below), and
+        // gives the node of `=` of two numbers (JavaScript's ===) to `obj.ReferenceEquals`, `LanguagePrimitives.PhysicalEquality` and `=` of two ResizeArrays: the same object, whatever the content
+        // (measured 2026-12-05: a record copy `{ m with A = m.A }` was "the same object" as `m` here and a new one on .NET).
+        | BinaryEqual | BinaryUnequal when isReference wLeft || isReference wRight ->
+            let same =
+                if isNull wRight then WExpr.RefIsNull wLeft
+                elif isNull wLeft then WExpr.RefIsNull wRight
+                else WExpr.Compare(WCompareOp.RefEq, wLeft, wRight)
+            if op = BinaryUnequal then WExpr.Unary(WUnaryOp.Eqz, same, WType.I32) else same
         // Comparisons → WExpr.Compare
         | BinaryEqual ->
             WExpr.Compare(WCompareOp.Eq, wLeft, wRight)
