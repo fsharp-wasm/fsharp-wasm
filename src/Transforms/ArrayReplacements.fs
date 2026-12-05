@@ -50,6 +50,14 @@ let private arrayBuiltBy (arrIdx: int) (arrRefT: WType) (n: WExpr) (elem: WExpr 
         return res
     }
 
+/// The first `n` elements of `buf` in an array of their own: what a buffer that was made as long as its source becomes when it is only partly filled.
+let private arrayHead (acc: ArrayAccess) (buf: WExpr) (n: WExpr) : WExpr =
+    wasm {
+        let! dst = arrayNew acc.TypeIdx n acc.Default acc.RefT
+        do! arrayCopy dst i32Zero buf i32Zero n
+        return dst
+    }
+
 /// Is this the type of a `seq<'T>` (what a `seq` parameter, or a coercion to `seq`, says)?
 let isSeqType (t: Fable.Type) =
     match t with
@@ -502,7 +510,7 @@ let tryArrayInline
                 })
             | None -> None
         | _ -> None
-    | "tryItem" | "tryLast" ->
+    | "tryItem" | "tryLast" | "tryHead" ->
         match fableArgs, wArgs with
         | (arrArg :: _), _ ->
             match arrElemT (List.last fableArgs).Type with
@@ -514,9 +522,146 @@ let tryArrayInline
                 Some(wasm {
                     let! src = wSrc
                     let! len = arrayLen src
-                    let! i = if selector = "tryLast" then sub len (i32Const 1) else List.head wArgs
+                    let! i = match selector with "tryLast" -> sub len (i32Const 1) | "tryHead" -> i32Const 0 | _ -> List.head wArgs
                     return! wasmIf (wasmOr (ltS i (i32Const 0)) (geS i len)) none (some (a.Get(src, i)))
                 })
+            | None -> None
+        | _ -> None
+    // ── Array.exactlyOne / tryExactlyOne: the one element of an array of one (ArgumentException / None for any other length) ──
+    | "exactlyOne" | "tryExactlyOne" ->
+        match fableArgs, wArgs with
+        | [ arrArg ], [ wSrc ] ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let eT = mapTypeKnown ctx eFT
+                let a = mkArrayShape eT (getOrAddArrayTypeFor ctx eFT eT)
+                if selector = "exactlyOne" then
+                    Some(wasm {
+                        let! src = wSrc
+                        do! wasmWhen (ne (arrayLen src) (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                        return a.Get(src, i32Zero)
+                    })
+                else
+                    let _, some, none = optionRepr ctx eT
+                    Some(wasm {
+                        let! src = wSrc
+                        return! wasmIf (ne (arrayLen src) (i32Const 1)) none (some (a.Get(src, i32Zero)))
+                    })
+            | None -> None
+        | _ -> None
+    // ── Array.takeWhile / skipWhile: the elements before the first one that fails the predicate / from it on ──
+    | "takeWhile" | "skipWhile" ->
+        match fableArgs, wArgs with
+        | [ UnaryLambda(farg, fbody); arrArg ], [ _; wSrc ] ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let eT = mapTypeKnown ctx eFT
+                let acc = arrayAccessFor ctx eFT eT
+                let wPred = transform (ctx.WithLocal(farg.Name, eT)) fbody
+                Some(wasm {
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    let! k = mut i32Zero
+                    while! (wasmAnd (ltS k.Val len) (WExpr.Let(farg.Name, acc.Read src k.Val, wPred))) do
+                        do! k.Set(add k.Val i32One)
+                    let start, count = if selector = "skipWhile" then k.Val, sub len k.Val else i32Zero, k.Val
+                    let! dst = arrayNew acc.TypeIdx count acc.Default acc.RefT
+                    do! arrayCopy dst i32Zero src start count
+                    return dst
+                })
+            | None -> None
+        | _ -> None
+    // ── Array.splitAt n arr — (the first n, the rest); ArgumentException when n leaves the array ──
+    | "splitAt" ->
+        match fableArgs, wArgs, ty with
+        | [ _; arrArg ], [ wN; wSrc ], WType.Ref(tupleIdx, _) ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let acc = arrayAccessFor ctx eFT (mapTypeKnown ctx eFT)
+                Some(wasm {
+                    let! n = wN
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    do! wasmWhen (wasmOr (ltS n i32Zero) (gtS n len)) (WExpr.Throw WExpr.Nop)
+                    let! first = arrayNew acc.TypeIdx n acc.Default acc.RefT
+                    do! arrayCopy first i32Zero src i32Zero n
+                    let! rest = arrayNew acc.TypeIdx (sub len n) acc.Default acc.RefT
+                    do! arrayCopy rest i32Zero src n (sub len n)
+                    return structNew tupleIdx [ first; rest ] (WType.Ref(tupleIdx, false))
+                })
+            | None -> None
+        | _ -> None
+    // ── Array.partition pred arr — (the elements that satisfy it, the others), each in order; the predicate runs once per element ──
+    | "partition" ->
+        match fableArgs, wArgs, ty with
+        | [ UnaryLambda(farg, fbody); arrArg ], [ _; wSrc ], WType.Ref(tupleIdx, _) ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let eT = mapTypeKnown ctx eFT
+                let acc = arrayAccessFor ctx eFT eT
+                let wPred = transform (ctx.WithLocal(farg.Name, eT)) fbody
+                let elem = WExpr.LocalGet(farg.Name, eT)
+                Some(wasm {
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    // both halves are as long as the source and cut to what they hold at the end
+                    let! yes = arrayNew acc.TypeIdx len acc.Default acc.RefT
+                    let! no = arrayNew acc.TypeIdx len acc.Default acc.RefT
+                    let! ny = mut i32Zero
+                    let! nn = mut i32Zero
+                    do! Wasm.for_ len (fun i ->
+                            WExpr.Let(farg.Name, acc.Read src i,
+                                wasmIf wPred
+                                    (sequence [ acc.Write yes ny.Val elem; ny.Set(add ny.Val i32One) ])
+                                    (sequence [ acc.Write no nn.Val elem; nn.Set(add nn.Val i32One) ])))
+                    let! a = arrayHead acc yes ny.Val
+                    let! b = arrayHead acc no nn.Val
+                    return structNew tupleIdx [ a; b ] (WType.Ref(tupleIdx, false))
+                })
+            | None -> None
+        | _ -> None
+    // ── Array.average / averageBy — the mean of floats (or of the projection); ArgumentException for an empty array ──
+    | "average" | "averageBy" ->
+        let proj, arrArg =
+            match fableArgs with
+            | UnaryLambda(x, body) :: arr :: _ -> Some(x, body), Some arr
+            | arr :: _ -> None, Some arr
+            | [] -> None, None
+        match arrArg |> Option.bind (fun arr -> arrElemT arr.Type |> Option.map (fun t -> arr, t)), ty with
+        | Some(arr, eFT), (WType.F64 | WType.F32) ->
+            let eT = mapTypeKnown ctx eFT
+            let a = mkArrayShape eT (getOrAddArrayTypeFor ctx eFT eT)
+            let term =
+                match proj with
+                | Some(x, body) ->
+                    let wBody = transform (ctx.WithLocal(x.Name, eT)) body
+                    (fun elem -> WExpr.Let(x.Name, elem, wBody))
+                | None -> id
+            Some(wasm {
+                let! src = transform ctx arr
+                let! len = arrayLen src
+                do! wasmWhen (ltS len (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                let! total = arrayFold (LabelGen "aavg") a src (makeNumericZero ty) ty (fun acc elem -> checkedAdd acc (term elem) ty)
+                return WExpr.Binary(WBinaryOp.DivS, total, WExpr.Unary(WUnaryOp.ConvertI32S, len, ty), ty)
+            })
+        | _ -> None
+    // ── Array.pick f arr — the payload of the first `Some` the callback returns (once per element); KeyNotFoundException when there is none ──
+    | "pick" ->
+        match fableArgs with
+        | [ UnaryLambda(farg, fbody); arrArg ] ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let eT = mapTypeKnown ctx eFT
+                let a = mkArrayShape eT (getOrAddArrayTypeFor ctx eFT eT)
+                let wBody = transform (ctx.WithLocal(farg.Name, eT)) fbody
+                match exprWType wBody with
+                | WType.Ref(optIdx, _) as resTy ->
+                    Some(wasm {
+                        let! r = arrayPick (LabelGen "apicku") a (transform ctx arrArg) resTy (fun elem -> WExpr.Let(farg.Name, elem, wBody)) (WExpr.Const(WConst.Null resTy))
+                        do! wasmWhen (refIsNull r) (WExpr.Throw WExpr.Nop)
+                        return WasmGc.Transforms.OptionResultTransforms.unwrapSome r optIdx ty
+                    })
+                | _ -> None
             | None -> None
         | _ -> None
     // Array.foldBack f arr state — right to left
@@ -619,6 +764,324 @@ let tryArrayInline
                             eq (arrayExistsIn gen a buf kept (fun seen -> WasmGc.Runtime.Equality.structuralEquals ctx seen elem)) i32Zero))
             | None -> None
         | _ -> None
+    // ── Array.countBy f arr — [| (key, count); … |], the keys in the order they first appear (equal by content: strings, tuples, unions) ──
+    | "countBy" | "Array_countBy" ->
+        match fableArgs with
+        | UnaryLambda(farg, fbody) :: arrArg :: _ ->   // Fable passes the equality comparer after the array; equality is by content here
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let eT = mapTypeKnown ctx eFT
+                let keyFT = fbody.Type
+                let keyT = mapTypeKnown ctx keyFT
+                let keysIdx = getOrAddArrayTypeFor ctx keyFT keyT
+                let countsIdx = getOrAddArrayType ctx WType.I32
+                let tupleIdx = getOrAddTupleType ctx [keyT; WType.I32]
+                let tupleRefT = WType.Ref(tupleIdx, false)
+                let resArrIdx = getOrAddArrayType ctx tupleRefT
+                let gen = LabelGen("acntb")
+                let kv = gen.Next("k")
+                let wArr = transform ctx arrArg
+                let wKey = transform (ctx.WithLocal(farg.Name, eT)) fbody
+                Some(wasm {
+                    let! src = wArr
+                    // at most one distinct key per element: the keys and their counts are cut to `n` at the end
+                    let! keys = arrayNew keysIdx (arrayLen src) (makeNumericZero keyT) (WType.Ref(keysIdx, false))
+                    let! counts = arrayNew countsIdx (arrayLen src) i32Zero (WType.Ref(countsIdx, false))
+                    let! n = mut i32Zero
+                    let! at = mut (i32Const -1)
+                    let! j = mut i32Zero
+                    do! Wasm.for_ (arrayLen src) (fun idx ->
+                            WExpr.Let(farg.Name, arrayGet src idx eT,
+                                WExpr.Let(kv, wKey,
+                                    let key = WExpr.LocalGet(kv, keyT)
+                                    sequence [
+                                        at.Set(i32Const -1)
+                                        j.Set i32Zero
+                                        makeWhileLoop (wasmAnd (ltS at.Val i32Zero) (ltS j.Val n.Val))
+                                            (sequence [
+                                                wasmWhen (WasmGc.Runtime.Equality.structuralEquals ctx (arrayGet keys j.Val keyT) key) (at.Set j.Val)
+                                                j.Set(add j.Val i32One) ])
+                                        wasmIf (geS at.Val i32Zero)
+                                            (arraySet counts at.Val (add (arrayGet counts at.Val WType.I32) i32One))
+                                            (sequence [ arraySet keys n.Val key; arraySet counts n.Val i32One; n.Set(add n.Val i32One) ]) ])))
+                    return! arrayBuiltBy resArrIdx (WType.Ref(resArrIdx, false)) n.Val (fun idx ->
+                                structNew tupleIdx [arrayGet keys idx keyT; arrayGet counts idx WType.I32] tupleRefT)
+                })
+            | None -> None
+        | _ -> None
+    // ── Array.distinctBy f arr — the first element of each key, in order (keys equal by content: strings, tuples, unions); f runs once per element ──
+    | "distinctBy" | "Array_distinctBy" ->
+        match fableArgs with
+        | UnaryLambda(farg, fbody) :: arrArg :: _ ->   // Fable passes the equality comparer after the array; equality is by content here
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let eT = mapTypeKnown ctx eFT
+                let elem = arrayAccessFor ctx eFT eT
+                let keyT = mapTypeKnown ctx fbody.Type
+                let key = arrayAccess ctx keyT
+                let wKey = transform (ctx.WithLocal(farg.Name, eT)) fbody
+                let kv = LabelGen("adstb").Next("k")
+                Some(wasm {
+                    let! src = transform ctx arrArg
+                    let! len = arrayLen src
+                    let! kept = arrayNew elem.TypeIdx len elem.Default elem.RefT   // the elements that stay, in order
+                    let! keys = arrayNew key.TypeIdx len key.Default key.RefT      // and their keys
+                    let! n = mut i32Zero
+                    let! seen = mut i32Zero
+                    let! j = mut i32Zero
+                    do! Wasm.for_ len (fun idx ->
+                            WExpr.Let(farg.Name, elem.Read src idx,
+                                WExpr.Let(kv, wKey,
+                                    let k = WExpr.LocalGet(kv, keyT)
+                                    sequence [
+                                        seen.Set i32Zero
+                                        j.Set i32Zero
+                                        makeWhileLoop (wasmAnd (eq seen.Val i32Zero) (ltS j.Val n.Val))
+                                            (sequence [
+                                                wasmWhen (WasmGc.Runtime.Equality.structuralEquals ctx (key.Read keys j.Val) k) (seen.Set i32One)
+                                                j.Set(add j.Val i32One) ])
+                                        wasmWhen (eq seen.Val i32Zero)
+                                            (sequence [ key.Write keys n.Val k
+                                                        elem.Write kept n.Val (WExpr.LocalGet(farg.Name, eT))
+                                                        n.Set(add n.Val i32One) ]) ])))
+                    return! arrayHead elem kept n.Val
+                })
+            | None -> None
+        | _ -> None
+    // ── Array.groupBy f arr — [| (key, the elements of that key); … |], the keys in the order they first appear, the elements in their order (keys equal by content) ──
+    | "groupBy" | "Array_groupBy" ->
+        match fableArgs, ty with
+        | UnaryLambda(farg, fbody) :: arrArg :: _, WType.Ref(resArrIdx, _) ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let eT = mapTypeKnown ctx eFT
+                let elem = arrayAccessFor ctx eFT eT
+                let keyFT = fbody.Type
+                let keyT = mapTypeKnown ctx keyFT
+                let key = arrayAccess ctx keyT
+                let ints = arrayAccess ctx WType.I32
+                match mapTypeKnown ctx (Fable.Type.Tuple([ keyFT; Fable.Type.Array(eFT, Fable.ArrayKind.MutableArray) ], false)) with
+                | WType.Ref(tupleIdx, _) ->
+                    let tupleRefT = WType.Ref(tupleIdx, false)
+                    let wKey = transform (ctx.WithLocal(farg.Name, eT)) fbody
+                    let kv = LabelGen("agrpb").Next("k")
+                    Some(wasm {
+                        let! src = transform ctx arrArg
+                        let! len = arrayLen src
+                        let! keys = arrayNew key.TypeIdx len key.Default key.RefT       // the distinct keys, in order of appearance
+                        let! group = arrayNew ints.TypeIdx len i32Zero ints.RefT        // the group of each element
+                        let! counts = arrayNew ints.TypeIdx len i32Zero ints.RefT       // the size of each group
+                        let! n = mut i32Zero
+                        let! at = mut i32Zero
+                        let! j = mut i32Zero
+                        do! Wasm.for_ len (fun idx ->
+                                WExpr.Let(farg.Name, elem.Read src idx,
+                                    WExpr.Let(kv, wKey,
+                                        let k = WExpr.LocalGet(kv, keyT)
+                                        sequence [
+                                            at.Set(i32Const -1)
+                                            j.Set i32Zero
+                                            makeWhileLoop (wasmAnd (ltS at.Val i32Zero) (ltS j.Val n.Val))
+                                                (sequence [
+                                                    wasmWhen (WasmGc.Runtime.Equality.structuralEquals ctx (key.Read keys j.Val) k) (at.Set j.Val)
+                                                    j.Set(add j.Val i32One) ])
+                                            wasmWhen (ltS at.Val i32Zero) (sequence [ key.Write keys n.Val k; at.Set n.Val; n.Set(add n.Val i32One) ])
+                                            ints.Write group idx at.Val
+                                            ints.Write counts at.Val (add (ints.Read counts at.Val) i32One) ])))
+                        // the elements in group order (a counting sort: stable and linear), then one slice per group
+                        let! starts = arrayNew ints.TypeIdx (add n.Val i32One) i32Zero ints.RefT
+                        do! Wasm.for_ n.Val (fun g -> ints.Write starts (add g i32One) (add (ints.Read starts g) (ints.Read counts g)))
+                        let! fill = arrayNew ints.TypeIdx (add n.Val i32One) i32Zero ints.RefT
+                        do! arrayCopy fill i32Zero starts i32Zero (add n.Val i32One)
+                        let! sorted = arrayNew elem.TypeIdx len elem.Default elem.RefT
+                        do! Wasm.for_ len (fun idx ->
+                                let g = ints.Read group idx
+                                sequence [ elem.Write sorted (ints.Read fill g) (elem.Read src idx)
+                                           ints.Write fill g (add (ints.Read fill g) i32One) ])
+                        return! arrayBuiltBy resArrIdx (WType.Ref(resArrIdx, false)) n.Val (fun g ->
+                                    wasm {
+                                        let! part = arrayNew elem.TypeIdx (ints.Read counts g) elem.Default elem.RefT
+                                        do! arrayCopy part i32Zero sorted (ints.Read starts g) (ints.Read counts g)
+                                        return structNew tupleIdx [ key.Read keys g; part ] tupleRefT
+                                    })
+                    })
+                | _ -> None
+            | None -> None
+        | _ -> None
+    // ── Array.windowed size arr — the runs of `size` neighbours: [| a0..a(size-1); a1..a(size); … |], none when the array is shorter; ArgumentException for a size below 1 ──
+    | "windowed" ->
+        match fableArgs, wArgs, ty with
+        | [ _; arrArg ], [ wSize; wSrc ], WType.Ref(resArrIdx, _) ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let elem = arrayAccessFor ctx eFT (mapTypeKnown ctx eFT)
+                Some(wasm {
+                    let! size = wSize
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    do! wasmWhen (leS size i32Zero) (WExpr.Throw WExpr.Nop)
+                    let! n = wasmIf (gtS size len) i32Zero (add (sub len size) i32One)
+                    return! arrayBuiltBy resArrIdx (WType.Ref(resArrIdx, false)) n (fun w ->
+                                wasm {
+                                    let! part = arrayNew elem.TypeIdx size elem.Default elem.RefT
+                                    do! arrayCopy part i32Zero src w size
+                                    return part
+                                })
+                })
+            | None -> None
+        | _ -> None
+    // ── Array.chunkBySize size arr — consecutive pieces of `size` elements, the last one shorter; ArgumentException for a size below 1 ──
+    | "chunkBySize" ->
+        match fableArgs, wArgs, ty with
+        | [ _; arrArg ], [ wSize; wSrc ], WType.Ref(resArrIdx, _) ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let elem = arrayAccessFor ctx eFT (mapTypeKnown ctx eFT)
+                Some(wasm {
+                    let! size = wSize
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    do! wasmWhen (leS size i32Zero) (WExpr.Throw WExpr.Nop)
+                    return! arrayBuiltBy resArrIdx (WType.Ref(resArrIdx, false)) (div_ (add len (sub size i32One)) size) (fun c ->
+                                wasm {
+                                    let! start = mul c size
+                                    let! count = wasmIf (gtS (sub len start) size) size (sub len start)
+                                    let! part = arrayNew elem.TypeIdx count elem.Default elem.RefT
+                                    do! arrayCopy part i32Zero src start count
+                                    return part
+                                })
+                })
+            | None -> None
+        | _ -> None
+    // ── Array.zip3 / unzip3 — arrays of triples and back; ArgumentException when the lengths differ ──
+    | "zip3" ->
+        match fableArgs, wArgs with
+        | [ xs; ys; zs ], [ wX; wY; wZ ] ->
+            match arrElemT xs.Type, arrElemT ys.Type, arrElemT zs.Type with
+            | Some xFT, Some yFT, Some zFT ->
+                let xT, yT, zT = mapTypeKnown ctx xFT, mapTypeKnown ctx yFT, mapTypeKnown ctx zFT
+                let tupleIdx = getOrAddTupleType ctx [ xT; yT; zT ]
+                let tupleRefT = WType.Ref(tupleIdx, false)
+                let resArrIdx = getOrAddArrayType ctx tupleRefT
+                Some(wasm {
+                    let! a = wX
+                    let! b = wY
+                    let! c = wZ
+                    do! wasmWhen (wasmOr (ne (arrayLen a) (arrayLen b)) (ne (arrayLen a) (arrayLen c))) (WExpr.Throw WExpr.Nop)
+                    return! arrayBuiltBy resArrIdx (WType.Ref(resArrIdx, false)) (arrayLen a) (fun i ->
+                                structNew tupleIdx [ arrayGet a i xT; arrayGet b i yT; arrayGet c i zT ] tupleRefT)
+                })
+            | _ -> None
+        | _ -> None
+    | "unzip3" ->
+        match fableArgs, ty with
+        | [ arrArg ], WType.Ref(resTupleIdx, _) ->
+            match arrElemT arrArg.Type with
+            | Some(Fable.Type.Tuple([ ta; tb; tc ], _) as tripleFT) ->
+                let aT, bT, cT = mapTypeKnown ctx ta, mapTypeKnown ctx tb, mapTypeKnown ctx tc
+                let tripleT = mapTypeKnown ctx tripleFT
+                let aAcc, bAcc, cAcc = arrayAccessFor ctx ta aT, arrayAccessFor ctx tb bT, arrayAccessFor ctx tc cT
+                Some(wasm {
+                    let! src = transform ctx arrArg
+                    let! n = arrayLen src
+                    let! aArr = arrayNew aAcc.TypeIdx n aAcc.Default aAcc.RefT
+                    let! bArr = arrayNew bAcc.TypeIdx n bAcc.Default bAcc.RefT
+                    let! cArr = arrayNew cAcc.TypeIdx n cAcc.Default cAcc.RefT
+                    do! Wasm.for_ n (fun idx -> wasm {
+                            let! t = arrayGet src idx tripleT
+                            do! aAcc.Write aArr idx (structGet t 0 aT)
+                            do! bAcc.Write bArr idx (structGet t 1 bT)
+                            return! cAcc.Write cArr idx (structGet t 2 cT)
+                        })
+                    return structNew resTupleIdx [ aArr; bArr; cArr ] (WType.Ref(resTupleIdx, false))
+                })
+            | _ -> None
+        | _ -> None
+    // ── Array.mapi2 / iteri2 — `f index x y` over two arrays of the same length (ArgumentException otherwise) ──
+    | "mapIndexed2" | "iterateIndexed2" ->
+        match fableArgs with
+        | [ TernaryLambda(ix, x, y, body); xs; ys ] ->
+            match arrElemT xs.Type, arrElemT ys.Type with
+            | Some xFT, Some yFT ->
+                let xT, yT = mapTypeKnown ctx xFT, mapTypeKnown ctx yFT
+                let wBody = transform (ctx.WithLocal(ix.Name, WType.I32).WithLocal(x.Name, xT).WithLocal(y.Name, yT)) body
+                let call i xv yv = WExpr.Let(ix.Name, i, WExpr.Let(x.Name, xv, WExpr.Let(y.Name, yv, wBody)))
+                if selector = "iterateIndexed2" then
+                    Some(wasm {
+                        let! a = transform ctx xs
+                        let! b = transform ctx ys
+                        do! wasmWhen (ne (arrayLen a) (arrayLen b)) (WExpr.Throw WExpr.Nop)
+                        do! Wasm.for_ (arrayLen a) (fun i -> call i (arrayGet a i xT) (arrayGet b i yT))
+                    })
+                else
+                    let res = arrayAccessFor ctx body.Type (mapTypeKnown ctx body.Type)
+                    Some(wasm {
+                        let! a = transform ctx xs
+                        let! b = transform ctx ys
+                        let! n = arrayLen a
+                        do! wasmWhen (ne n (arrayLen b)) (WExpr.Throw WExpr.Nop)
+                        let! dst = arrayNew res.TypeIdx n res.Default res.RefT
+                        do! Wasm.for_ n (fun i -> res.Write dst i (call i (arrayGet a i xT) (arrayGet b i yT)))
+                        return dst
+                    })
+            | _ -> None
+        | _ -> None
+    // ── Array.removeAt index arr / insertAt index x arr / updateAt index x arr — a new array; ArgumentException when the index leaves the array (insertAt may take its end) ──
+    | "removeAt" | "insertAt" | "updateAt" ->
+        match arrElemT (List.last fableArgs).Type with
+        | Some eFT when fableArgs.Length = (if selector = "removeAt" then 2 else 3) ->
+            let elem = arrayAccessFor ctx eFT (mapTypeKnown ctx eFT)
+            let wI, wSrc = List.head wArgs, List.last wArgs
+            match selector with
+            | "removeAt" ->
+                Some(wasm {
+                    let! i = wI
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    do! wasmWhen (wasmOr (ltS i i32Zero) (geS i len)) (WExpr.Throw WExpr.Nop)
+                    let! dst = arrayNew elem.TypeIdx (sub len i32One) elem.Default elem.RefT
+                    do! arrayCopy dst i32Zero src i32Zero i
+                    do! arrayCopy dst i src (add i i32One) (sub (sub len i) i32One)
+                    return dst
+                })
+            | "insertAt" ->
+                Some(wasm {
+                    let! i = wI
+                    let! v = List.item 1 wArgs
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    do! wasmWhen (wasmOr (ltS i i32Zero) (gtS i len)) (WExpr.Throw WExpr.Nop)
+                    let! dst = arrayNew elem.TypeIdx (add len i32One) elem.Default elem.RefT
+                    do! arrayCopy dst i32Zero src i32Zero i
+                    do! elem.Write dst i v
+                    do! arrayCopy dst (add i i32One) src i (sub len i)
+                    return dst
+                })
+            | _ ->
+                Some(wasm {
+                    let! i = wI
+                    let! v = List.item 1 wArgs
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    do! wasmWhen (wasmOr (ltS i i32Zero) (geS i len)) (WExpr.Throw WExpr.Nop)
+                    let! dst = arrayNew elem.TypeIdx len elem.Default elem.RefT
+                    do! arrayCopy dst i32Zero src i32Zero len
+                    do! elem.Write dst i v
+                    return dst
+                })
+        | _ -> None
+    // ── Array.replicate n x — n copies of x (x is evaluated once); ArgumentException for a negative count ──
+    | "replicate" when (match resultFableType with ArrayOf _ -> true | _ -> false) ->
+        match fableArgs, wArgs, resultFableType with
+        | [ _; _ ], [ wN; wX ], ArrayOf eFT ->
+            let eT = mapTypeKnown ctx eFT
+            let arrIdx = getOrAddArrayTypeFor ctx eFT eT
+            Some(wasm {
+                let! n = wN
+                do! wasmWhen (ltS n i32Zero) (WExpr.Throw WExpr.Nop)
+                return! arrayNew arrIdx n wX (WType.Ref(arrIdx, false))
+            })
+        | _ -> None
     // Array.init / initialize
     | ("init" | "initialize") when (match resultFableType with ArrayOf _ -> true | _ -> false) ->
         match fableArgs with
@@ -641,27 +1104,28 @@ let tryArrayInline
                 return res
             })
         | _ -> None
-    // ── Array.reduce f arr — fold from first element as accumulator ──
+    // ── Array.reduce f arr — fold from the first element as accumulator; reduceBack from the last, `f element state`.  ArgumentException when empty ──
     | ("reduce" | "reduceBack") ->
         match fableArgs with
         | [BinaryLambda(farg1, farg2, fbody); arrArg] ->
             match arrElemT arrArg.Type with
             | Some elemFableT ->
+                let back       = selector = "reduceBack"
                 let elemT      = mapTypeKnown ctx elemFableT
-                let arrTypeIdx = getOrAddArrayTypeFor ctx elemFableT elemT
-                let gen        = LabelGen("ared")
                 let wArr       = transform ctx arrArg
                 let ctx'       = ctx.WithLocal(farg1.Name, elemT).WithLocal(farg2.Name, elemT)
                 let wBody      = transform ctx' fbody
                 Some(wasm {
                     let! src = wArr
                     let! len = arrayLen src
-                    let! acc = mutTy elemT (arrayGet src (i32Const 0) elemT)
-                    let! i = mut (i32Const 1)
-                    while! (ltS i.Val len) do
-                        do! acc.Set(WExpr.Let(farg1.Name, acc.Val,
-                                WExpr.Let(farg2.Name, arrayGet src i.Val elemT, wBody)))
-                        do! i.Set(add i.Val (i32Const 1))
+                    do! wasmWhen (ltS len (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                    let! acc = mutTy elemT (arrayGet src (if back then sub len (i32Const 1) else i32Const 0) elemT)
+                    let! i = mut (if back then sub len (i32Const 2) else i32Const 1)
+                    while! (if back then geS i.Val (i32Const 0) else ltS i.Val len) do
+                        let item = arrayGet src i.Val elemT
+                        do! acc.Set(if back then WExpr.Let(farg1.Name, item, WExpr.Let(farg2.Name, acc.Val, wBody))
+                                    else WExpr.Let(farg1.Name, acc.Val, WExpr.Let(farg2.Name, item, wBody)))
+                        do! i.Set(if back then sub i.Val (i32Const 1) else add i.Val (i32Const 1))
                     return acc.Val
                 })
             | None -> None
@@ -1040,7 +1504,7 @@ let tryArrayInline
             | None -> None
         | _ -> None
     // ── Array.findIndex pred arr — first index where pred holds, -1 if none ──
-    | "findIndex" | "tryFindIndex" ->
+    | "findIndex" | "tryFindIndex" | "findIndexBack" | "tryFindIndexBack" ->
         match fableArgs with
         | [UnaryLambda(farg, fbody); arrArg] ->
             match arrElemT arrArg.Type with
@@ -1053,13 +1517,13 @@ let tryArrayInline
                 let ctx'       = ctx.WithLocal(farg.Name, elemT)
                 let wPred      = transform ctx' fbody
                 let index =
-                    arraySearch gen a wArr WType.I32
+                    (if selector.EndsWith "Back" then arraySearchBack else arraySearch) gen a wArr WType.I32
                         (fun elem -> WExpr.Let(farg.Name, elem, wPred))
                         (fun idx _elem -> idx)
                         (i32Const -1)
                 // findIndex raises KeyNotFoundException when nothing matches; tryFindIndex is `int option`
                 // (a wrapper struct for the primitive, null = None)
-                let isTry = (selector = "tryFindIndex")
+                let isTry = selector.StartsWith "try"
                 let optionIdx = getOrAddOptionType ctx WType.I32
                 Some(wasm {
                     let! i = index
@@ -1377,26 +1841,40 @@ let tryArrayInstanceCall
             Some(arrayIter gen a wArr
                 (fun elem -> WExpr.Let(farg.Name, elem, wBody)))
         | None -> None
-    // Array.reduce f arr → fold from first element as accumulator
+    // `a.reduce(f)` is Array.reduce, `f state element` from the first element on; `a.reduceRight(f)` is Array.reduceBack, which Fable hands over as it is
+    // written, `f element state`, from the last element back.  ArgumentException when empty
     | ("reduce" | "reduceRight"), [BinaryLambda(farg1, farg2, fbody)] ->
         match arrElemT arrExpr.Type with
         | Some elemFableT ->
+            let back       = fieldName = "reduceRight"
             let elemT      = mapTypeKnown ctx elemFableT
-            let arrTypeIdx = getOrAddArrayTypeFor ctx elemFableT elemT
-            let gen        = LabelGen("ired")
             let wArr       = transform ctx arrExpr
             let ctx'       = ctx.WithLocal(farg1.Name, elemT).WithLocal(farg2.Name, elemT)
             let wBody      = transform ctx' fbody
             Some(wasm {
                 let! src = wArr
                 let! len = arrayLen src
-                let! acc = mutTy elemT (arrayGet src (i32Const 0) elemT)
-                let! i = mut (i32Const 1)
-                while! (ltS i.Val len) do
-                    do! acc.Set(WExpr.Let(farg1.Name, acc.Val,
-                            WExpr.Let(farg2.Name, arrayGet src i.Val elemT, wBody)))
-                    do! i.Set(add i.Val (i32Const 1))
+                do! wasmWhen (ltS len (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                let! acc = mutTy elemT (arrayGet src (if back then sub len (i32Const 1) else i32Const 0) elemT)
+                let! i = mut (if back then sub len (i32Const 2) else i32Const 1)
+                while! (if back then geS i.Val (i32Const 0) else ltS i.Val len) do
+                    let item = arrayGet src i.Val elemT
+                    do! acc.Set(if back then WExpr.Let(farg1.Name, item, WExpr.Let(farg2.Name, acc.Val, wBody))
+                                else WExpr.Let(farg1.Name, acc.Val, WExpr.Let(farg2.Name, item, wBody)))
+                    do! i.Set(if back then sub i.Val (i32Const 1) else add i.Val (i32Const 1))
                 return acc.Val
+            })
+        | None -> None
+    // `a.sort(cmp)` is `Array.sortInPlaceWith cmp a`: stable, in place
+    | "sort", [ BinaryLambda(ca, cb, cbody) ] ->
+        match arrElemT arrExpr.Type with
+        | Some elemFableT ->
+            let elemT = mapTypeKnown ctx elemFableT
+            let elem = arrayAccessFor ctx elemFableT elemT
+            let wCmp = transform (ctx.WithLocal(ca.Name, elemT).WithLocal(cb.Name, elemT)) cbody
+            Some(wasm {
+                let! src = transform ctx arrExpr
+                do! mergeSortInPlace src (arrayLen src) elemT elem.Read elem.Write (fun a b -> WExpr.Let(ca.Name, a, WExpr.Let(cb.Name, b, wCmp)))
             })
         | None -> None
     // `a.[lo..hi]`, `a.[..hi]`, `a.[lo..]` (see `slice`)

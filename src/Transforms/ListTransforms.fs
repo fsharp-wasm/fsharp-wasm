@@ -546,7 +546,8 @@ let tryListInitReplicateInline
                     do! i.Set(sub i.Val (i32Const 1))
                 return acc.Val
             })
-    | "replicate", (nArg :: xArg :: _) ->
+    // `Array.replicate` reaches the same selector: its result is an array, which the array handler builds
+    | "replicate", (nArg :: xArg :: _) when seqElemType resultFableType |> Option.isSome ->
         match tryListTypeInfoFromElemType ctx xArg.Type with
         | Some(elemT, consIdx) ->
             let s   = mkListShape elemT consIdx

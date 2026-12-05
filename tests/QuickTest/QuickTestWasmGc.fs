@@ -1149,6 +1149,17 @@ let testFailwithfUnit () : int =
     let c = try failwithf "plain" with e -> e.Message.Length       // no hole: "plain"
     a * 10000 + b * 100 + c
 
+/// Test: Array.countBy counts by key, in the order the keys first appear; keys of any type (int, string, a tuple)
+let testArrayCountBy () : int =
+    let parity = [| 1; 2; 3; 4; 5; 6; 7 |] |> Array.countBy (fun x -> x % 2)                 // [| (1, 4); (0, 3) |]
+    let words = [| "a"; "bb"; "a"; "cc"; "dd"; "a" |] |> Array.countBy (fun s -> s.Length)    // [| (1, 3); (2, 3) |]
+    let none = ([||] : int[]) |> Array.countBy id
+    let names = [| "x"; "y"; "x" |] |> Array.countBy id                                        // [| ("x", 2); ("y", 1) |]
+    let (k0, n0) = parity.[0]
+    let (k1, n1) = parity.[1]
+    let (_, nx) = names.[0]
+    parity.Length * 100000 + k0 * 10000 + n0 * 1000 + k1 * 100 + n1 * 10 + nx + words.Length * 1000000 + none.Length
+
 /// Test: a function that returns a `unit -> unit` closure, partially applied and handed on as a callback (`let send c = fun () -> …`; the closure's
 /// unit parameter has no slot, and its body once still named it: an unknown local `a0`)
 let testUnitClosureByPartialApplication () : int =
@@ -1159,6 +1170,131 @@ let testUnitClosureByPartialApplication () : int =
     twice act
     twice (send 100)
     total.Value   // 10 + 200
+
+// ── Array module: the functions a probe of 2026-12-05 found unmapped or wrong (each result is folded into one number so that .NET and wasm are compared by the same expression) ──
+let private mixInts (xs: int list) : int = List.fold (fun a n -> a * 31 + n) 17 xs
+let private raises (f: unit -> int) : int = try f () with _ -> -1
+
+/// Test: Array.reduceBack folds from the right with `f element state` (the left fold gave its result before), Array.replicate (it reached the list's handler and did not validate), Array.sortInPlaceWith
+let testArrayReduceBackReplicate () : int =
+    let src = [| 5; 3; 8; 3; 1; 8; 2 |]
+    let back = Array.reduceBack (fun x s -> x - s) src            // 2
+    let fwd = Array.reduce (fun s x -> s - x) src                  // -20
+    let one = Array.reduceBack (fun x s -> x - s) [| 9 |]
+    let empty = raises (fun () -> Array.reduceBack (fun x s -> x - s) [||])
+    let sevens = Array.replicate 4 7
+    let words = Array.replicate 3 "ab"
+    let none = Array.replicate 0 'x'
+    let negative = raises (fun () -> (Array.replicate -1 0).Length)
+    let sorted = [| 5; 3; 8; 1 |]
+    Array.sortInPlaceWith (fun a b -> compare b a) sorted
+    mixInts [ back; fwd; one; empty; Array.sum sevens; words.Length + words.[2].Length; none.Length; negative; sorted.[0]; sorted.[3] ]
+
+/// Test: Array.tryHead, exactlyOne and tryExactlyOne, of ints and strings, for 0, 1 and 2 elements
+let testArrayTryHeadExactlyOne () : int =
+    let h1 = Array.tryHead [| 4; 5 |] |> Option.defaultValue -1
+    let h0 = Array.tryHead ([||] : int[]) |> Option.defaultValue -1
+    let hs = Array.tryHead [| "xy"; "z" |] |> Option.map String.length |> Option.defaultValue -1
+    let e1 = Array.exactlyOne [| 42 |]
+    let e2 = raises (fun () -> Array.exactlyOne [| 1; 2 |])
+    let e0 = raises (fun () -> Array.exactlyOne ([||] : int[]))
+    let t1 = Array.tryExactlyOne [| 7 |] |> Option.defaultValue -1
+    let t2 = Array.tryExactlyOne [| 7; 8 |] |> Option.defaultValue -1
+    let ts = Array.tryExactlyOne [| "abc" |] |> Option.map String.length |> Option.defaultValue -1
+    mixInts [ h1; h0; hs; e1; e2; e0; t1; t2; ts ]
+
+/// Test: Array.takeWhile, skipWhile, splitAt (also at both ends and past the end)
+let testArrayTakeWhileSplitAt () : int =
+    let src = [| 5; 3; 8; 3; 1; 8; 2 |]
+    let tw = Array.takeWhile (fun x -> x > 2) src
+    let sw = Array.skipWhile (fun x -> x > 2) src
+    let all = Array.takeWhile (fun x -> x > 0) src
+    let none = Array.skipWhile (fun x -> x > 0) src
+    let words = Array.takeWhile (fun (s: string) -> s.Length < 3) [| "a"; "bb"; "ccc"; "d" |]
+    let (a, b) = Array.splitAt 3 src
+    let (a0, b0) = Array.splitAt 0 src
+    let (a7, b7) = Array.splitAt 7 src
+    let (sa, sb) = Array.splitAt 1 [| "x"; "y"; "z" |]
+    let past = raises (fun () -> (fst (Array.splitAt 9 src)).Length)
+    mixInts [ tw.Length; Array.sum tw; sw.Length; Array.sum sw; all.Length; none.Length; words.Length; words.[1].Length
+              a.Length; Array.sum a; b.Length; Array.sum b; a0.Length; b0.Length; a7.Length; b7.Length; sa.Length; sb.Length; sb.[1].Length; past ]
+
+/// Test: Array.partition (ints, strings, everything on one side), average and averageBy (float, float32, a projection), pick, findIndexBack, tryFindIndexBack
+let testArrayPartitionAveragePick () : int =
+    let src = [| 5; 3; 8; 3; 1; 8; 2 |]
+    let (big, small) = Array.partition (fun x -> x > 3) src
+    let (yes, no) = Array.partition (fun (s: string) -> s.StartsWith "a") [| "ab"; "ba"; "ac"; "cc" |]
+    let (all, nothing) = Array.partition (fun x -> x > 0) src
+    let avg = int (Array.average [| 1.0; 2.0; 6.0 |] * 10.0)
+    let avg32 = int (Array.average [| 1.0f; 2.0f; 4.5f |] * 100.0f)
+    let avgBy = int (Array.averageBy (fun (s: string) -> float s.Length) [| "a"; "abc"; "abcde" |] * 10.0)
+    let avgEmpty = raises (fun () -> int (Array.average ([||] : float[])))
+    let pick = Array.pick (fun x -> if x > 5 then Some (x * 10) else None) src
+    let pickStr = Array.pick (fun (s: string) -> if s.Length > 1 then Some s else None) [| "a"; "bc"; "def" |]
+    let pickMissing = raises (fun () -> Array.pick (fun x -> if x > 50 then Some x else None) src)
+    let fb = Array.findIndexBack (fun x -> x = 8) src
+    let tfb = Array.tryFindIndexBack (fun x -> x = 3) src |> Option.defaultValue -1
+    let tfbNone = Array.tryFindIndexBack (fun x -> x = 99) src |> Option.defaultValue -1
+    mixInts [ big.Length; Array.sum big; small.Length; Array.sum small; yes.Length; no.Length; yes.[1].Length; all.Length; nothing.Length
+              avg; avg32; avgBy; avgEmpty; pick; pickStr.Length; pickMissing; fb; tfb; tfbNone ]
+
+/// Test: Array.groupBy and Array.distinctBy: keys of int, string and tuple type, in the order they first appear, the elements of a group in their order
+let testArrayGroupByDistinctBy () : int =
+    let src = [| 5; 3; 8; 3; 1; 8; 2 |]
+    let byParity = Array.groupBy (fun x -> x % 2) src                         // [| (1, [|5;3;3;1|]); (0, [|8;8;2|]) |]
+    let words = [| "apple"; "avocado"; "banana"; "blueberry"; "cherry"; "apricot" |]
+    let byInitial = Array.groupBy (fun (w: string) -> w.[0]) words
+    let byPair = Array.groupBy (fun x -> (x % 2, x > 4)) src
+    let none = Array.groupBy id ([||] : int[])
+    let (k0, g0) = byParity.[0]
+    let (k1, g1) = byParity.[1]
+    let (_, gA) = byInitial.[0]
+    let d1 = Array.distinctBy (fun x -> x % 4) src                            // [| 5; 3; 8; 2 |]
+    let d2 = Array.distinctBy (fun (w: string) -> w.Length) words
+    let d3 = Array.distinctBy id ([||] : string[])
+    mixInts [ byParity.Length; k0; g0.Length; Array.sum g0; k1; g1.Length; g1.[2]; byInitial.Length; gA.Length; gA.[2].Length; byPair.Length; none.Length
+              d1.Length; Array.sum d1; d2.Length; d2.[1].Length; d3.Length ]
+
+/// Test: Array.windowed and chunkBySize (also with a size above the length, and a size of 0), zip3, unzip3, mapi2, iteri2
+let testArrayWindowedChunkZip3 () : int =
+    let src = [| 5; 3; 8; 3; 1; 8; 2 |]
+    let w3 = Array.windowed 3 src
+    let w1 = Array.windowed 1 src
+    let wBig = Array.windowed 9 src
+    let wAll = Array.windowed 7 src
+    let wBad = raises (fun () -> (Array.windowed 0 src).Length)
+    let ws = Array.windowed 2 [| "a"; "b"; "c" |]
+    let c3 = Array.chunkBySize 3 src
+    let cBig = Array.chunkBySize 20 src
+    let cExact = Array.chunkBySize 7 src
+    let cNone = Array.chunkBySize 2 ([||] : int[])
+    let cBad = raises (fun () -> (Array.chunkBySize 0 src).Length)
+    let z = Array.zip3 [| 1; 2; 3 |] [| "a"; "bb"; "ccc" |] [| 1.5; 2.5; 3.5 |]
+    let (zi, zs, zf) = Array.unzip3 z
+    let zBad = raises (fun () -> (Array.zip3 [| 1; 2 |] [| 1 |] [| 1 |]).Length)
+    let m = Array.mapi2 (fun i a b -> i * a + b) src src
+    let mutable it = 0
+    Array.iteri2 (fun i a b -> it <- it + i * a * b) src src
+    let mBad = raises (fun () -> (Array.mapi2 (fun i a b -> i + a + b) [| 1 |] [| 1; 2 |]).Length)
+    mixInts [ w3.Length; Array.sum w3.[2]; w1.Length; w1.[4].Length; wBig.Length; wAll.Length; wAll.[0].Length; wBad; ws.Length; ws.[1].[1].Length
+              c3.Length; c3.[2].Length; Array.sum c3.[1]; cBig.Length; cBig.[0].Length; cExact.Length; cNone.Length; cBad
+              z.Length; (let (a, b, c) = z.[1] in a + b.Length + int c); zi.Length; Array.sum zi; zs.[2].Length; int (Array.sum zf); zBad
+              Array.sum m; it; mBad ]
+
+/// Test: Array.removeAt, insertAt and updateAt (first, middle, last, and the end for insertAt), with an index that leaves the array
+let testArrayRemoveInsertUpdate () : int =
+    let src = [| 5; 3; 8; 3 |]
+    let r0 = Array.removeAt 0 src
+    let r3 = Array.removeAt 3 src
+    let rBad = raises (fun () -> (Array.removeAt 4 src).Length)
+    let i0 = Array.insertAt 0 9 src
+    let i2 = Array.insertAt 2 9 src
+    let i4 = Array.insertAt 4 9 src
+    let iBad = raises (fun () -> (Array.insertAt 5 9 src).Length)
+    let u1 = Array.updateAt 1 9 src
+    let uBad = raises (fun () -> (Array.updateAt -1 9 src).Length)
+    let ws = Array.insertAt 1 "mid" [| "a"; "z" |]
+    mixInts [ r0.Length; r0.[0]; r3.Length; r3.[2]; rBad; i0.Length; i0.[0]; i0.[1]; i2.[2]; i2.[3]; i4.[4]; i4.[3]; iBad; u1.[1]; u1.[2]; Array.sum u1; uBad; ws.Length; ws.[1].Length; ws.[2].Length ]
 
 /// Test: (List.sortDescending [3;1;4;1;5;9]).Head = 9
 let testListSortDesc () : int =

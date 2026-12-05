@@ -373,7 +373,15 @@ check("listTryLastOther: tryLast of [42] and of strings", 423, exp.testListTryLa
 check("arrayLastHead: Array.last and Array.head of int, float32 and string arrays", 4247223, exp.testArrayLastHead());
 check("failwithfMessage: failwithf formats the message of the exception", 12, exp.testFailwithfMessage());
 check("failwithfUnit: failwithf in a unit function, with a hole and without", 1205, exp.testFailwithfUnit());
+check("arrayCountBy: Array.countBy counts by key in order of first appearance", 2214032, exp.testArrayCountBy());
 check("unitClosureByPartialApplication: send c = fun () -> …, partially applied, used as a callback", 210, exp.testUnitClosureByPartialApplication());
+check("arrayReduceBackReplicate: Array.reduceBack folds from the right, Array.replicate, Array.sortInPlaceWith", -662924878, exp.testArrayReduceBackReplicate());
+check("arrayTryHeadExactlyOne: Array.tryHead, exactlyOne, tryExactlyOne", -746938089, exp.testArrayTryHeadExactlyOne());
+check("arrayTakeWhileSplitAt: Array.takeWhile, skipWhile, splitAt", 429376503, exp.testArrayTakeWhileSplitAt());
+check("arrayPartitionAveragePick: Array.partition, average, averageBy, pick, findIndexBack, tryFindIndexBack", -1856086972, exp.testArrayPartitionAveragePick());
+check("arrayGroupByDistinctBy: Array.groupBy and distinctBy by int, string and tuple keys", 334656531, exp.testArrayGroupByDistinctBy());
+check("arrayWindowedChunkZip3: Array.windowed, chunkBySize, zip3, unzip3, mapi2, iteri2", 507715986, exp.testArrayWindowedChunkZip3());
+check("arrayRemoveInsertUpdate: Array.removeAt, insertAt, updateAt", 86521486, exp.testArrayRemoveInsertUpdate());
 check("arrayLastEmpty: Array.last [||] raises", -1, exp.testArrayLastEmpty());
 check("seqLast: Seq.last of a seq", 3, exp.testSeqLast());
 check("listSortDesc: (sortDescending [3;1;4;1;5;9]).Head = 9", 9, exp.testListSortDesc(),);
