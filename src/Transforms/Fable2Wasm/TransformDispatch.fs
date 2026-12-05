@@ -1260,7 +1260,11 @@ let private transformCallCore
             when fi.Name = "pow" && ty = WType.I32 ->
             WExpr.Call(ctx.UseHelper("$pown"), wArgs, WType.I32)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
-            when fi.Name = "pow" && (ty = WType.F64 || ty = WType.F32) ->
+            when fi.Name = "pow" && ty = WType.F32 ->
+            let up e = WExpr.Unary(WUnaryOp.PromoteF32, e, WType.F64)
+            WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$powF64"), List.map up wArgs, WType.F64), WType.F32)
+        | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
+            when fi.Name = "pow" && ty = WType.F64 ->
             WExpr.Call(ctx.UseHelper("$powF64"), wArgs, WType.F64)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "exp" ->

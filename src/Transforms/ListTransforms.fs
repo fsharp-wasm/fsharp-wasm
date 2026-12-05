@@ -514,10 +514,12 @@ let tryListInitReplicateInline
     match selector, fableArgs with
     | ("init" | "initialize"), _ when seqElemType resultFableType |> Option.isSome ->
         let tryInitArgs () =
+            // `UnaryLambda` also takes a function value (a local closure that is used twice), as Array.init does; a literal lambda only
+            // left such a call to the array handler, which built an int array of it
             match fableArgs with
-            | [lenArg; (Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _))]
-            | [lenArg; (Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)); _]
-            | [_; lenArg; (Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _))] ->
+            | [lenArg; UnaryLambda(farg, fbody)]
+            | [lenArg; UnaryLambda(farg, fbody); _]
+            | [_; lenArg; UnaryLambda(farg, fbody)] ->
                 Some(lenArg, farg, fbody)
             | _ -> None
         match tryInitArgs () with

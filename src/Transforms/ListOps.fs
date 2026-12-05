@@ -497,8 +497,9 @@ let tryListPrimitiveInline
                 })
             | None -> None
         | _ -> None
+    // a seq<'T> is a strict list here, so Seq.min / Seq.max take this road too (else they fell through to Math.min / Math.max on two references)
     | (("min" | "max") as sel), (wListArg :: _)
-        when (match fableArgs with ha :: _ -> (match ha.Type with | Fable.Type.List _ -> true | _ -> false) | _ -> false) ->
+        when (match fableArgs with ha :: _ -> (listOrSeqElem ha.Type).IsSome | _ -> false) ->
         let listFableArg = List.head fableArgs
         let isMin = sel = "min"
         match tryListTypeInfo ctx listFableArg with

@@ -604,7 +604,7 @@ let tryArrayInline
             | None -> None
         | _ -> None
     // Array.init / initialize
-    | ("init" | "initialize") ->
+    | ("init" | "initialize") when (match resultFableType with ArrayOf _ -> true | _ -> false) ->
         match fableArgs with
         | [lenArg; UnaryLambda(farg, fbody)]
         | [lenArg; UnaryLambda(farg, fbody); _]
@@ -786,6 +786,25 @@ let tryArrayInline
                     let! n = wasmIf (WExpr.Compare(WCompareOp.GtS, arrayLen a, i32Zero)) (sub (arrayLen a) i32One) i32Zero
                     return! arrayBuiltBy resArrIdx resArrRefT n (fun idx ->
                                 structNew tupleIdx [arrayGet a idx eT; arrayGet a (add idx i32One) eT] tupleRefT)
+                })
+            | None -> None
+        | _ -> None
+    // ── Array.indexed arr — [| (0, a0); (1, a1); … |] ──
+    | "indexed" ->
+        match fableArgs with
+        | [arrArg] ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let eT = mapTypeKnown ctx eFT
+                let tupleIdx = getOrAddTupleType ctx [WType.I32; eT]
+                let tupleRefT = WType.Ref(tupleIdx, false)
+                let resArrIdx = getOrAddArrayType ctx tupleRefT
+                let resArrRefT = WType.Ref(resArrIdx, false)
+                let wArr = transform ctx arrArg
+                Some(wasm {
+                    let! a = wArr
+                    return! arrayBuiltBy resArrIdx resArrRefT (arrayLen a) (fun idx ->
+                                structNew tupleIdx [idx; arrayGet a idx eT] tupleRefT)
                 })
             | None -> None
         | _ -> None

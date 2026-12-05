@@ -1976,6 +1976,53 @@ let testArrayPairwise () : int =
     let records = gaps = [| 1; 3; 5 |]
     (if none then 10000 else 0) + (if two then 1000 else 0) + (if numbers then 100 else 0) + (if floats && strings then 10 else 0) + (if records then 1 else 0)
 
+/// Array.indexed: the pairs (index, element) in order, none for an empty array, for numbers, floats, strings and records, the input is untouched.
+let testArrayIndexed () : int =
+    let none = (Array.indexed ([||]: int[])).Length = 0
+    let ints = [| 10; 20; 30 |]
+    let numbers = Array.indexed ints = [| (0, 10); (1, 20); (2, 30) |] && ints.Length = 3
+    let floats = [| 1.5; 2.5 |] |> Array.indexed |> Array.map (fun (i, x) -> float i + x) = [| 1.5; 3.5 |]
+    let strings = [| "a"; "b" |] |> Array.indexed = [| (0, "a"); (1, "b") |]
+    let items = Array.init 4 (fun i -> { SwKey = i * i; SwOrder = i })
+    let records = items |> Array.indexed |> Array.filter (fun (i, r) -> i % 2 = 1) |> Array.map (fun (i, r) -> r.SwKey) = [| 1; 9 |]
+    (if none then 10000 else 0) + (if numbers then 1000 else 0) + (if floats then 100 else 0) + (if strings then 10 else 0) + (if records then 1 else 0)
+
+/// Seq.min / Seq.max of a seq<'T> (not a list): floats, ints, a sequence that is built by Seq.init and one that is appended, with the extreme at the
+/// start, in the middle and at the end; a seq is a strict list here, so it takes the same road as List.min and List.max.
+let testSeqMinMaxOfSeq () : int =
+    let value (i: int) : float = float ((i * 7) % 5) * 0.5
+    let hi = Seq.max (Seq.init 6 value)
+    let lo = Seq.min (Seq.init 6 value)
+    let appended = Seq.max (Seq.append [ 5.5 ] (Seq.init 3 value))
+    let ints = Seq.max (Seq.init 5 (fun i -> (i * 3) % 4)) + Seq.min (Seq.init 5 (fun i -> 10 - i))
+    let ends = Seq.max (Seq.init 4 (fun i -> float i)) = 3.0 && Seq.min (Seq.init 4 (fun i -> float (3 - i))) = 0.0
+    (if hi = 2.0 then 10000 else 0) + (if lo = 0.0 then 1000 else 0) + (if appended = 5.5 then 100 else 0) + (if ints = 9 then 10 else 0) + (if ends then 1 else 0)
+
+/// Seq.init and List.init with a function value (a named local used twice, so it stays a closure) instead of a lambda: the result is a list of
+/// the function's type (floats here), not an int array; the length may be zero.
+let testSeqInitFunctionValue () : int =
+    let half (i: int) : float = float i * 0.5
+    let seqSum = Seq.sum (Seq.init 4 half) + Seq.sum (Seq.init 2 half)
+    let listSum = List.sum (List.init 4 half) + List.sum (List.init 2 half)
+    let none = Seq.isEmpty (Seq.init 0 half) && List.isEmpty (List.init 0 half)
+    let words (i: int) : string = "w" + string i
+    let strings = Seq.toList (Seq.init 3 words) = [ "w0"; "w1"; "w2" ] && List.init 2 words = [ "w0"; "w1" ]
+    let arrays = Array.sum (Array.init 4 half) = 3.0
+    (if seqSum = 3.5 then 10000 else 0) + (if listSum = 3.5 then 1000 else 0) + (if none then 100 else 0) + (if strings then 10 else 0) + (if arrays then 1 else 0)
+
+/// float32 `**` and MathF.Pow: the operator, a function value of it, a lambda, a call with variables; the value is kept in float32 (it was an f64
+/// helper called with f32 arguments), and a float `**` next to them is unchanged.
+let testFloat32Pow () : int =
+    let x = 3.0f
+    let direct = x ** 2.0f = 9.0f
+    let viaMathF = System.MathF.Pow(2.0f, 10.0f) = 1024.0f
+    let power = ( ** )
+    let asValue = power 2.0f 3.0f = 8.0f
+    let squares = [| 1.0f; 2.0f; 3.0f |] |> Array.map (fun v -> v ** 2.0f) = [| 1.0f; 4.0f; 9.0f |]
+    let dist = System.MathF.Sqrt((4.0f - 1.0f) ** 2.0f + (6.0f - 2.0f) ** 2.0f) = 5.0f
+    let floats = 2.0 ** 0.5 > 1.41 && 2.0 ** 0.5 < 1.42
+    (if direct then 10000 else 0) + (if viaMathF then 1000 else 0) + (if asValue then 100 else 0) + (if squares && dist then 10 else 0) + (if floats then 1 else 0)
+
 /// Array.zip of reference elements (a tuple of strings or records is a non-null reference: a fresh array has no default to be filled with),
 /// of none, of numbers.
 let testArrayZipRefs () : int =

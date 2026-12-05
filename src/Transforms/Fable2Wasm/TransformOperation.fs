@@ -154,6 +154,10 @@ let transformOperation
             // No native WASM exponent: route to $pown (i32) or $powF64 (f64).
             match ty with
             | WType.I32 -> WExpr.Call(ctx.UseHelper("$pown"),   [wLeft; wRight], WType.I32)
+            // a float32 power goes through the f64 helper and back, as exp and log do
+            | WType.F32 ->
+                let up e = WExpr.Unary(WUnaryOp.PromoteF32, e, WType.F64)
+                WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$powF64"), [up wLeft; up wRight], WType.F64), WType.F32)
             | _         -> WExpr.Call(ctx.UseHelper("$powF64"), [wLeft; wRight], WType.F64)
 
     | Logical(op, left, right) ->

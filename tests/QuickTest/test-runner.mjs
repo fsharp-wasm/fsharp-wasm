@@ -257,6 +257,10 @@ check("listFoldBackOrder: foldBack (x-acc) [1;2;3] 0 = 2", 2, exp.testListFoldBa
 check("Math.Sin, Cos, Tan, Atan2 and Exp are within 1e-14 of the reference doubles", 11111, exp.testMathAccuracy());
 check("Array.sortWith through a function value: small lengths, records ordered by key and all there, the input is untouched, 200000 elements are sorted", 1111, exp.testArraySortWithMerge());
 check("Array.pairwise: no pair below two elements, overlapping pairs of numbers, floats, strings and records, the input is untouched", 11111, exp.testArrayPairwise());
+check("Array.indexed: the pairs (index, element) in order, none for an empty array, of numbers, floats, strings and records", 11111, exp.testArrayIndexed());
+check("Seq.min / Seq.max of a seq<'T> that is not a list: floats and ints, built by Seq.init or appended, the extreme at either end", 11111, exp.testSeqMinMaxOfSeq());
+check("Seq.init and List.init with a function value (a closure): floats and strings, an empty result, the Array.init next to them", 11111, exp.testSeqInitFunctionValue());
+check("float32 ** and MathF.Pow: direct, as a function value, in a lambda, in a distance; a float ** next to them", 11111, exp.testFloat32Pow());
 check("Array.zip of strings, of records, of nothing and of numbers: a tuple of references needs no default element", 1111, exp.testArrayZipRefs());
 check("Array.tryFindBack and findBack find the last match, Array.distinct keeps the first of equal elements by content", 11111, exp.testArrayFindBackDistinct());
 check("Array.ofSeq of a list, a ResizeArray, an array (a copy), a mapped or filtered seq, tuples, strings and records", 11111, exp.testArrayOfSeq());
