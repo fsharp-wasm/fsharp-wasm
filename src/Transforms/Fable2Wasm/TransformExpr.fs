@@ -512,7 +512,7 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
                         WExpr.Cast(WExpr.StructGet(wSelf, fieldIdx, fields.[fieldIdx].Type), mapped)
                     | _ -> WExpr.StructGet(wSelf, fieldIdx, mapped)
                 | _ -> WExpr.StructGet(wSelf, fieldIdx, mapped)
-            | None -> i32Zero
+            | None -> FSharpCoreReplacements.tryExceptionMessage ctx expr.Type fieldInfo.Name wExpr |> Option.defaultValue i32Zero
         | _ -> i32Zero
 
     | Fable.Expr.Get(expr, GetKind.TupleIndex i, typ, _) ->
@@ -736,13 +736,15 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
                 | head :: tail ->
                     tail |> List.fold (fun acc s ->
                         WExpr.Call(ctx.UseHelper("$strConcat"), [acc; s], strRef)) head
-            if sel = "toConsole" then
+            match sel with
+            | "toConsole" ->
                 WExpr.Sequence([
                     WExpr.Call("consolePrint", [formattedStr], WType.Void)
                     WExpr.Nop
                 ])
-            else
-                formattedStr
+            // failwithf: the formatted string is the message of the exception that `failwith` would throw
+            | "toFail" -> FSharpCoreReplacements.throwMessage ctx formattedStr
+            | _ -> formattedStr
         | None ->
         let ty = mapTypeKnown ctx typ
         let wClosure = transformExpr ctx callee
@@ -808,25 +810,7 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
     // ── Extended expressions ──────────────────────────────
     | Fable.Expr.Extended(kind, _range) ->
         match kind with
-        | Fable.ExtendedSet.Throw(Some expr, _) ->
-            let wExpr = transformExpr ctx expr
-            // WasmGC exception model: store the object in the $fsharp_exn_carrier
-            // global BEFORE throwing the zero-payload $fsharp_exn tag.
-            // The catch_all handler reads the carrier back to inspect the exception.
-            // This must be a sequence: [carrier := obj; throw $fsharp_exn]
-            let wExprTy = exprWType wExpr
-            match wExprTy with
-            | WType.Void ->
-                // Already a Nop/unit expr — the exception construction failed upstream.
-                // Emit a bare throw so the control flow is at least correct.
-                WExpr.Throw(WExpr.Nop)
-            | _ ->
-                // $fsharp_exn_carrier is anyref — any ref value is assignment-compatible.
-                // (WasmGC: ref $T <: anyref for all concrete types T.)
-                WExpr.Sequence [
-                    WExpr.GlobalSet("$fsharp_exn_carrier", wExpr)
-                    WExpr.Throw(WExpr.Nop)
-                ]
+        | Fable.ExtendedSet.Throw(Some expr, _) -> FSharpCoreReplacements.throwObject (transformExpr ctx expr)
         | _ -> WExpr.Nop
 
     // ── ObjectExpr: IComparer-like interface objects ───────

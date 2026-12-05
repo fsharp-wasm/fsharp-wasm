@@ -1133,6 +1133,22 @@ let testArrayLastEmpty () : int =
 let testSeqLast () : int =
     Seq.last (seq { 1; 2; 3 })
 
+/// Test: failwithf formats its message, and the exception carries it ("bad value: 7" is 12 characters)
+let testFailwithfMessage () : int =
+    try
+        failwithf "bad %s: %d" "value" 7
+    with e -> e.Message.Length
+
+/// Test: failwithf in a function that returns unit (it is the `else` of a check), with and without a hole
+let private failIfNegative (n: int) : unit =
+    if n < 0 then failwithf "negative: %d" n
+
+let testFailwithfUnit () : int =
+    let a = try failIfNegative 5; 0 with _ -> 1
+    let b = try failIfNegative -3; 0 with e -> e.Message.Length   // "negative: -3"
+    let c = try failwithf "plain" with e -> e.Message.Length       // no hole: "plain"
+    a * 10000 + b * 100 + c
+
 /// Test: a function that returns a `unit -> unit` closure, partially applied and handed on as a callback (`let send c = fun () -> …`; the closure's
 /// unit parameter has no slot, and its body once still named it: an unknown local `a0`)
 let testUnitClosureByPartialApplication () : int =

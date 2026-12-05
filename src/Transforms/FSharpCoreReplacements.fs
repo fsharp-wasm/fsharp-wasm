@@ -172,6 +172,31 @@ let tryHandleException (ctx: Ctx) (selector: string) (wArgs: WExpr list) (ty: WT
             | _ -> []
         Some(structNew typeIdx (msgArg :: rest) (WType.Ref(typeIdx, false)))
 
+/// `e.Message` of an exception whose class is not part of the program (there is no base library, so no `System.Exception` class): its struct is
+/// the one that `failwith`, `failwithf` and `Exception(msg)` make, and the message is its first field.  The cast holds for what those make; an
+/// exception of another type (an ArgumentException thrown by the program's own code) is another struct of the same shape, and this would trap.
+let tryExceptionMessage (ctx: Ctx) (t: Fable.Type) (field: string) (exn: WExpr) : WExpr option =
+    match t with
+    | Fable.Type.DeclaredType(entRef, _) when (field = "message" || field = "Message") && entRef.FullName.StartsWith "System." ->
+        let typeIdx = Map.tryFind entRef.FullName ctx.TypeRegistry |> Option.defaultWith (fun () -> getOrAddExnType ctx entRef.FullName)
+        Some(WExpr.StructGet(WExpr.Cast(exn, WType.Ref(typeIdx, false)), 0, WType.Ref(StringTypeIdx, false)))
+    | _ -> None
+
+/// Throws an exception object.  WasmGC exception model: the object is stored in the $fsharp_exn_carrier global BEFORE the zero-payload $fsharp_exn
+/// tag is thrown; a catch_all handler reads the carrier back to inspect the exception.  ($fsharp_exn_carrier is anyref: a ref to any concrete
+/// type is assignment-compatible with it.)
+let throwObject (exn: WExpr) : WExpr =
+    match exprWType exn with
+    // already a Nop/unit expression: the construction of the exception failed upstream, so a bare throw keeps the control flow correct
+    | WType.Void -> WExpr.Throw(WExpr.Nop)
+    | _ -> WExpr.Sequence [ WExpr.GlobalSet("$fsharp_exn_carrier", exn); WExpr.Throw(WExpr.Nop) ]
+
+/// `failwith message`, for a message that is already a string: what `failwithf` does with the string it has formatted.
+let throwMessage (ctx: Ctx) (message: WExpr) : WExpr =
+    match tryHandleException ctx "Exception" [ message ] (WType.Ref(StringTypeIdx, false)) with
+    | Some exn -> throwObject exn
+    | None -> WExpr.Throw(WExpr.Nop)
+
 // ─────────────────────────────────────────────────────────────────
 // Main dispatcher for FSharp.Core imports
 // ─────────────────────────────────────────────────────────────────

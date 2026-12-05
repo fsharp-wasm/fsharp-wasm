@@ -837,6 +837,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
                     WExpr.Call(ctx.UseHelper("$strConcat"), [acc; s], strRef)) head
     // toText: the result of sprintf — already a string, just pass it through
     | "toText", [str], _ -> str
+    // toFail: `failwithf "text"` with no hole to fill — the string is the message
+    | "toFail", [str], _ -> FSharpCoreReplacements.throwMessage ctx str
     // printf(str) — process %% → % in format string, pass through
     | "printf", [str], _ ->
         match info.Args with

@@ -144,12 +144,13 @@ let (|NaryLambda|_|) (n: int) (expr: Expr) : (Ident list * Expr) option =
 // ─────────────────────────────────────────────────────────────────
 
 /// `printfn` / `sprintf` formatter over a literal format string:
-///   Call(Import "toConsole" | "toText", [TypeCast(Call(Import "printf", [Str fmt; …]))])  ⇒  (selector, fmt)
+///   Call(Import "toConsole" | "toText" | "toFail", [TypeCast(Call(Import "printf", [Str fmt; …]))])  ⇒  (selector, fmt)
+/// (`toFail` is `failwithf`: the formatted string is the message of the exception it throws.)
 /// Creating one has no effect (output happens when it is applied) and the format is constant, so it may be
 /// moved or duplicated freely.
 let (|PrintfFormatter|_|) (e: Expr) : (string * string) option =
     match e with
-    | Expr.Call(Expr.Import({ Selector = ("toText" | "toConsole") as sel }, _, _), outer, _, _) ->
+    | Expr.Call(Expr.Import({ Selector = ("toText" | "toConsole" | "toFail") as sel }, _, _), outer, _, _) ->
         match outer.Args with
         | [ Expr.TypeCast(Expr.Call(Expr.Import({ Selector = "printf" }, _, _), inner, _, _), _) ] ->
             match inner.Args with

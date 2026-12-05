@@ -371,6 +371,8 @@ check("listTryLastSome: List.tryLast [3;1;4] = Some 4", 4, exp.testListTryLastSo
 check("listTryLastNone: List.tryLast [] = None", -1, exp.testListTryLastNone());
 check("listTryLastOther: tryLast of [42] and of strings", 423, exp.testListTryLastOther());
 check("arrayLastHead: Array.last and Array.head of int, float32 and string arrays", 4247223, exp.testArrayLastHead());
+check("failwithfMessage: failwithf formats the message of the exception", 12, exp.testFailwithfMessage());
+check("failwithfUnit: failwithf in a unit function, with a hole and without", 1205, exp.testFailwithfUnit());
 check("unitClosureByPartialApplication: send c = fun () -> …, partially applied, used as a callback", 210, exp.testUnitClosureByPartialApplication());
 check("arrayLastEmpty: Array.last [||] raises", -1, exp.testArrayLastEmpty());
 check("seqLast: Seq.last of a seq", 3, exp.testSeqLast());
