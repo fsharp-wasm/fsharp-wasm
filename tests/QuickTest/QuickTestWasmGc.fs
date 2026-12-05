@@ -1133,6 +1133,17 @@ let testArrayLastEmpty () : int =
 let testSeqLast () : int =
     Seq.last (seq { 1; 2; 3 })
 
+/// Test: a function that returns a `unit -> unit` closure, partially applied and handed on as a callback (`let send c = fun () -> …`; the closure's
+/// unit parameter has no slot, and its body once still named it: an unknown local `a0`)
+let testUnitClosureByPartialApplication () : int =
+    let total = ref 0
+    let send (c: int) = fun () -> total.Value <- total.Value + c
+    let act : unit -> unit = send 5
+    let twice (f: unit -> unit) = f (); f ()
+    twice act
+    twice (send 100)
+    total.Value   // 10 + 200
+
 /// Test: (List.sortDescending [3;1;4;1;5;9]).Head = 9
 let testListSortDesc () : int =
     (List.sortDescending [3; 1; 4; 1; 5; 9]).Head

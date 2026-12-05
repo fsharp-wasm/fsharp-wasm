@@ -137,6 +137,11 @@ let private argParamsOf (ctx: Ctx) (args: Ident list) =
         let ty = mapTypeKnown ctx a.Type
         if ty = WType.Void then None else Some(a.Name, ty))
 
+/// The `unit` parameters that `argParamsOf` drops.  The body may still name one (`fun a0 -> send c a0`, the closure that a partial application
+/// of a function returning `unit -> unit` makes), so they stay in scope as void locals: a read of one is the unit value, nothing.
+let private unitParamsOf (ctx: Ctx) (args: Ident list) =
+    args |> List.choose (fun a -> if mapTypeKnown ctx a.Type = WType.Void then Some(a.Name, WType.Void) else None)
+
 /// Evaluation context for a lifted body: params + captures (+ extra closure-typed names).
 let private liftedCtx (ctx: Ctx) funcName (argParams: (string * WType) list) captures extraLocals =
     let c =
@@ -161,7 +166,7 @@ let buildClosure
     let argParams = argParamsOf ctx args
     let spec = { FuncName = funcName; ArgParams = argParams; Captures = captures
                  RetType = mapResultTypeKnown ctx body.Type }
-    buildOne ctx spec (eval (liftedCtx ctx funcName argParams captures []) body)
+    buildOne ctx spec (eval (liftedCtx ctx funcName argParams captures (unitParamsOf ctx args)) body)
 
 /// Build the closures of a `let rec f = fun … [and g = fun …]` group and bind them around `contBody`.
 ///
@@ -225,7 +230,7 @@ let buildLetRecLambdas
 
         let spec = { FuncName = funcName; ArgParams = argParams; Captures = captures
                      RetType = mapResultTypeKnown ctx lbody.Type }
-        let bodyCtx = liftedCtx ctx funcName argParams captures (names |> List.map (fun nm -> nm, anyFnTy))
+        let bodyCtx = liftedCtx ctx funcName argParams captures (unitParamsOf ctx args @ (names |> List.map (fun nm -> nm, anyFnTy)))
         buildOneWith ctx spec prelude (eval bodyCtx lbody)
 
     let closures = [ for i in 0 .. n - 1 -> buildAt i ]
