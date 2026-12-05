@@ -277,7 +277,7 @@ jobs:
           path: .deps/fsharp-wasm-graphics
           submodules: true
 
-      - name: Dogfood - the charts of fsharp-wasm-graphics (science charts, charts on the data graph, diagrams)
+      - name: Dogfood - the charts of fsharp-wasm-graphics (science charts, charts on the data graph, diagrams, Plot)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           FSHARP_COMPILER: ${{ steps.fsc.outputs.fsc }}

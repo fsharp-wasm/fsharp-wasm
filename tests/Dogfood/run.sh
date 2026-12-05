@@ -4,7 +4,7 @@
 #   tests/Dogfood/run.sh core-libs     FSharp.Wasm.Data, FSharp.Wasm.Ui and FSharp.Wasm.Edit (JSON, typed CSS/HTML, the email grid, edit operations), as a Wasmecto project
 #   tests/Dogfood/run.sh newsletter    the newsletter library's suite, and the designer module (it must compile, validate and keep its exports)
 #   tests/Dogfood/run.sh widget-editor the widget editor of fsharp-wasm-ide: the whole FSharp.Graphics stack, as a module that must keep its exports
-#   tests/Dogfood/run.sh graphics-libs the tests of the charts of fsharp-wasm-graphics: the science charts, the charts on the data graph and the diagrams (plain checks, run in Node)
+#   tests/Dogfood/run.sh graphics-libs the tests of the charts of fsharp-wasm-graphics: the science charts, the charts on the data graph, the diagrams and Plot with its binding to the data graph (plain checks, run in Node)
 #   tests/Dogfood/run.sh tui           Amano.Tui, the terminal UI library: its dashboard frame is drawn under .NET and as a wasm module, and the checksums must be the same
 #   tests/Dogfood/run.sh scada         fsharp-wasm-scada: the suites of the soft PLC (Structured Text) and the telemetry, and the two control-room demos (they must compile, validate and keep `start`)
 #
@@ -77,7 +77,7 @@ case "$WHAT" in
     export FSHARP_WASM_CORE_DIR="$GFX/lib/fsharp-wasm-core"   # the core library of the pin of fsharp-wasm-graphics, as its own build takes it
     export FSHARP_WASM_DIR="$ROOT"                           # the host of the compiled modules (tests/HostInterop/host.mjs), for build/wasm-run.mjs
     dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
-    for t in "ChartsTests charts" "ChartsLiveTests chartslive" "DiagramsTests diagrams"; do
+    for t in "ChartsTests charts" "ChartsLiveTests chartslive" "DiagramsTests diagrams" "PlotTests plot" "PlotLiveTests plotlive"; do
       set -- $t
       echo "==> Compiling FSharp.Graphics.$1 (plain checks: they run as they are under .NET)..."
       compile "$GFX/tests/FSharp.Graphics.$1" "$OUT/$1"
