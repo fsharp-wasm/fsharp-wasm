@@ -557,10 +557,11 @@ let tryListPrimitiveInline
         // a `seq<'T>` is a list here: ofSeq of one is that list
         | Fable.Type.DeclaredType(e, [ _ ]) when selector = "ofSeq" && e.FullName = "System.Collections.Generic.IEnumerable`1" -> Some wArr
         | _ -> None
-    | "last", [wList] ->
+    // List.last / Seq.last only: an array (Array.last) is the array module's, and cast to a list cell it would trap or not even validate
+    | "last", [wList] when (match fableArgs with [ a ] -> (listOrSeqElem a.Type).IsSome | _ -> false) ->
         let innerFableType =
             match fableArgs with
-            | [a] -> (match a.Type with | Fable.Type.List(t) -> t | _ -> Fable.Type.Any)
+            | [a] -> (listOrSeqElem a.Type).Value
             | _ -> Fable.Type.Any
         let elemT   = mapTypeKnown ctx innerFableType
         let elemKey = wTypeKey elemT
@@ -578,6 +579,25 @@ let tryListPrimitiveInline
                     do! ptr.Set(s.Tail ptr.Val)
                 return v.Val
             })
+        | _ -> None
+    // List.tryLast xs: Some the last element, None for the empty list; walks the cells and keeps the last one, so nothing is allocated on the way
+    | "tryLast", [wList] ->
+        match fableArgs with
+        | [ listArg ] ->
+            match listInfo ctx listArg with
+            | Some(elemT, consIdx) ->
+                let s = mkListShape elemT consIdx
+                let optT, some, none = optionRepr ctx elemT
+                Some(wasm {
+                    let! lst = wList
+                    let! ptr = mutTy s.BaseTy lst
+                    let! last = mutTy s.BaseTy lst
+                    while! (refIsNotNull ptr.Val) do
+                        do! last.Set ptr.Val
+                        do! ptr.Set(s.Tail ptr.Val)
+                    return! WExpr.If(WExpr.RefIsNull last.Val, none, some (s.Head last.Val), optT)
+                })
+            | None -> None
         | _ -> None
     | _ -> None
 

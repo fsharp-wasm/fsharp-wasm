@@ -1095,6 +1095,44 @@ let testListLast () : int =
 let testListLastSingle () : int =
     List.last [42]
 
+/// Test: List.tryLast [3;1;4] = Some 4
+let testListTryLastSome () : int =
+    match List.tryLast [3; 1; 4] with
+    | Some x -> x
+    | None -> -1
+
+/// Test: List.tryLast [] = None
+let testListTryLastNone () : int =
+    match List.tryLast ([] : int list) with
+    | Some x -> x
+    | None -> -1
+
+/// Test: List.tryLast of a one-element list is that element, and of a list of strings the last string
+let testListTryLastOther () : int =
+    let one = match List.tryLast [42] with Some x -> x | None -> -1
+    let word = match List.tryLast [ "a"; "bb"; "ccc" ] with Some s -> s.Length | None -> -1
+    one * 10 + word
+
+/// Test: Array.last / Array.head of arrays of int, float32 and string (they once went the way of the list's `last`: a cast of the array to a list cell)
+let testArrayLastHead () : int =
+    let a = Array.last [| 1; 2; 3 |]
+    let b = int (Array.last [| 1.5f; 2.5f |])
+    let c = (Array.last [| "x"; "yy" |]).Length
+    let d = Array.head [| 7; 8 |]
+    let e = int (Array.head [| 4.5f; 9.0f |])
+    let f = Array.last [| 42 |]
+    a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f
+
+/// Test: Array.last of an empty array raises (ArgumentException)
+let testArrayLastEmpty () : int =
+    try
+        Array.last ([||] : int[])
+    with _ -> -1
+
+/// Test: Seq.last of a seq (a strict list here) is still the last element
+let testSeqLast () : int =
+    Seq.last (seq { 1; 2; 3 })
+
 /// Test: (List.sortDescending [3;1;4;1;5;9]).Head = 9
 let testListSortDesc () : int =
     (List.sortDescending [3; 1; 4; 1; 5; 9]).Head

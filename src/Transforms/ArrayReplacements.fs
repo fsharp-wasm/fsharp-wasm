@@ -486,6 +486,22 @@ let tryArrayInline
                 Some(arrayPick (LabelGen "apick") a (transform ctx arrArg) resTy (fun elem -> WExpr.Let(farg.Name, elem, wBody)) (WExpr.Const(WConst.Null resTy)))
             | None -> None
         | _ -> None
+    // Array.head / Array.last: the element, ArgumentException on an empty array
+    | "head" | "last" ->
+        match fableArgs, wArgs with
+        | [ arrArg ], [ wSrc ] ->
+            match arrElemT arrArg.Type with
+            | Some elemFableT ->
+                let elemT = mapTypeKnown ctx elemFableT
+                let a = mkArrayShape elemT (getOrAddArrayTypeFor ctx elemFableT elemT)
+                Some(wasm {
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    do! wasmWhen (ltS len (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                    return a.Get(src, (if selector = "last" then sub len (i32Const 1) else i32Const 0))
+                })
+            | None -> None
+        | _ -> None
     | "tryItem" | "tryLast" ->
         match fableArgs, wArgs with
         | (arrArg :: _), _ ->

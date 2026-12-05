@@ -367,6 +367,12 @@ check("listReduce: List.reduce (+) [1;2;3;4;5] = 15", 15, exp.testListReduce());
 check("listReduceMax: reduce max [3;1;4;1;5;9;2;6] = 9", 9, exp.testListReduceMax(),);
 check("listLast: List.last [1;2;3;4;5] = 5", 5, exp.testListLast());
 check("listLastSingle: List.last [42] = 42", 42, exp.testListLastSingle());
+check("listTryLastSome: List.tryLast [3;1;4] = Some 4", 4, exp.testListTryLastSome());
+check("listTryLastNone: List.tryLast [] = None", -1, exp.testListTryLastNone());
+check("listTryLastOther: tryLast of [42] and of strings", 423, exp.testListTryLastOther());
+check("arrayLastHead: Array.last and Array.head of int, float32 and string arrays", 4247223, exp.testArrayLastHead());
+check("arrayLastEmpty: Array.last [||] raises", -1, exp.testArrayLastEmpty());
+check("seqLast: Seq.last of a seq", 3, exp.testSeqLast());
 check("listSortDesc: (sortDescending [3;1;4;1;5;9]).Head = 9", 9, exp.testListSortDesc(),);
 
 // ─── Bitwise / arithmetic ──────────────────────────────────────────────────────
