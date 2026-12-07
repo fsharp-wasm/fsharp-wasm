@@ -5277,3 +5277,19 @@ let testUnitField () : int =
     let f = { Id = 2; Done = bump (); Count = 9 }
     f.Done
     a + 100000 * b + 1000000 * d + 10 * s.Writes + s2.Get() * 10000000 + f.Id + f.Count + 10000 * hits.Value
+
+// A generic function local to another and used once: it is inlined, and its binder keeps the declared parameter type (`'a list`),
+// which has to read as the type of the value it is bound to, not as an unresolved parameter (i32).
+let testLocalGenericOnce () : int =
+    let pairs (items: 'a list) : 'a list list =
+        [ for k in 0 .. (items.Length + 1) / 2 - 1 -> items |> List.skip (k * 2) |> List.truncate 2 ]
+    let count (items: 'a list) : int = List.length items
+    let size (items: 'b list) : int = List.length items
+    let presets : (string * int) list = [ ("a", 1); ("b", 2); ("c", 3) ]
+    // tuples
+    let a = pairs presets |> List.map List.length |> List.sum
+    // strings, from a literal
+    let b = count [ "x"; "y"; "z"; "w" ]
+    // a record of the program
+    let c = size [ ({ Id = 1; Done = (); Count = 2 } : UnitFlags) ]
+    a + 10 * b + 100 * c

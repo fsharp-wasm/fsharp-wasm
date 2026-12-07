@@ -127,6 +127,21 @@ let private lambdaInstantiation (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (b
         else { ctx with TypeSubst = fresh |> Map.fold (fun m name t -> Map.add name (mapTypeKnown ctx t) m) ctx.TypeSubst }
     | _ -> ctx
 
+/// A let-bound value of a generic type — `let items = presets` where the binder is `'a list` because the local generic function it came from
+/// (`let pairs (items: 'a list) = …`, used once and inlined) kept its declared parameter type — is as concrete as the value it is bound to.
+/// Without this the binder maps through an unresolved type parameter to `i32` and the list is cast to the wrong cons struct.
+let private valueInstantiation (ctx: Ctx) (ident: Ident) (value: Fable.Expr) : Ctx =
+    match value with
+    | Fable.Expr.Lambda _ | Fable.Expr.Delegate _ -> ctx
+    | _ when ident.IsMutable || not (hasGenericParam ident.Type) || hasGenericParam value.Type -> ctx
+    | _ ->
+        let known (t: Fable.Type) = t <> Fable.Type.Any && genericParamNames t |> List.forall ctx.TypeSubst.ContainsKey
+        let fresh =
+            unify ident.Type value.Type Map.empty
+            |> Map.filter (fun name t -> not (ctx.TypeSubst.ContainsKey name) && known t)
+        if fresh.IsEmpty then ctx
+        else { ctx with TypeSubst = fresh |> Map.fold (fun m name t -> Map.add name (mapTypeKnown ctx t) m) ctx.TypeSubst }
+
 /// The index of the field `name` in the struct of the declared type `typeIdx` (an entity applied to `genericArgs`).  A subtype repeats the fields of its parent
 /// first, so its own fields start after them: counted in the parent's struct, because the parent entity's F# fields leave out what a library class keeps in
 /// its constructor (`System.Exception`'s message), and an exception of the program, a subtype of it, has its payload after that.  A field of type `unit` has no
@@ -247,6 +262,7 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
 
     // ── Let bindings ──
     | Let(ident, value, body) ->
+        let ctx = valueInstantiation ctx ident value
         let wValue = transformExpr (lambdaInstantiation ctx ident value body) value
         // A non-unit binding whose value produced nothing keeps the local's default and later fails
         // validation as "uninitialized local".  (A plain Nop is already reported by transformExpr.)

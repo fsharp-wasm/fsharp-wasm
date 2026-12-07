@@ -34,6 +34,9 @@
 ///                      has no effect, so moving it to its single use site is always sound (names are
 ///                      unique after pass 1, so nothing can be captured).  This is the one piece of
 ///                      Fable's `bindingBetaReduction` the backend depends on.
+///   Pass 2b beta again  The lambda that pass 3 moved to its call is now `CurriedApply(Lambda p → b, a)`: reduced to `Let(p, a, b)`,
+///                      so that a local generic function used once (`let count (xs: 'a list) = … in count names`) is a binding
+///                      of a value of a known type, not a closure compiled with an unresolved `'a`.
 ///
 /// Pure Fable.AST → Fable.AST; no FCS, no backend types.
 namespace WasmGc.Transforms
@@ -299,10 +302,18 @@ module FableNormalize =
         | TypeCast(inner, _) -> usedFirstByCall name inner
         | _ -> false
 
+    /// Does `t` mention a type parameter?
+    let rec private mentionsTypeParam (t: Type) =
+        match t with
+        | GenericParam _ -> true
+        | _ -> t.Generics |> List.exists mentionsTypeParam
+
     let rec private inlineStreams (e: Expr) : Expr =
         match e with
         // `let x = (let y = a in b) in c`  ⇒  `let y = a in let x = b in c`   (binder names are unique, nothing is captured)
-        | Let(i, Let(j, a, b), body) -> inlineStreams (Let(j, a, Let(i, b, body)))
+        // Not when `y` is of a generic type (`items: 'a list`, what an inlined local generic function leaves): the backend reads the
+        // type arguments off the value it is bound to, for the extent of `b` only — `c` may hold another local function whose `'a` is a different type.
+        | Let(i, Let(j, a, b), body) when not (mentionsTypeParam j.Type) -> inlineStreams (Let(j, a, Let(i, b, body)))
         | Let(i, value, body) when not i.IsMutable && isCollectionCall value && usedFirstByCall i.Name body ->
             inlineStreams (subst (Map [ i.Name, value ]) body)
         | _ -> visit inlineStreams e
@@ -424,6 +435,8 @@ module FableNormalize =
         |> uniq namer Map.empty
         |> visitFromInsideOut beta
         |> inlinePure
+        // moving a single-use lambda to its call (`let f = fun x -> … in f a`) makes a redex that the first pass has already gone past
+        |> visitFromInsideOut beta
         |> unalias
         |> visitFromInsideOut optionToArrayType
 
