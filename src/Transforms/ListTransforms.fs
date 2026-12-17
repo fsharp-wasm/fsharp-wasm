@@ -505,6 +505,37 @@ let tryListMinMaxByInline
 // init / replicate
 // ─────────────────────────────────────────────────────────────────
 
+/// The elements of `unfold generator state`, newest first: one step of the generator per element, until it answers `None`; the state it answers with is the one of the next step.
+/// `Some (element, state)` is a tuple (a reference), so the option is the tuple itself or null.
+let unfoldReversed
+        (transform: TransformFn)
+        (ctx: Ctx)
+        (s: ListShape)
+        (farg: Fable.Ident)
+        (fbody: Fable.Expr)
+        (stateArg: Fable.Expr) : WExpr option =
+    match fbody.Type with
+    | Fable.Type.Option(Fable.Type.Tuple([ _; stateFT ], false) as pairFT, _) ->
+        match mapTypeKnown ctx fbody.Type, mapTypeKnown ctx pairFT with
+        | WType.Ref(optIdx, _), WType.Ref(pairIdx, _) ->
+            let stateT = mapTypeKnown ctx stateFT
+            let optT = WType.Ref(optIdx, true)
+            let pairT = WType.Ref(pairIdx, false)
+            let wBody = transform (ctx.WithLocal(farg.Name, stateT)) fbody
+            let wState = transform ctx stateArg
+            Some(wasm {
+                let! st = mutTy stateT wState
+                let! opt = mutTy optT (nullConst optT)
+                let! acc = mutTy s.BaseTy s.Nil
+                let pair = OptionResultTransforms.unwrapSome opt.Val optIdx pairT
+                while! (sequence [ opt.Set(WExpr.Let(farg.Name, st.Val, wBody)); refIsNotNull opt.Val ]) do
+                    do! acc.Set(s.Cons (structGet pair 0 s.ElemTy) acc.Val)
+                    do! st.Set(structGet pair 1 stateT)
+                return acc.Val
+            })
+        | _ -> None
+    | _ -> None
+
 let tryListInitReplicateInline
         (transform: TransformFn)
         (ctx: Ctx)
@@ -546,6 +577,13 @@ let tryListInitReplicateInline
                     do! i.Set(sub i.Val (i32Const 1))
                 return acc.Val
             })
+    // `List.unfold` and `Seq.unfold` (a sequence is a strict list here: it ends where the generator says None)
+    | "unfold", [ UnaryLambda(farg, fbody); stateArg ] when seqElemType resultFableType |> Option.isSome ->
+        match tryListTypeInfoFromElemType ctx (seqElemType resultFableType).Value with
+        | Some(elemT, consIdx) ->
+            let s = mkListShape elemT consIdx
+            unfoldReversed transform ctx s farg fbody stateArg |> Option.map (listRevInPlace (LabelGen("unf")) s)
+        | None -> None
     // `Array.replicate` reaches the same selector: its result is an array, which the array handler builds
     | "replicate", (nArg :: xArg :: _) when seqElemType resultFableType |> Option.isSome ->
         match tryListTypeInfoFromElemType ctx xArg.Type with

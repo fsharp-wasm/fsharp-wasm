@@ -5293,3 +5293,34 @@ let testLocalGenericOnce () : int =
     // a record of the program
     let c = size [ ({ Id = 1; Done = (); Count = 2 } : UnitFlags) ]
     a + 10 * b + 100 * c
+
+// ── List.unfold / Seq.unfold / Array.unfold ──────────────────────
+
+/// Test: List.unfold counting up, the elements are squares: [1;4;9;16;25]; sum = 55
+let testListUnfold () : int =
+    List.sum (List.unfold (fun n -> if n > 5 then None else Some(n * n, n + 1)) 1)
+
+/// Test: the state is not the element (a tuple of two numbers, the element is the first): Fibonacci below 50 is ten numbers, the last 34
+let testListUnfoldPairState () : int =
+    let fib = List.unfold (fun (x, y) -> if x > 50 then None else Some(x, (y, x + y))) (0, 1)
+    List.length fib * 100 + List.last fib
+
+/// Test: elements that are references (strings), made in order: "ab" three times
+let testListUnfoldStrings () : int =
+    String.length (String.concat "" (List.unfold (fun n -> if n > 3 then None else Some("ab", n + 1)) 1))
+
+/// Test: Seq.unfold ends where the generator says None, and the first element is the first one made
+let testSeqUnfold () : int =
+    let s = Seq.unfold (fun n -> if n >= 4 then None else Some(n + 10, n + 1)) 0
+    Seq.length s * 100 + Seq.head s
+
+/// Test: Array.unfold [|2;4;6;8|]: sum 20 and length 4, in the order they were made (first element 2)
+let testArrayUnfold () : int =
+    let a = Array.unfold (fun n -> if n > 4 then None else Some(n * 2, n + 1)) 1
+    Array.sum a + 100 * a.Length + 1000 * a.[0]
+
+/// Test: a generator that stops at once makes nothing, as a list and as an array
+let testUnfoldEmpty () : int =
+    let l : int list = List.unfold (fun (_: int) -> None) 0
+    let a : int array = Array.unfold (fun (_: int) -> None) 0
+    List.length l + a.Length

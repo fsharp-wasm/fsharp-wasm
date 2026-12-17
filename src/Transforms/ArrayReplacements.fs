@@ -1070,6 +1070,28 @@ let tryArrayInline
                     return dst
                 })
         | _ -> None
+    // ── Array.unfold generator state — the elements come newest first into a list (one step of the generator each, until it says None), and the array is filled from the back ──
+    | "unfold" when (match resultFableType with ArrayOf _ -> true | _ -> false) ->
+        match fableArgs, resultFableType with
+        | [ UnaryLambda(farg, fbody); stateArg ], ArrayOf eFT ->
+            let eT = mapTypeKnown ctx eFT
+            match tryListTypeInfoFromElemType ctx eFT with
+            | Some(_, consIdx) ->
+                let s = mkListShape eT consIdx
+                let gen = LabelGen("aunf")
+                let arrIdx = getOrAddArrayTypeFor ctx eFT eT
+                WasmGc.Transforms.ListTransforms.unfoldReversed transform ctx s farg fbody stateArg
+                |> Option.map (fun reversed ->
+                    wasm {
+                        let! lst = reversed
+                        let! len = listLength gen s lst
+                        let! arr = arrayNew arrIdx len (makeNumericZero eT) (WType.Ref(arrIdx, false))
+                        do! listFold gen s lst (sub len i32One) WType.I32
+                                (fun idx elem -> sequence [ arraySet arr idx elem; sub idx i32One ])
+                        return arr
+                    })
+            | None -> None
+        | _ -> None
     // ── Array.replicate n x — n copies of x (x is evaluated once); ArgumentException for a negative count ──
     | "replicate" when (match resultFableType with ArrayOf _ -> true | _ -> false) ->
         match fableArgs, wArgs, resultFableType with

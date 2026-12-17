@@ -1017,6 +1017,13 @@ check("a curried function with a unit parameter called through a generic functio
 check("a field of type unit (generic record, mutable record, union case, class, record of the program): no slot in the struct, the fields around it are found by counting, reading and writing it is only its effect", 258221062, exp.testUnitField());
 check("a generic function local to another, used once and so inlined: its binder reads as the type of the value (tuples, strings, a record), not as an unresolved parameter", 3 + 40 + 100, exp.testLocalGenericOnce());
 
+check("List.unfold: counting up, the elements are squares; their sum", 55, exp.testListUnfold());
+check("List.unfold: the state is a tuple and not the element (Fibonacci below 50: 10 elements, the last 34)", 1034, exp.testListUnfoldPairState());
+check("List.unfold: elements that are strings", 6, exp.testListUnfoldStrings());
+check("Seq.unfold: ends where the generator says None; the first element is the first one made", 410, exp.testSeqUnfold());
+check("Array.unfold: the array in the order the elements were made", 20 + 400 + 2000, exp.testArrayUnfold());
+check("List.unfold and Array.unfold: a generator that stops at once makes nothing", 0, exp.testUnfoldEmpty());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
