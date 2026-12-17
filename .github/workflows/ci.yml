@@ -312,7 +312,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: fsharp-wasm/fsharp-wasm-scada
-          ref: 0bc2f098bd106cacdfd9654c30bc1227f9816590
+          ref: 7246ae089568803ff3d922591211dff77c527bc0
           path: .deps/fsharp-wasm-scada
           submodules: true
 
