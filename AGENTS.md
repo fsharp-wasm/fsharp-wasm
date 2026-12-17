@@ -110,6 +110,14 @@ Merging `fsharp/` and `Fable/`, and taking the F# compiler to WebAssembly and AO
 passing, stronger do-notation, compile-time evaluation, termination checking). Nothing works towards that yet; it is written down so that nobody mistakes the forks for the plan. Small changes,
 mergeable with upstream, until then.
 
+## 13. Respect for what exists, and cleaning up
+
+The maintainer sees a project as a whole: what it looks like, what it has been through, what he put into it. Code is only one part of that.
+
+- **Nothing the maintainer built is removed or replaced before its replacement is shown live and he says go.** A new version comes beside the old one and must do everything the old one does (every page, every demo, every button) before the old one goes. Losing his work (an unpushed change, a feature, a look) is the worst thing that can happen in a session: check what exists before touching it, and say what was found.
+- **Then clean up, always.** Once the replacement is approved, what it supersedes is removed in the same pass: the old demo and its code, the stale documents, the pins and the branches that no longer mean anything. A tree that carries the old and the new side by side is not finished.
+- A refactor that must not change what the user sees is proved by what the user sees: the page before and after, pixel for pixel, next to the tests.
+
 ## Local toolchain (cloud sessions)
 
 `export PATH=/home/user/.dotnet:$PATH DOTNET_ROOT=/home/user/.dotnet`, and `FSHARP_COMPILER=<fsharp-wasm>/vendor/fsharp/artifacts/bin/fsc/Release/net10.0/fsc.dll`. The sibling checkouts sit beside
