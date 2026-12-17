@@ -86,7 +86,7 @@ let jsTypedArrayElemType (name: string) : (WType * WExpr) option =
 /// from wasm-tools three transforms later.
 /// The wasm name of a module value or function of another file of the program: (file stem, selector) → qualified name.
 let private importedName (ctx: Ctx) (info: Fable.ImportInfo) : string =
-    let stem = System.IO.Path.GetFileNameWithoutExtension(info.Path)
+    let stem = FileKeys.keyOfImport ctx info.Path
     match Map.tryFind (stem, info.Selector) ctx.KnownFuncsByPath with
     | Some qualName -> qualName
     | None -> info.Selector

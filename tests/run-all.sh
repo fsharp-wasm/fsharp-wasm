@@ -23,6 +23,7 @@ SUITES=(
   "hostinterop|tests/HostInterop/run.sh"
   "properties|tests/Differential/run-props.sh"
   "quicktestmulti|tests/QuickTestMulti/run.sh"
+  "quicktestprojects|tests/QuickTestProjects/run.sh"
   "wasm|tests/Wasm/run-tests.sh"
   "bclbootstrap|tests/BclBootstrap/run.sh"
   "backendharness|tests/BackendHarness/run.sh"

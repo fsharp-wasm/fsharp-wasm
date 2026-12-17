@@ -1,0 +1,15 @@
+module Program
+
+// Three files named Look.fs, two of them in referenced projects, all with a `number`: the functions of a file carry its name, and the name of the second Look.fs must not be the first one's.
+
+let sums () : int = LibA.Look.number 4 + LibB.Look.number 4 // 5 + 40
+
+let scales () : int = LibA.Look.scale * 100 + LibB.Look.scale // 700 + 9: module values of the two files
+
+let onlyInA () : int = LibA.Look.only 1
+
+let words () : int =
+    let d = LibA.Look.describe 1 + LibB.Look.describe 2
+    int d.[0] * 1000 + int d.[2] // 'A' and 'B'
+
+let ofTheProgram () : int = App.Look.number 4 // 3: the program's own Look.fs

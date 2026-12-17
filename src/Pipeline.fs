@@ -193,7 +193,7 @@ let compileFile (com: Compiler) (projectFile: string) (isSilent: bool) (outPath:
                 |> List.fold
                     (fun (ctx: T.Ctx) p ->
                         Lowering.processFileIntoCtx { ctx with ExportFunctions = p.IsEntry } p.Com p.File p.IsEntry)
-                    (T.Ctx.Create(files.Head.Com, stringMode, stringAbi))
+                    { T.Ctx.Create(files.Head.Com, stringMode, stringAbi) with FileKeys = T.FileKeys.assign (files |> List.map (fun p -> p.Com.CurrentFile)) }
 
             let wasmModule =
                 let declarations = (files |> List.filter (fun p -> not p.IsLibrary) |> List.tryLast |> Option.defaultValue files.Head).File.Declarations

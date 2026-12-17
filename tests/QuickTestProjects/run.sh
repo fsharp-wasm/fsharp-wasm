@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# QuickTestProjects: files with the same name in different projects.  A QuickTest compiles one project, so it cannot show a fault in how the functions of the files of REFERENCED
+# projects are named (a file's functions carry the file's name); this one compiles a program that references two projects, each with a Look.fs, and has a Look.fs of its own.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+OUT="$HERE/output"
+
+echo ""
+echo "=== 1/3  Compiling F# → WasmGc ==="
+dotnet run --project "$ROOT/tools/FSharp.Wasm.Cli" -- "$HERE/App" --outDir "$OUT" --noCache
+
+echo ""
+echo "=== 2/3  Validating WASM binary ==="
+if command -v wasm-tools &>/dev/null; then
+    wasm-tools validate "$OUT/Program.wasm" --features gc
+    echo "    ✅ wasm-tools validate passed"
+else
+    echo "    ⚠️  wasm-tools not found — skipping validation"
+fi
+
+echo ""
+echo "=== 3/3  Running the checks ==="
+node --experimental-wasm-exnref "$HERE/test-runner.mjs"

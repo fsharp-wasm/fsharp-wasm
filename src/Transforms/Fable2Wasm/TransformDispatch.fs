@@ -160,7 +160,7 @@ let trySpecializeCall
         | _ -> false
     let uniqueName =
         match declFile with
-        | Some f when clashes -> System.IO.Path.GetFileNameWithoutExtension f + "_" + funcName
+        | Some f when clashes -> FileKeys.keyOf ctx f + "_" + funcName
         | _ -> funcName
     if System.Environment.GetEnvironmentVariable "WASMGC_TRACE_SPEC" = "1" then
         eprintfn "[spec] %s registered=%b ctor=%b ctors=%d funcs=%d" funcName registered.IsSome isCtor ctx.GenericCtors.Count ctx.GenericFuncRegistry.Count
@@ -435,7 +435,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     if isRecordConstructorCall ctx importInfo.Selector info typ then recordDefault ctx typ wArgs else
     let ty = mapTypeKnown ctx typ
     let path = importInfo.Path
-    let importStem = System.IO.Path.GetFileNameWithoutExtension(importInfo.Path)
+    let importStem = FileKeys.keyOfImport ctx importInfo.Path
     // A function of the compiled program (or of a referenced library such as a runtime) that happens to be named like
     // an F# core function — `append`, `iter`, `clear`, … — is that function, not the core one: the replacements below
     // are matched on the selector alone, so a user function must not reach them.
@@ -977,7 +977,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         let isLibraryFunc =
             isCoreLibraryPath ctx importInfo.Path
             && not (isPackageFile ctx.Compiler (resolveImportPath ctx importInfo.Path))
-            && Map.containsKey (System.IO.Path.GetFileNameWithoutExtension importInfo.Path, selector) ctx.KnownFuncsByPath
+            && Map.containsKey (FileKeys.keyOfImport ctx importInfo.Path, selector) ctx.KnownFuncsByPath
         // a member or constructor of a generic CLASS (`Queue$1__Enqueue_…`, `Queue$1_$ctor`) is instantiated even when it
         // lives in the core library: its name is the class's, there is no plain-name collision to fear
         let isClassMember = selector.Contains "$"
@@ -986,7 +986,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         | None ->
         // Use the import path to find the module-qualified function name.
         // importInfo.Path = e.g. "../core/FSharp.Wasm.Core/Collections/Map.fs" → stem = "Map"
-        let stem = System.IO.Path.GetFileNameWithoutExtension(importInfo.Path)
+        let stem = FileKeys.keyOfImport ctx importInfo.Path
         let actualName =
             match Map.tryFind (stem, selector) ctx.KnownFuncsByPath with
             | Some qualName -> qualName

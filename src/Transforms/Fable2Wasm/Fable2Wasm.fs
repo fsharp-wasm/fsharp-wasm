@@ -511,7 +511,7 @@ let processFileIntoCtx (ctx: Ctx) (com: ICompilerCore) (file: Fable.File) (isLas
     if fileName = "Interop.fs" then
         { ctx with Compiler = com }
     else
-    let stem = System.IO.Path.GetFileNameWithoutExtension(com.CurrentFile)
+    let stem = FileKeys.keyOf ctx com.CurrentFile
     // Update Compiler reference, and set library-context flags for the current file.
     let baseCtx = { ctx with
                         Compiler = com

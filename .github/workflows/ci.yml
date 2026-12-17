@@ -139,6 +139,12 @@ jobs:
           FSHARP_COMPILER: ${{ steps.fsc.outputs.fsc }}
         run: bash tests/QuickTestMulti/run.sh
 
+      - name: QuickTestProjects (the same file name in several projects)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          FSHARP_COMPILER: ${{ steps.fsc.outputs.fsc }}
+        run: bash tests/QuickTestProjects/run.sh
+
       - name: BCL bootstrap
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:

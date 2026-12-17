@@ -29,16 +29,16 @@ The compiler is the flagship, and the tooling around it (libraries, runtime, IDE
 - If a fix is too big for the moment, it is written down (known gaps in `docs/STATUS.md`, with a minimal program) and an issue, and the maintainer is told. It is never
   silently routed around.
 - **Every fix has a test that fails without it.** Prove it: stash the source change, rebuild, run, see it fail, restore. QuickTest for a program of one file, QuickTestMulti
-  for several, the Dogfood suites for what only a real program shows (see 3).
+  for several, QuickTestProjects for a program that references projects (the names of the functions of a referenced file), the Dogfood suites for what only a real program shows (see 3).
 - **The F# compiler itself (`fsharp/`) is not changed on our own.** Look first in our compiler and its libraries; if the fault is in the F# compiler, bring the minimal program and the proposed
   change to the maintainer and agree on it before touching the fork (the fork policy of its `AGENTS.md` then applies).
-- Then `docs/STATUS.md` moves the item from the known gaps to the dated closed list, and the whole suite runs (`bash tests/run-all.sh`, 19 suites, about 12 minutes) before the push.
+- Then `docs/STATUS.md` moves the item from the known gaps to the dated closed list, and the whole suite runs (`bash tests/run-all.sh`, 20 suites, about 25 minutes) before the push.
 - **Never change a test to make it pass if it passes on .NET.** The compiler or the runtime library is what is wrong.
 
 How a compiler fault is found: a minimal program outside the repository, compiled with the CLI (`dotnet tools/FSharp.Wasm.Cli/bin/Debug/net10.0/fsharp-wasm.dll <dir> --outDir out
 --noCache`); read the `.wat`; `wasm-tools validate --features gc`; `wasm-tools dump` to map a function index to a name. A debug print behind an environment variable is fine while
 searching, and is removed before the commit. Things that cost time before: the files of the entry project keep their names while the files of a referenced project are prefixed
-with the file's name (a QuickTest cannot show a fault of the second kind); the Differential suite calls the test functions by reflection before the file's initialisation has run
+with the file's name (only QuickTestProjects shows a fault of the second kind); the Differential suite calls the test functions by reflection before the file's initialisation has run
 (no module-level `let b = Builder()` in a QuickTest); `dotnet run` rebuilds, so never edit `src/` while the whole suite runs.
 
 ## 3. Real programs are the gate

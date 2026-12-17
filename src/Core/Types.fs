@@ -188,6 +188,9 @@ type Ctx =
         /// Enables cross-file import dispatch to resolve the correct qualified name.
         KnownFuncsByPath: Map<string * string, string>
 
+        /// Full path of a source file → the key its functions carry in their names (see `FileKeys`).  Empty for a program of one file.
+        FileKeys: Map<string, string>
+
         /// External Wasm function imports declared via [<Import("name","module")>] on nativeOnly funcs.
         /// Key = internal call-name "$ext$module$name"; Value = WImport to be emitted in import section.
         ExternImports: System.Collections.Concurrent.ConcurrentDictionary<string, WImport>
@@ -316,6 +319,7 @@ type Ctx =
             NamePrefix = ""
             FuncNameAlias = Map.empty
             KnownFuncsByPath = Map.empty
+            FileKeys = Map.empty
             ExternImports = System.Collections.Concurrent.ConcurrentDictionary<string, WImport>()
             StringMode = stringMode
             StringAbi = stringAbi
@@ -1020,3 +1024,38 @@ let rec exprWType (expr: WExpr) : WType =
 type TransformFn = Ctx -> Fable.Expr -> WExpr
 
 
+
+/// The key a source file carries in the names of its functions (`Look_number` for `number` of Look.fs).  It is the file's stem, and for the second and later files of a compilation that share a stem
+/// (`Look.fs` of two referenced projects, `Types.fs` of a library and of a program) `Look~2`, `Look~3` in the order of compilation: the stem alone names the functions of both alike, and the second
+/// `number` would silently be the first.  The first file of a stem keeps the plain stem, so the names of a program that has no clash do not change.
+module FileKeys =
+    let private full (path: string) : string =
+        try System.IO.Path.GetFullPath path with _ -> path
+
+    let private stemOf (path: string) : string = System.IO.Path.GetFileNameWithoutExtension path
+
+    /// The keys of the files of a compilation, in the order they are compiled.
+    let assign (paths: string list) : Map<string, string> =
+        paths
+        |> List.map full
+        |> List.distinct
+        |> List.fold
+            (fun (keys, seen: Map<string, int>) path ->
+                let stem = stemOf path
+                let n = (Map.tryFind stem seen |> Option.defaultValue 0) + 1
+                Map.add path (if n = 1 then stem else sprintf "%s~%d" stem n) keys, Map.add stem n seen)
+            (Map.empty, Map.empty)
+        |> fst
+
+    /// The key of the file at `path` (absolute); a file that is not part of the compilation keeps its stem.
+    let keyOf (ctx: Ctx) (path: string) : string =
+        match Map.tryFind (full path) ctx.FileKeys with
+        | Some key -> key
+        | None -> stemOf path
+
+    /// The key of a file that an import names: the import's path is relative to the file that is being compiled.
+    let keyOfImport (ctx: Ctx) (importPath: string) : string =
+        let resolved =
+            try System.IO.Path.Combine(System.IO.Path.GetDirectoryName ctx.Compiler.CurrentFile, importPath)
+            with _ -> importPath
+        keyOf ctx resolved
