@@ -5324,3 +5324,39 @@ let testUnfoldEmpty () : int =
     let l : int list = List.unfold (fun (_: int) -> None) 0
     let a : int array = Array.unfold (fun (_: int) -> None) 0
     List.length l + a.Length
+
+// ── a recursive generic function whose recursive call is a partial application handed to a fold ──
+
+type FoldNode<'T> =
+    | FoldLeaf of 'T[]
+    | FoldBranch of FoldNode<'T>[]
+
+let rec foldNodes (f: 's -> 'T -> 's) (s: 's) (node: FoldNode<'T>) : 's =
+    match node with
+    | FoldLeaf xs -> Array.fold f s xs
+    | FoldBranch cs -> Array.fold (foldNodes f) s cs
+
+/// Test: Array.fold with `foldNodes f`, the recursive function applied to one of its three arguments: the sum of a tree of two levels is 1+2+3+4+5+6 = 21
+let testFoldPartialRecursive () : int =
+    let tree = FoldBranch [| FoldLeaf [| 1; 2; 3 |]; FoldBranch [| FoldLeaf [| 4; 5 |]; FoldLeaf [| 6 |] |] |]
+    foldNodes (fun a x -> a + x) 0 tree
+
+/// Test: the same function with a state of type unit (a fold used for its effect): the effect is seen for every element, 1+2+3+4+5+6 = 21
+let testFoldUnitStateRecursive () : int =
+    let tree = FoldBranch [| FoldLeaf [| 1; 2; 3 |]; FoldBranch [| FoldLeaf [| 4; 5 |]; FoldLeaf [| 6 |] |] |]
+    let total = ref 0
+    foldNodes (fun () x -> total.Value <- total.Value + x) () tree
+    total.Value
+
+/// Test: Array.fold with a state of type unit, no recursion
+let testFoldUnitState () : int =
+    let total = ref 0
+    Array.fold (fun () x -> total.Value <- total.Value + x) () [| 1; 2; 3 |]
+    total.Value
+
+/// Test: List.fold and Seq.fold with a state of type unit
+let testListFoldUnitState () : int =
+    let total = ref 0
+    List.fold (fun () x -> total.Value <- total.Value + x) () [ 1; 2; 3 ]
+    Seq.fold (fun () x -> total.Value <- total.Value + 10 * x) () (seq { 1; 2 })
+    total.Value

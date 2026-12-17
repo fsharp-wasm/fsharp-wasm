@@ -1023,6 +1023,10 @@ check("List.unfold: elements that are strings", 6, exp.testListUnfoldStrings());
 check("Seq.unfold: ends where the generator says None; the first element is the first one made", 410, exp.testSeqUnfold());
 check("Array.unfold: the array in the order the elements were made", 20 + 400 + 2000, exp.testArrayUnfold());
 check("List.unfold and Array.unfold: a generator that stops at once makes nothing", 0, exp.testUnfoldEmpty());
+check("a recursive generic function applied to one argument and handed to Array.fold: the sum of a tree", 21, exp.testFoldPartialRecursive());
+check("the same function with a state of type unit: the effect is seen for every element", 21, exp.testFoldUnitStateRecursive());
+check("Array.fold with a state of type unit", 6, exp.testFoldUnitState());
+check("List.fold and Seq.fold with a state of type unit", 36, exp.testListFoldUnitState());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

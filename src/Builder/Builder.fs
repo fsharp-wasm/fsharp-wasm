@@ -311,12 +311,18 @@ let inline block_    label ty body = WExpr.Block(label, body, ty)
 /// Create with `WVar.letMut` / `WVar.letVal`, or via `let! v = mut expr` in CE.
 [<Struct>]
 type WVar = { Name: string; Ty: WType } with
-    /// Read the current value (LocalGet).
-    member v.Val                      = WExpr.LocalGet(v.Name, v.Ty)
-    /// Write a new value (LocalSet).
-    member v.Set(expr: WExpr)         = WExpr.Assign(v.Name, expr)
+    /// Read the current value (LocalGet).  A variable of type unit holds nothing (no local is declared for it), so there is nothing to read.
+    member v.Val =
+        match v.Ty with
+        | WType.Void -> WExpr.Nop
+        | _ -> WExpr.LocalGet(v.Name, v.Ty)
+    /// Write a new value (LocalSet); for a variable of type unit the expression is run for its effect.
+    member v.Set(expr: WExpr) =
+        match v.Ty with
+        | WType.Void -> expr
+        | _ -> WExpr.Assign(v.Name, expr)
     /// Read-modify-write.
-    member v.Update(f: WExpr -> WExpr)= WExpr.Assign(v.Name, f (WExpr.LocalGet(v.Name, v.Ty)))
+    member v.Update(f: WExpr -> WExpr) = v.Set(f v.Val)
 
 /// Assignment operator: `do! v <== newVal` inside `wasm { }`.
 let inline (<==) (v: WVar) (expr: WExpr) = v.Set(expr)
@@ -420,7 +426,9 @@ type WasmBuilder() =
         System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)>]
     member _.Bind(m: MutRef, k: WVar -> WExpr) : WExpr =
         let name = freshName()
-        WExpr.LetMut(name, m.Init, k { Name = name; Ty = m.Ty })
+        match m.Ty with
+        | WType.Void -> WExpr.Sequence [ m.Init; k { Name = name; Ty = m.Ty } ]   // a state of type unit: no local, the initial expression runs for its effect
+        | _ -> WExpr.LetMut(name, m.Init, k { Name = name; Ty = m.Ty })
 
     /// `do! expr` — sequences a void expression.
     /// Guards on Nop input: `do! Nop; rest` → `rest` (no spurious Sequence [Nop; …]).

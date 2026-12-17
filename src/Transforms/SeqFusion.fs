@@ -290,10 +290,12 @@ let trySeqFusionInline (transform: TransformFn) (ctx: Ctx) (call: Fable.Expr) : 
                 })
         // a consumer folds the elements of `src` into an accumulator
         let consume (src: Fable.Expr) (init: WExpr) (accT: WType) (step: WExpr -> WExpr -> WExpr) =
-            let acc = freshName ()
-            let accGet = WExpr.LocalGet(acc, accT)
-            fuse transform ctx (fun elem -> WExpr.Assign(acc, step accGet elem)) src
-            |> Option.map (fun body -> WExpr.LetMut(acc, init, WExpr.Sequence [ body; accGet ]))
+            let acc : WVar = { Name = freshName (); Ty = accT }
+            fuse transform ctx (fun elem -> acc.Set(step acc.Val elem)) src
+            |> Option.map (fun body ->
+                match accT with
+                | WType.Void -> WExpr.Sequence [ init; body ]   // a state of type unit holds nothing: no local, the steps run for their effect
+                | _ -> WExpr.LetMut(acc.Name, init, WExpr.Sequence [ body; acc.Val ]))
         let numeric (t: Fable.Type) = match mapTypeKnown ctx t with WType.I32 | WType.I64 | WType.F32 | WType.F64 as w -> Some w | _ -> None
         match stem, selector, args, call.Type with
         // a `seq` that is a value (the result of a function, an argument, `Seq.delay` of a `seq { }`): a seq is a strict list, so it is what `Seq.toList` of it is, built by one loop
