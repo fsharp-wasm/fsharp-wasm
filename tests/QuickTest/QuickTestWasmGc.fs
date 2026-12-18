@@ -5545,3 +5545,38 @@ let testStructInlineOfComputed (n: int) : int =
     let w = { IX = 2.0f; IY = 1.0f }
     let d = { IX = v.IX - w.IX; IY = v.IY - w.IY }
     int d.LengthSquared
+
+// ── Result.map and Result.bind over a unit payload ──────────────────────────
+// `Result<unit,_>` has no payload field in its Ok struct (the tag only); the inlined map and bind read field 1 of it and the module did not validate
+// ("unknown field: field index out of bounds"), found by `sameCurrency a b |> Result.map (fun () -> { a with … })` of the Money type of FSharp.Wasm.Data.
+
+let private unitCheck (n: int) : Result<unit, string> = if n % 2 = 0 then Ok () else Error "odd"
+
+let testResultMapUnitOk (n: int) : int =
+    match unitCheck n |> Result.map (fun () -> 7) with
+    | Ok v -> v
+    | Error _ -> -1
+
+let testResultMapUnitInRecordCopy (n: int) : int =
+    let a = { IX = float32 n; IY = 1.0f }
+    match unitCheck n |> Result.map (fun () -> { a with IX = a.IX + 10.0f }) with
+    | Ok v -> int v.IX
+    | Error _ -> -1
+
+let testResultMapUnitToUnit (n: int) : int =
+    let hits = ref 0
+    match unitCheck n |> Result.map (fun () -> hits.Value <- hits.Value + 1) with
+    | Ok () -> hits.Value * 10 + 1
+    | Error _ -> hits.Value * 10 + 2
+
+let testResultMapToUnit (n: int) : int =
+    let hits = ref 0
+    let r : Result<int, string> = if n % 2 = 0 then Ok n else Error "odd"
+    match r |> Result.map (fun x -> hits.Value <- hits.Value + x) with
+    | Ok () -> hits.Value
+    | Error _ -> -1
+
+let testResultBindUnitOk (n: int) : int =
+    match unitCheck n |> Result.bind (fun () -> if n > 3 then Ok n else Error "small") with
+    | Ok v -> v
+    | Error e -> if e = "odd" then -1 else -2

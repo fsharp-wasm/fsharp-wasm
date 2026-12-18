@@ -1080,6 +1080,18 @@ check("inline methods of a struct, with an argument that is a struct: (6, 4)", 2
 check("an inline property of a struct that was computed: (3, 4)", 10, exp.testStructInlineOfComputed(3));
 check("an inline property of a struct that was computed: (6, 4)", 25, exp.testStructInlineOfComputed(6));
 
+check("Result.map over a unit payload: Ok (4)", 7, exp.testResultMapUnitOk(4));
+check("Result.map over a unit payload: Error (5)", -1, exp.testResultMapUnitOk(5));
+check("Result.map over a unit payload, a record copy in the lambda: Ok (4)", 14, exp.testResultMapUnitInRecordCopy(4));
+check("Result.map over a unit payload, a record copy in the lambda: Error (5)", -1, exp.testResultMapUnitInRecordCopy(5));
+check("Result.map over a unit payload into unit: Ok (4)", 11, exp.testResultMapUnitToUnit(4));
+check("Result.map over a unit payload into unit: Error (5)", 2, exp.testResultMapUnitToUnit(5));
+check("Result.map into unit from an int: Ok (4)", 4, exp.testResultMapToUnit(4));
+check("Result.map into unit from an int: Error (5)", -1, exp.testResultMapToUnit(5));
+check("Result.bind over a unit payload: Ok and large (4)", 4, exp.testResultBindUnitOk(4));
+check("Result.bind over a unit payload: Ok and small (2)", -2, exp.testResultBindUnitOk(2));
+check("Result.bind over a unit payload: Error (5)", -1, exp.testResultBindUnitOk(5));
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

@@ -217,9 +217,10 @@ let tryResultInline
                 let innerT = mapTypeKnown ctx farg.Type
                 let okRef  = WType.Ref(okCaseIdx, false)
                 let wBody  = transform (ctx.WithLocal(farg.Name, innerT)) fbody
+                // a unit Ok has no payload field (the struct holds the tag only): nothing to read, nothing to bind
                 Some(resultBranch (transform ctx resultArg) (fun res ->
-                    let innerVal = structGet (cast res okRef) 1 innerT
-                    WExpr.Let(farg.Name, innerVal, wBody)) errCase)
+                    if innerT = WType.Void then wBody
+                    else WExpr.Let(farg.Name, structGet (cast res okRef) 1 innerT, wBody)) errCase)
             | _ -> None
         | _ -> None
 
@@ -234,10 +235,12 @@ let tryResultInline
                 let innerT = mapTypeKnown ctx farg.Type
                 let okRef  = WType.Ref(okCaseIdx, false)
                 let wBody  = transform (ctx.WithLocal(farg.Name, innerT)) fbody
+                // a unit payload, in or out, is not a field: the input has none to read, and a body that returns unit is run for its effect and the Ok holds the tag only
+                let outVoid = mapTypeKnown ctx fbody.Type = WType.Void
+                let made = if outVoid then WExpr.Sequence [ wBody; WExpr.StructNew(outBase + 1, [ i32Zero ], ty) ] else WExpr.StructNew(outBase + 1, [ i32Zero; wBody ], ty)
                 Some(resultBranch (transform ctx resultArg) (fun res ->
-                    let innerVal = structGet (cast res okRef) 1 innerT
-                    WExpr.Let(farg.Name, innerVal,
-                        WExpr.StructNew(outBase + 1, [i32Zero; wBody], ty))) errCase)
+                    if innerT = WType.Void then made
+                    else WExpr.Let(farg.Name, structGet (cast res okRef) 1 innerT, made)) errCase)
             | _ -> None
         | _ -> None
 
