@@ -10,6 +10,8 @@ open WasmGc.Runtime.Types
 
 open WasmGc.Builder.Core
 open WasmGc.Runtime.Runtime
+open WasmGc.Runtime.LoopHelpers
+open WasmGc.Patterns.ListShape
 open WasmGc.Util.FableQuery
 
 // ─────────────────────────────────────────────────────────────────
@@ -155,6 +157,14 @@ let tryOptionInline
 // Result<'T,'E> combinators
 // ─────────────────────────────────────────────────────────────────
 
+/// The two payloads of a result of a known instantiation: their types and how to read them off the bound result.
+type private ResultPayloads =
+    { OkFable: Fable.Type
+      OkT: WType
+      ErrT: WType
+      Ok: WExpr -> WExpr
+      Err: WExpr -> WExpr }
+
 let tryResultInline
         (transform: TransformFn)  // Ctx -> Expr -> WExpr
         (ctx: Ctx)
@@ -170,12 +180,15 @@ let tryResultInline
             $"{e.FullName}<{argKeys}>"
         | _ -> ""
 
-    /// Shared skeleton: bind result → test Ok tag (tag == 0) → Ok branch, Error branch.
+    /// Shared skeleton: test the Ok tag (tag == 0) of an already bound result → Ok branch, Error branch.
+    let resultIf (res: WExpr) (okCase: WExpr -> WExpr) (errCase: WExpr -> WExpr) =
+        makeIf (eq (WExpr.TagOf res) i32Zero) (okCase res) (errCase res) ty
+
+    /// The same, binding the result first.
     let resultBranch (wResult: WExpr) (okCase: WExpr -> WExpr) (errCase: WExpr -> WExpr) =
         wasm {
             let! res = wResult
-            let isOk = eq (WExpr.TagOf res) i32Zero
-            return makeIf isOk (okCase res) (errCase res) ty
+            return resultIf res okCase errCase
         }
 
     /// The Error branch of map and bind: `Error e → Error e`.  Every instantiation of the union is its own set of structs: when the result keeps its type
@@ -228,6 +241,28 @@ let tryResultInline
             | _ -> None
         | _ -> None
 
+    /// How a result of this instantiation is laid out (registerGenericUnion: the case structs follow the base, Ok at +1 and Error at +2, tag in field 0, the payload in field 1)
+    /// and the two payloads.  None when the instantiation is not known, or a case has no payload field (a unit): the call is then not inlined.
+    let payloads (r: Fable.Expr) : ResultPayloads option =
+        match r.Type with
+        | Type.DeclaredType(_, [ okFable; errFable ]) ->
+            match ctx.GenericDuRegistry.TryGetValue(resultInstKey r.Type) with
+            | true, inBase ->
+                let okT, errT = mapTypeKnown ctx okFable, mapTypeKnown ctx errFable
+                let field offset t res = structGet (cast res (WType.Ref(inBase + offset, false))) 1 t
+                if okT = WType.Void || errT = WType.Void then None
+                else Some { OkFable = okFable; OkT = okT; ErrT = errT; Ok = field 1 okT; Err = field 2 errT }
+            | _ -> None
+        | _ -> None
+
+    /// `f x` for a lambda `fun x -> body`: the body compiled with its parameter bound to `arg`.
+    let applyTo (farg: Fable.Ident) fbody (argT: WType) (arg: WExpr) =
+        WExpr.Let(farg.Name, arg, transform (ctx.WithLocal(farg.Name, argT)) fbody)
+
+    /// `f a b` for a lambda `fun a b -> body`.
+    let applyTo2 (a: Fable.Ident) (aT: WType) (aVal: WExpr) (b: Fable.Ident) (bT: WType) (bVal: WExpr) fbody =
+        WExpr.Let(a.Name, aVal, WExpr.Let(b.Name, bVal, transform ((ctx.WithLocal(a.Name, aT)).WithLocal(b.Name, bT)) fbody))
+
     match selector, fableArgs with
 
     // Result.isOk → tag == 0
@@ -243,5 +278,82 @@ let tryResultInline
     // Result.bind f r — Ok x → f x (f returns Result), Error e → Error e
     | "Result_Bind", [UnaryLambda(farg, fbody); resultArg] ->
         withBindCase resultArg farg fbody
+
+    // The rest of the module is `match r with Ok x → … | Error e → …` over the payloads of the instantiation.  Arguments are evaluated in the order the call has them
+    // (a default, a needle or a state before the result, as F# does), each once.
+    | "Result_Count", [r] -> Some(eq (WExpr.TagOf(transform ctx r)) i32Zero)
+
+    | "Result_DefaultValue", [d; r] ->
+        payloads r |> Option.map (fun c ->
+            wasm {
+                let! dv = transform ctx d
+                return! resultBranch (transform ctx r) c.Ok (fun _ -> dv)
+            })
+
+    | "Result_DefaultWith", [UnaryLambda(farg, fbody); r] ->
+        payloads r |> Option.map (fun c -> resultBranch (transform ctx r) c.Ok (fun res -> applyTo farg fbody c.ErrT (c.Err res)))
+
+    // Result.mapError f r — Ok x → Ok x, Error e → Error (f e), both of the OUTPUT instantiation (as for map: its structs are not the input's when the error type changes)
+    | "Result_MapError", [UnaryLambda(farg, fbody); r] ->
+        match payloads r, ty with
+        | Some c, WType.Ref(outBase, _) ->
+            Some(resultBranch (transform ctx r)
+                    (fun res -> WExpr.StructNew(outBase + 1, [ i32Zero; c.Ok res ], ty))
+                    (fun res -> WExpr.StructNew(outBase + 2, [ i32One; applyTo farg fbody c.ErrT (c.Err res) ], ty)))
+        | _ -> None
+
+    // Result.toOption / toValueOption — Ok x → Some x, Error _ → None (a value option is the same representation here)
+    | ("Result_ToOption" | "Result_ToValueOption"), [r] ->
+        payloads r |> Option.map (fun c ->
+            let _, some, none = optionRepr ctx c.OkT
+            resultBranch (transform ctx r) (c.Ok >> some) (fun _ -> none))
+
+    | "Result_ToList", [r] ->
+        match payloads r with
+        | Some c ->
+            match tryListTypeInfoFromElemType ctx c.OkFable with
+            | Some(elemT, consIdx) ->
+                let s = mkListShape elemT consIdx
+                Some(resultBranch (transform ctx r) (fun res -> s.Cons (c.Ok res) s.Nil) (fun _ -> s.Nil))
+            | None -> None
+        | None -> None
+
+    // as Option.toArray: the array type of the element, not the base library's (which is one function compiled for `int`)
+    | "Result_ToArray", [r] ->
+        match payloads r, ty with
+        | Some c, WType.Ref(arrIdx, _) ->
+            Some(resultBranch (transform ctx r) (fun res -> arrayNewFixed arrIdx [ c.Ok res ] ty) (fun _ -> arrayNewFixed arrIdx [] ty))
+        | _ -> None
+
+    | "Result_Contains", [v; r] ->
+        payloads r |> Option.map (fun c ->
+            wasm {
+                let! needle = transform ctx v
+                return! resultBranch (transform ctx r) (fun res -> WasmGc.Runtime.Equality.structuralEquals ctx (c.Ok res) needle) (fun _ -> i32Zero)
+            })
+
+    | ("Result_Exists" | "Result_ForAll" as sel), [UnaryLambda(farg, fbody); r] ->
+        payloads r |> Option.map (fun c ->
+            resultBranch (transform ctx r) (fun res -> applyTo farg fbody c.OkT (c.Ok res)) (fun _ -> if sel = "Result_Exists" then i32Zero else i32One))
+
+    | "Result_Iterate", [UnaryLambda(farg, fbody); r] ->
+        payloads r |> Option.map (fun c -> resultBranch (transform ctx r) (fun res -> applyTo farg fbody c.OkT (c.Ok res)) (fun _ -> WExpr.Nop))
+
+    // Result.fold f s r — Ok x → f s x, Error _ → s
+    | "Result_Fold", [BinaryLambda(acc, x, fbody); state; r] ->
+        payloads r |> Option.map (fun c ->
+            wasm {
+                let! st = transform ctx state
+                return! resultBranch (transform ctx r) (fun res -> applyTo2 acc ty st x c.OkT (c.Ok res) fbody) (fun _ -> st)
+            })
+
+    // Result.foldBack f r s — Ok x → f x s, Error _ → s
+    | "Result_FoldBack", [BinaryLambda(x, acc, fbody); r; state] ->
+        payloads r |> Option.map (fun c ->
+            wasm {
+                let! res = transform ctx r
+                let! st = transform ctx state
+                return resultIf res (fun res -> applyTo2 acc ty st x c.OkT (c.Ok res) fbody) (fun _ -> st)
+            })
 
     | _ -> None

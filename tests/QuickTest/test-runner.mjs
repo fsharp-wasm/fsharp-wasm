@@ -1044,6 +1044,33 @@ check("the same function with a state of type unit: the effect is seen for every
 check("Array.fold with a state of type unit", 6, exp.testFoldUnitState());
 check("List.fold and Seq.fold with a state of type unit", 36, exp.testListFoldUnitState());
 
+check("Result.defaultValue: even (4)", 1004, exp.testResultDefaultValueCall(4));
+check("Result.defaultValue: odd (5)", 1007, exp.testResultDefaultValueCall(5));
+check("Result.defaultWith: even (4)", 4, exp.testResultDefaultWithCall(4));
+check("Result.defaultWith: odd (5)", 30, exp.testResultDefaultWithCall(5));
+check("Result.mapError: even (4)", 4, exp.testResultMapErrorCall(4));
+check("Result.mapError: odd (5)", 103, exp.testResultMapErrorCall(5));
+check("Result.mapError to another type of error: even (4)", 4, exp.testResultMapErrorChangesType(4));
+check("Result.mapError to another type of error: odd (5)", 50, exp.testResultMapErrorChangesType(5));
+check("Result.toOption: even (4)", 44, exp.testResultToOptionCall(4));
+check("Result.toOption: odd (5)", -12, exp.testResultToOptionCall(5));
+check("Result.toValueOption: even (4)", 4, exp.testResultToValueOptionCall(4));
+check("Result.toValueOption: odd (5)", -1, exp.testResultToValueOptionCall(5));
+check("Result.toList and Result.toArray: even (4)", 1144, exp.testResultToListToArray(4));
+check("Result.toList and Result.toArray: odd (5)", 0, exp.testResultToListToArray(5));
+check("Result.count: even (4)", 11, exp.testResultCountCall(4));
+check("Result.count: odd (5)", 0, exp.testResultCountCall(5));
+check("Result.contains: even (4)", 101, exp.testResultContainsCall(4));
+check("Result.contains: odd (5)", 0, exp.testResultContainsCall(5));
+check("Result.exists and Result.forall: even (4)", 100, exp.testResultExistsForAll(4));
+check("Result.exists and Result.forall: odd (5)", 1010, exp.testResultExistsForAll(5));
+check("Result.fold and Result.foldBack: even (4)", 719, exp.testResultFoldCall(4));
+check("Result.fold and Result.foldBack: odd (5)", 663, exp.testResultFoldCall(5));
+check("Result.iter: even (4)", 4005, exp.testResultIterCall(4));
+check("Result.iter: odd (5)", 1, exp.testResultIterCall(5));
+check("the arguments of the Result functions are evaluated once, in order: even (4)", 1238, exp.testResultArgumentOrder(4));
+check("the arguments of the Result functions are evaluated once, in order: odd (5)", 1238, exp.testResultArgumentOrder(5));
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

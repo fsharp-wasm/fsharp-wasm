@@ -5434,3 +5434,82 @@ let testArraySplitInto () : int =
     let lengths = pieces |> Array.map Array.length |> Array.fold (fun a n -> a * 10 + n) 0                 // 332
     let content = pieces |> Array.map (Array.fold (fun a x -> a * 10 + x) 0) |> Array.sum                  // 123 + 456 + 78
     lengths * 100000 + (content % 1000) * 100 + many.Length * 10 + one.Length + none.Length * 1000 + (if raises (fun () -> (Array.splitInto 0 [| 1 |]).Length) = -1 then 5 else 0) + strs.[0].Length * 7
+
+// ── The Result module: every function of it is `match r with Ok x -> … | Error e -> …`, inlined over the payloads of the instantiation ──
+
+let private evenOk (n: int) : Result<int, string> = if n % 2 = 0 then Ok n else Error "odd"
+let private textOrCode (n: int) : Result<string, int> = if n % 2 = 0 then Ok "even" else Error n
+
+/// Test: Result.defaultValue
+let testResultDefaultValueCall (n: int) : int = Result.defaultValue 7 (evenOk n) + Result.defaultValue 3 (Ok 1 : Result<int, string>) * 1000
+
+/// Test: Result.defaultWith runs the function on the error, only on the error
+let testResultDefaultWithCall (n: int) : int = Result.defaultWith (fun (s: string) -> s.Length * 10) (evenOk n)
+
+/// Test: Result.mapError keeps Ok, maps the error and may change its type
+let testResultMapErrorCall (n: int) : int =
+    match Result.mapError (fun (s: string) -> s.Length) (evenOk n) with
+    | Ok x -> x
+    | Error len -> len + 100
+
+/// Test: Result.mapError to another type of error: the instantiation of the output, not the input's
+let testResultMapErrorChangesType (n: int) : int =
+    match Result.mapError (fun (code: int) -> code % 5 = 0) (textOrCode n) with
+    | Ok s -> s.Length
+    | Error flag -> if flag then 50 else 60
+
+/// Test: Result.toOption, of a number (a boxed option) and of a string (the reference itself)
+let testResultToOptionCall (n: int) : int =
+    let a = match Result.toOption (evenOk n) with Some x -> x | None -> -1
+    let b = match Result.toOption (textOrCode n) with Some s -> s.Length | None -> -2
+    a * 10 + b
+
+/// Test: Result.toValueOption
+let testResultToValueOptionCall (n: int) : int =
+    match Result.toValueOption (evenOk n) with
+    | ValueSome x -> x
+    | ValueNone -> -1
+
+/// Test: Result.toList and Result.toArray hold the Ok value, or nothing
+let testResultToListToArray (n: int) : int =
+    let l = Result.toList (evenOk n)
+    let a = Result.toArray (textOrCode n)
+    l.Length * 1000 + (List.sum l) % 100 * 10 + a.Length * 100 + (if a.Length = 1 then a.[0].Length else 0)
+
+/// Test: Result.count is 1 for Ok and 0 for Error
+let testResultCountCall (n: int) : int = Result.count (evenOk n) * 10 + Result.count (textOrCode n)
+
+/// Test: Result.contains compares by content: a number and a string
+let testResultContainsCall (n: int) : int =
+    (if Result.contains n (evenOk n) then 1 else 0)
+    + (if Result.contains (n + 1) (evenOk n) then 10 else 0)
+    + (if Result.contains "even" (textOrCode n) then 100 else 0)
+    + (if Result.contains "odd" (textOrCode n) then 1000 else 0)
+
+/// Test: Result.exists is false for an Error, Result.forall is true for one
+let testResultExistsForAll (n: int) : int =
+    let r = evenOk n
+    (if Result.exists (fun x -> x > 10) r then 1 else 0)
+    + (if Result.forall (fun x -> x > 10) r then 10 else 0)
+    + (if Result.exists (fun (s: string) -> s.Length > 0) (textOrCode n) then 100 else 0)
+    + (if Result.forall (fun (s: string) -> s.Length > 9) (textOrCode n) then 1000 else 0)
+
+/// Test: Result.fold and Result.foldBack: the state goes through the folder for an Ok, and stays for an Error
+let testResultFoldCall (n: int) : int =
+    Result.fold (fun acc x -> acc * 3 + x) 5 (evenOk n) + Result.foldBack (fun x acc -> acc - x) (evenOk (n + 1)) 100 * 7
+
+/// Test: Result.iter runs for an Ok only
+let testResultIterCall (n: int) : int =
+    let total = ref 1
+    Result.iter (fun x -> total.Value <- total.Value + x) (evenOk n)
+    Result.iter (fun (s: string) -> total.Value <- total.Value + s.Length * 1000) (textOrCode n)
+    total.Value
+
+/// Test: the arguments of the module's functions are evaluated once and in order, before the result is read
+let testResultArgumentOrder (n: int) : int =
+    let trace = ref 0
+    let step k = trace.Value <- trace.Value * 10 + k; k
+    let r (k: int) : Result<int, string> = (step k |> ignore; evenOk n)
+    let d = Result.defaultValue (step 1) (r 2)
+    let f = Result.fold (fun acc x -> acc + x) (step 3) (r 4)
+    trace.Value + d + f % 7
