@@ -188,6 +188,15 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
         | [ chars ] -> WExpr.Call(ctx.UseHelper "$strFromChars", [ chars; i32Const 0; i32Const -1 ], strRef)
         | [ chars; start; count ] -> WExpr.Call(ctx.UseHelper "$strFromChars", [ chars; start; count ], strRef)
         | _ -> WExpr.Nop
+    // ── Emit: `String(c, count)` — Fable's JS replacement is Array(count + 1).join(c): the character `count` times ──
+    | Fable.Expr.Emit(info, _, _)
+          when info.Macro = "Array($1 + 1).join($0)"
+               && (match info.CallInfo.Args with
+                   | [ c; _ ] -> c.Type = Fable.Type.Char
+                   | _ -> false) ->
+        match info.CallInfo.Args |> List.map (transformExpr ctx) with
+        | [ c; count ] -> WExpr.Call(ctx.UseHelper "$strRepeat", [ charToString c; count ], WType.Ref(StringTypeIdx, false))
+        | _ -> WExpr.Nop
     // ── Emit: ResizeArray.Add(x) emits "void ($0)" wrapping a .push() InstanceCall ──
     | Fable.Expr.Emit(info, _, _)
           when info.Macro = "void ($0)" ->

@@ -748,6 +748,18 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         | _ ->
             // Numeric compare → -1 / 0 / 1 (floats: F# ordering, NaN lowest)
             compareValues ctx argTy a b
+    // String.Compare(a, b, comparison) and String.Compare(a, b, ignoreCase): the odd StringComparison values ignore case and so does a `true`, so one test reads both at run time (the argument
+    // may be any expression).  What ignores case is compared by upper-cased copies, as .NET's OrdinalIgnoreCase does: the punctuation between 'Z' and 'a' (`_`, `[`) sorts after the letters.
+    | "compare", [ a; b; comparison ], WType.I32 when (match exprWType a with WType.Ref(si, _) -> si = StringTypeIdx | _ -> false) ->
+        let strT = WType.Ref(StringTypeIdx, false)
+        wasm {
+            let! x = a
+            let! y = b
+            let! c = comparison
+            let ignoreCase = WExpr.Binary(WBinaryOp.And, c, i32One, WType.I32)
+            let fold (e: WExpr) = WExpr.If(ignoreCase, WExpr.Call(ctx.UseHelper "$strToUpper", [ e ], strT), e, strT)
+            return WExpr.Call(ctx.UseHelper "$strCompare", [ fold x; fold y ], WType.I32)
+        }
     // comparePrimitives(a, b) — Fable's generic primitive compare (Util.fs import).
     // Result: -1 / 0 / 1.  Dispatches on runtime arg type.
     | "comparePrimitives", [a; b], WType.I32 ->

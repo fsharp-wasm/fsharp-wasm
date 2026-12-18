@@ -5360,3 +5360,32 @@ let testListFoldUnitState () : int =
     List.fold (fun () x -> total.Value <- total.Value + x) () [ 1; 2; 3 ]
     Seq.fold (fun () x -> total.Value <- total.Value + 10 * x) () (seq { 1; 2 })
     total.Value
+
+// ── String.Compare with a comparison, and String(char, count) ──────────────────
+
+let private sign (n: int) : int = if n < 0 then -1 elif n > 0 then 1 else 0
+
+/// Test: String.Compare(a, b, Ordinal) is by code unit: 'a' (97) comes after 'B' (66)
+let testStringCompareOrdinal () : int = sign (System.String.Compare("a", "B", System.StringComparison.Ordinal))
+
+/// Test: String.Compare(a, b, OrdinalIgnoreCase) folds case: "a" comes before "B"
+let testStringCompareIgnoreCase () : int = sign (System.String.Compare("a", "B", System.StringComparison.OrdinalIgnoreCase))
+
+/// Test: the same letters in another case are equal
+let testStringCompareIgnoreCaseEqual () : int = sign (System.String.Compare("ABC", "abc", System.StringComparison.OrdinalIgnoreCase))
+
+/// Test: .NET folds to upper case, so `_` (95) comes after `B` (66): "a_" after "aB"; folded to lower case it would come before "ab"
+let testStringCompareIgnoreCaseUpper () : int = sign (System.String.Compare("a_", "aB", System.StringComparison.OrdinalIgnoreCase))
+
+/// Test: String.Compare(a, b, ignoreCase): `true` folds case; `false` is the current culture's on .NET and ordinal here, and the two agree on words of one case (see the known gaps)
+let testStringCompareBool () : int =
+    sign (System.String.Compare("a", "B", true)) * 100 + sign (System.String.Compare("ABC", "abc", true)) * 10 + sign (System.String.Compare("apple", "banana", false))
+
+/// Test: the comparison is any expression: 4 is Ordinal ('a' after 'A'), 5 is OrdinalIgnoreCase (equal); the lowest bit of the argument picks one of the two
+let testStringCompareWith (c: int) : int = sign (System.String.Compare("abc", "ABC", enum<System.StringComparison> (4 + (c &&& 1))))
+
+/// Test: String(c, count) is the character count times: 5 stars, the code of the last one (the count is the low six bits of the argument)
+let testStringFromCharCount (n: int) : int =
+    let k = n &&& 63
+    let s = System.String('*', k)
+    s.Length * 100 + (if k > 0 then int s.[k - 1] else 0)

@@ -538,6 +538,15 @@ check("strIsNullOrEmptyFalse: IsNullOrEmpty('hi') = 0", 0, exp.testStrIsNullOrEm
 check("strCompareEq: compare 'abc' 'abc' = 0", 0, exp.testStrCompareEq());
 check("strCompareLt: compare 'abc' 'abd' = -1", -1, exp.testStrCompareLt());
 check("strCompareGt: compare 'b' 'a' = 1", 1, exp.testStrCompareGt());
+check("stringCompareOrdinal: Compare('a', 'B', Ordinal) is after", 1, exp.testStringCompareOrdinal());
+check("stringCompareIgnoreCase: Compare('a', 'B', OrdinalIgnoreCase) is before", -1, exp.testStringCompareIgnoreCase());
+check("stringCompareIgnoreCaseEqual: 'ABC' and 'abc' are equal ignoring case", 0, exp.testStringCompareIgnoreCaseEqual());
+check("stringCompareIgnoreCaseUpper: ignoring case folds to upper case, '_' is after 'B'", 1, exp.testStringCompareIgnoreCaseUpper());
+check("stringCompareBool: Compare(a, b, true) folds case, Compare(a, b, false) of two words of one case", -101, exp.testStringCompareBool());
+check("stringCompareWith(4): Ordinal, 'abc' after 'ABC'", 1, exp.testStringCompareWith(4));
+check("stringCompareWith(5): OrdinalIgnoreCase, equal", 0, exp.testStringCompareWith(5));
+check("stringFromCharCount: String('*', 5) has 5 characters, the last is 42", 542, exp.testStringFromCharCount(5));
+check("stringFromCharCount: String('*', 0) is empty", 0, exp.testStringFromCharCount(0));
 
 console.log("\n─── Showcase: Recursion ─────────────────────────\n");
 check("fib10: fibonacci 10 = 55", 55, exp.testFib10());
