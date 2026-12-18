@@ -5389,3 +5389,48 @@ let testStringFromCharCount (n: int) : int =
     let k = n &&& 63
     let s = System.String('*', k)
     s.Length * 100 + (if k > 0 then int s.[k - 1] else 0)
+
+// ── List.chunkBySize and List.splitInto ────────────────────────────────────────
+
+let private piecesAsNumbers (pieces: int list list) : int list = pieces |> List.map (List.fold (fun a x -> a * 100 + x) 0)
+
+/// Test: List.chunkBySize cuts a list into pieces of a size, the last one what is left, each in the order of the list
+let testListChunkBySize () : int = List.sum (piecesAsNumbers (List.chunkBySize 2 [ 10; 20; 30; 40; 50 ]))      // 1020 + 3040 + 50
+
+/// Test: List.chunkBySize: a size of 1, a size above the length, a size that divides the length
+let testListChunkBySizeShapes () : int =
+    let one = List.chunkBySize 1 [ 1; 2; 3 ]
+    let big = List.chunkBySize 9 [ 1; 2; 3 ]
+    let exact = List.chunkBySize 3 [ 1; 2; 3; 4; 5; 6 ]
+    one.Length * 1000 + big.Length * 100 + (List.head big).Length * 10 + exact.Length
+
+/// Test: List.chunkBySize of an empty list has no piece, and a size below 1 raises
+let testListChunkBySizeEmptyAndBad () : int =
+    (List.chunkBySize 2 ([] : int list)).Length * 10 + (if raises (fun () -> (List.chunkBySize 0 [ 1 ]).Length) = -1 then 1 else 0)
+
+/// Test: List.chunkBySize of strings: the pieces are lists of strings
+let testListChunkBySizeStrings () : int = List.chunkBySize 2 [ "a"; "b"; "c" ] |> List.map (String.concat "") |> String.concat "|" |> String.length
+
+/// Test: List.splitInto cuts a list into at most that many pieces as even as they can be, the first ones the longer: 8 into 3 is 3, 3, 2
+let testListSplitInto () : int =
+    let pieces = List.splitInto 3 [ 1 .. 8 ]
+    (pieces |> List.map List.length |> List.fold (fun a n -> a * 10 + n) 0) * 1000 + List.sum (piecesAsNumbers pieces) % 1000
+
+/// Test: List.splitInto: more pieces than elements is a piece for each, one piece is the list, an empty list has none, a count below 1 raises
+let testListSplitIntoShapes () : int =
+    let many = List.splitInto 5 [ 1; 2 ]
+    let one = List.splitInto 1 [ 1; 2; 3 ]
+    let none = List.splitInto 2 ([] : int list)
+    let even = List.splitInto 2 [ 1; 2; 3; 4 ]
+    many.Length * 10000 + one.Length * 1000 + (List.head one).Length * 100 + none.Length * 10 + even.Length + (if raises (fun () -> (List.splitInto 0 [ 1 ]).Length) = -1 then 100000 else 0)
+
+/// Test: Array.splitInto cuts an array into at most that many pieces as even as they can be, the first ones the longer; more pieces than elements is a piece for each, an empty array has none, a count below 1 raises
+let testArraySplitInto () : int =
+    let pieces = Array.splitInto 3 [| 1 .. 8 |]
+    let many = Array.splitInto 5 [| 1; 2 |]
+    let one = Array.splitInto 1 [| 1; 2; 3 |]
+    let none = Array.splitInto 2 ([||] : int[])
+    let strs = Array.splitInto 2 [| "a"; "b"; "c" |]
+    let lengths = pieces |> Array.map Array.length |> Array.fold (fun a n -> a * 10 + n) 0                 // 332
+    let content = pieces |> Array.map (Array.fold (fun a x -> a * 10 + x) 0) |> Array.sum                  // 123 + 456 + 78
+    lengths * 100000 + (content % 1000) * 100 + many.Length * 10 + one.Length + none.Length * 1000 + (if raises (fun () -> (Array.splitInto 0 [| 1 |]).Length) = -1 then 5 else 0) + strs.[0].Length * 7

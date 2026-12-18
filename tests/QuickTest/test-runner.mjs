@@ -547,6 +547,13 @@ check("stringCompareWith(4): Ordinal, 'abc' after 'ABC'", 1, exp.testStringCompa
 check("stringCompareWith(5): OrdinalIgnoreCase, equal", 0, exp.testStringCompareWith(5));
 check("stringFromCharCount: String('*', 5) has 5 characters, the last is 42", 542, exp.testStringFromCharCount(5));
 check("stringFromCharCount: String('*', 0) is empty", 0, exp.testStringFromCharCount(0));
+check("listChunkBySize: pieces of 2 in the order of the list", 1020 + 3040 + 50, exp.testListChunkBySize());
+check("listChunkBySizeShapes: size 1, above the length, a divisor of it", 3132, exp.testListChunkBySizeShapes());
+check("listChunkBySizeEmptyAndBad: no piece of an empty list, a size of 0 raises", 1, exp.testListChunkBySizeEmptyAndBad());
+check("listChunkBySizeStrings: pieces of strings", 4, exp.testListChunkBySizeStrings());
+check("listSplitInto: 8 into 3 is 3, 3, 2 (the pieces 10203, 40506, 708)", 332 * 1000 + (10203 + 40506 + 708) % 1000, exp.testListSplitInto());
+check("listSplitIntoShapes: more pieces than elements, one piece, an empty list, even halves, a count of 0 raises", 100000 + 2 * 10000 + 1 * 1000 + 3 * 100 + 0 * 10 + 2, exp.testListSplitIntoShapes());
+check("arraySplitInto: 8 into 3 is 3, 3, 2; more pieces than elements; one piece; an empty array; a count of 0 raises", 33265740, exp.testArraySplitInto());
 
 console.log("\n─── Showcase: Recursion ─────────────────────────\n");
 check("fib10: fibonacci 10 = 55", 55, exp.testFib10());

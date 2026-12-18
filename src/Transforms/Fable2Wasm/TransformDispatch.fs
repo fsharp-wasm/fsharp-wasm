@@ -474,6 +474,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             fun () -> tryListUnzipInline          eval ctx sel info.Args typ
             fun () -> tryListPairwiseInline       eval ctx sel info.Args typ
             fun () -> tryListWindowedInline       eval ctx sel info.Args
+            fun () -> tryListPiecesInline           eval ctx sel info.Args
             fun () -> tryListCountByInline        eval ctx sel info.Args typ
             fun () -> tryListGroupByInline        eval ctx sel info.Args typ
             fun () -> tryListDistinctInline       eval ctx sel info.Args typ

@@ -953,6 +953,32 @@ let tryArrayInline
                 })
             | None -> None
         | _ -> None
+    // ── Array.splitInto count arr — at most `count` pieces as even as they can be, the first (length % pieces) of them one longer; ArgumentException for a count below 1 ──
+    | "splitInto" ->
+        match fableArgs, wArgs, ty with
+        | [ _; arrArg ], [ wCount; wSrc ], WType.Ref(resArrIdx, _) ->
+            match arrElemT arrArg.Type with
+            | Some eFT ->
+                let elem = arrayAccessFor ctx eFT (mapTypeKnown ctx eFT)
+                Some(wasm {
+                    let! count = wCount
+                    let! src = wSrc
+                    let! len = arrayLen src
+                    do! wasmWhen (leS count i32Zero) (WExpr.Throw WExpr.Nop)
+                    let! pieces = wasmIf (gtS count len) len count
+                    let! whole = div_ len (wasmIf (eq pieces i32Zero) i32One pieces)
+                    let! extra = sub len (mul whole pieces)
+                    return! arrayBuiltBy resArrIdx (WType.Ref(resArrIdx, false)) pieces (fun c ->
+                                wasm {
+                                    let! start = add (mul c whole) (wasmIf (ltS c extra) c extra)
+                                    let! size = add whole (wasmIf (ltS c extra) i32One i32Zero)
+                                    let! part = arrayNew elem.TypeIdx size elem.Default elem.RefT
+                                    do! arrayCopy part i32Zero src start size
+                                    return part
+                                })
+                })
+            | None -> None
+        | _ -> None
     // ── Array.zip3 / unzip3 — arrays of triples and back; ArgumentException when the lengths differ ──
     | "zip3" ->
         match fableArgs, wArgs with

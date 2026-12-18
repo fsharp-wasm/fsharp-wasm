@@ -700,6 +700,82 @@ let tryListWindowedInline
     | _ -> None
 
 // ─────────────────────────────────────────────────────────────────
+// chunkBySize, splitInto — a list cut into consecutive pieces; copied to an array and built back to front, so that neither the pieces nor the list of them need a reverse
+// ─────────────────────────────────────────────────────────────────
+
+/// The `pieces` pieces of the `len` elements of `arr`, the p-th of them `sizeOf p` long, as a list of lists.  The sizes must add up to `len`.
+let private listPieces
+        (sIn: ListShape)
+        (sOut: ListShape)
+        (a: ArrayShape)
+        (arr: WExpr)
+        (len: WExpr)
+        (pieces: WExpr)
+        (sizeOf: WExpr -> WExpr) =
+    wasm {
+        let! acc = mutTy sOut.BaseTy sOut.Nil
+        let! stop = mut len
+        let! p = mut (sub pieces (i32Const 1))
+        while! (geS p.Val (i32Const 0)) do
+            let! piece = mutTy sIn.BaseTy sIn.Nil
+            let! start = mut (sub stop.Val (sizeOf p.Val))
+            let! j = mut (sub stop.Val (i32Const 1))
+            while! (geS j.Val start.Val) do
+                do! piece.Set(sIn.Cons (a.Get(arr, j.Val)) piece.Val)
+                do! j.Set(sub j.Val (i32Const 1))
+            do! acc.Set(sOut.Cons piece.Val acc.Val)
+            do! stop.Set start.Val
+            do! p.Set(sub p.Val (i32Const 1))
+        return acc.Val
+    }
+
+let tryListPiecesInline
+        (transform: TransformFn)
+        (ctx: Ctx)
+        (selector: string)
+        (fableArgs: Fable.Expr list) : WExpr option =
+    match selector, fableArgs with
+    | ("chunkBySize" | "splitInto"), [countArg; listArg] ->
+        let elemFT = match seqElemType listArg.Type with Some t -> t | None -> Fable.Type.Any
+        let pieceFT = Fable.Type.List elemFT
+        let pieceWT = mapTypeKnown ctx pieceFT
+        match tryListTypeInfo ctx listArg, tryListTypeInfoFromElemType ctx pieceFT with
+        | Some(elemWT, inConsIdx), Some(_, outConsIdx) ->
+            let sIn, sOut = mkListShape elemWT inConsIdx, mkListShape pieceWT outConsIdx
+            let arrTypeIdx = getOrAddArrayType ctx elemWT
+            let a = mkArrayShape elemWT arrTypeIdx
+            let gen = LabelGen("pcs")
+            Some(wasm {
+                let! count = transform ctx countArg
+                let! lst = transform ctx listArg
+                do! wasmWhen (ltS count (i32Const 1)) (WExpr.Throw WExpr.Nop)       // ArgumentException
+                let! len = listLength gen sIn lst
+                let! arr = arrayNew arrTypeIdx len (makeNumericZero elemWT) (WType.Ref(arrTypeIdx, false))
+                do! listFold gen sIn lst (i32Const 0) WType.I32
+                        (fun idx elem -> sequence [ a.Set(arr, idx, elem); add idx (i32Const 1) ])
+                let cut =
+                    if selector = "chunkBySize" then
+                        // pieces of `count`, the last one what is left
+                        wasm {
+                            let! pieces = div_ (add len (sub count (i32Const 1))) count
+                            return! listPieces sIn sOut a arr len pieces (fun p ->
+                                        let left = sub len (mul p count)
+                                        wasmIf (ltS count left) count left)
+                        }
+                    else
+                        // at most `count` pieces, as even as they can be: the first (len % pieces) have one more
+                        wasm {
+                            let! pieces = wasmIf (gtS count len) len count
+                            let! whole = div_ len (wasmIf (eq pieces (i32Const 0)) (i32Const 1) pieces)
+                            let! extra = sub len (mul whole pieces)
+                            return! listPieces sIn sOut a arr len pieces (fun p -> add whole (wasmIf (ltS p extra) (i32Const 1) (i32Const 0)))
+                        }
+                return! cut
+            })
+        | _ -> None
+    | _ -> None
+
+// ─────────────────────────────────────────────────────────────────
 // countBy — any key type, list-of-pairs accumulator with fold-rebuild
 // ─────────────────────────────────────────────────────────────────
 
