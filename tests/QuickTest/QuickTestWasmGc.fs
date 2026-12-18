@@ -5513,3 +5513,35 @@ let testResultArgumentOrder (n: int) : int =
     let d = Result.defaultValue (step 1) (r 2)
     let f = Result.fold (fun acc x -> acc + x) (step 3) (r 4)
     trace.Value + d + f % 7
+
+// ─── An inline member of a struct: the `this` it is given is a view of the value, not a cell ────
+// F# binds the `this` of an inline member to the value (`let v_1: S = v`) and types its uses `inref<S>`; the backend read that as the single-field cell of a byref and found no field, so
+// `v.LengthSquared` was `0` (and a `float32` property compiled to an `i32`, which does not validate).
+
+[<Struct>]
+type InlineVec =
+    { IX: float32; IY: float32 }
+    member inline v.LengthSquared = v.IX * v.IX + v.IY * v.IY
+    member inline v.Length = sqrt v.LengthSquared
+    member inline v.Scaled(k: float32) = { IX = v.IX * k; IY = v.IY * k }
+    member inline v.Dot(o: InlineVec) = v.IX * o.IX + v.IY * o.IY
+
+let testStructInlineProperty (n: int) : int =
+    let v = { IX = float32 n; IY = 4.0f }
+    int v.LengthSquared
+
+let testStructInlineChained (n: int) : int =
+    let v = { IX = float32 n; IY = 4.0f }
+    int v.Length
+
+let testStructInlineMethods (n: int) : int =
+    let v = { IX = float32 n; IY = 4.0f }
+    let w = { IX = 2.0f; IY = 1.0f }
+    let scaled = v.Scaled 2.0f
+    int scaled.LengthSquared * 1000 + int (v.Dot w)
+
+let testStructInlineOfComputed (n: int) : int =
+    let v = { IX = float32 n; IY = 4.0f }
+    let w = { IX = 2.0f; IY = 1.0f }
+    let d = { IX = v.IX - w.IX; IY = v.IY - w.IY }
+    int d.LengthSquared

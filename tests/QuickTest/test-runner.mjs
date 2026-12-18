@@ -1071,6 +1071,15 @@ check("Result.iter: odd (5)", 1, exp.testResultIterCall(5));
 check("the arguments of the Result functions are evaluated once, in order: even (4)", 1238, exp.testResultArgumentOrder(4));
 check("the arguments of the Result functions are evaluated once, in order: odd (5)", 1238, exp.testResultArgumentOrder(5));
 
+check("an inline property of a struct reads its fields: (3, 4)", 25, exp.testStructInlineProperty(3));
+check("an inline property of a struct reads its fields: (6, 4)", 52, exp.testStructInlineProperty(6));
+check("an inline property of a struct that calls another one: (3, 4)", 5, exp.testStructInlineChained(3));
+check("an inline property of a struct that calls another one: (6, 4)", 7, exp.testStructInlineChained(6));
+check("inline methods of a struct, with an argument that is a struct: (3, 4)", 100010, exp.testStructInlineMethods(3));
+check("inline methods of a struct, with an argument that is a struct: (6, 4)", 208016, exp.testStructInlineMethods(6));
+check("an inline property of a struct that was computed: (3, 4)", 10, exp.testStructInlineOfComputed(3));
+check("an inline property of a struct that was computed: (6, 4)", 25, exp.testStructInlineOfComputed(6));
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

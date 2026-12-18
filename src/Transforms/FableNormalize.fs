@@ -363,6 +363,18 @@ module FableNormalize =
                 | IdentExpr id when id.Name = i.Name -> IdentExpr { id with Type = value.Type }
                 | _ -> x
             Let({ i with Type = value.Type }, unalias value, unalias (visitFromInsideOut retype body))
+        // The other way round: the `this` of an inline member of a struct is bound to the value (`let v_1: S = v`), and its uses are typed `inref<S>`.  A cell
+        // type would be read as a single-field box, so `v_1.X` found no such field and read 0.  A use of the binder as a view of its own type is the binder's type.
+        | Let(i, value, body) when i.IsThisArgument && not i.IsMutable && not (isCellType i.Type) ->
+            let isView (t: Type) =
+                match t with
+                | Type.DeclaredType(_, inner :: _) -> isCellType t && inner = i.Type
+                | _ -> false
+            let retype (x: Expr) =
+                match x with
+                | IdentExpr id when id.Name = i.Name && isView id.Type -> IdentExpr { id with Type = i.Type }
+                | _ -> x
+            Let(i, unalias value, unalias (visitFromInsideOut retype body))
         | _ -> visit unalias e
 
     // ─────────────────────────────────────────────────────────────────
