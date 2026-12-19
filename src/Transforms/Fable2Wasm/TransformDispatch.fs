@@ -455,6 +455,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             fun () -> tryBigIntInline ctx importStem sel wArgs (info.Args |> List.exists (fun a -> WasmGc.Util.FableQuery.isUnsignedInt a.Type) || WasmGc.Util.FableQuery.isUnsignedInt typ)
             fun () -> ResizeArrayOps.tryImport   eval ctx importStem sel info.Args typ
             fun () -> Array2DOps.tryImport       eval ctx sel info.Args typ
+            fun () -> ParseOps.tryImport         ctx importStem sel info.Args wArgs
             fun () -> tryMapInline               ctx importStem sel wArgs
             fun () -> trySetInline               ctx importStem sel wArgs
             // ── List combinators ────────────────────────────────────────────────────

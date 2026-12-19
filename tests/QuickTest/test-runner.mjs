@@ -1092,6 +1092,7 @@ check("Result.bind over a unit payload: Ok and large (4)", 4, exp.testResultBind
 check("Result.bind over a unit payload: Ok and small (2)", -2, exp.testResultBindUnitOk(2));
 check("Result.bind over a unit payload: Error (5)", -1, exp.testResultBindUnitOk(5));
 check("Ordering of uint32 and uint64 from 2^31 and 2^63 up: the operators, compare, max and min, List.sort and Array.sort (as .NET)", 11111, exp.testUnsignedOrdering());
+check("TryParse of Int32 (match, let and byref forms), Int64, UInt32, UInt64, Int16, Byte, Double and Single: the limits of the type, what .NET refuses, 3 and the loop", 11111, exp.testTryParse());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

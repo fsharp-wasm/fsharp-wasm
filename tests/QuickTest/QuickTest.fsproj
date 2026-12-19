@@ -24,6 +24,7 @@
     <Compile Include="$(FSharpWasmCoreDir)/Collections/System.StringComparer.fs" />
     <!-- the software transcendentals (asin, acos, atan, sinh, cosh, tanh) that the backend calls -->
     <Compile Include="$(FSharpWasmCoreDir)/Math/MathHelpers.fs" />
+    <Compile Include="$(FSharpWasmCoreDir)/Math/ParseHelpers.fs" />
     <Compile Include="QuickTestWasmGc.fs" />
   </ItemGroup>
 

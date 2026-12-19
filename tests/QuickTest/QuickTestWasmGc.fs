@@ -5598,3 +5598,61 @@ let testUnsignedOrdering () : int =
         && List.sortDescending [ 5UL; big64; small64 ] = [ big64; small64; 5UL ]
     let arrays = Array.sort [| big64; 5UL; small64 |] = [| 5UL; small64; big64 |] && Array.sort [| big32; 5u; small32 |] = [| 5u; small32; big32 |]
     (if ops then 10000 else 0) + (if cmp then 1000 else 0) + (if extremes then 100 else 0) + (if lists then 10 else 0) + (if arrays then 1 else 0)
+
+// ── TryParse ──────────────────────────────────────────────────────────────
+
+let private int32ByMatch (s: string) : int =
+    match System.Int32.TryParse s with
+    | true, n -> n
+    | _ -> -1
+
+let private int32ByLet (s: string) : int =
+    let ok, n = System.Int32.TryParse s
+    if ok then n else -2
+
+let private int32ByByref (s: string) : int =
+    let mutable n = 0
+    if System.Int32.TryParse(s, &n) then n else -3
+
+/// `Int32.TryParse`, `Int64.TryParse`, `UInt32`, `UInt64`, `Int16`, `Byte`, `Double` and `Single` in the forms a program writes it (`match … with | true, n`, `let ok, n = …`, `(s, &n)`), with the limits of the
+/// type and what .NET refuses; each digit one group (found by Lumen, whose saved best score is read back by `Int32.TryParse`: the call was a Nop with WGC008).  The values are those of .NET 10, 2026-12-19.
+let testTryParse () : int =
+    let ints =
+        int32ByMatch "42" = 42 && int32ByMatch "x" = -1 && int32ByMatch "" = -1 && int32ByMatch "1.5" = -1
+        && int32ByLet " -7 " = -7 && int32ByLet "+5" = 5 && int32ByLet "12abc" = -2
+        && int32ByByref "2147483647" = System.Int32.MaxValue && int32ByByref "2147483648" = -3
+        && int32ByMatch "-2147483648" = System.Int32.MinValue && int32ByMatch "-2147483649" = -1
+    let wide =
+        (match System.Int64.TryParse "9223372036854775807" with | true, n -> n = System.Int64.MaxValue | _ -> false)
+        && (match System.Int64.TryParse "-9223372036854775808" with | true, n -> n = System.Int64.MinValue | _ -> false)
+        && (match System.Int64.TryParse "9223372036854775808" with | true, _ -> false | _ -> true)
+        && (match System.UInt64.TryParse "18446744073709551615" with | true, n -> n = System.UInt64.MaxValue | _ -> false)
+        && (match System.UInt64.TryParse "-1" with | true, _ -> false | _ -> true)
+        && (match System.UInt32.TryParse "4294967295" with | true, n -> n = System.UInt32.MaxValue | _ -> false)
+        && (match System.UInt32.TryParse "4294967296" with | true, _ -> false | _ -> true)
+        && (match System.Int16.TryParse "-32768" with | true, n -> n = System.Int16.MinValue | _ -> false)
+        && (match System.Int16.TryParse "32768" with | true, _ -> false | _ -> true)
+        && (match System.Byte.TryParse "255" with | true, n -> n = 255uy | _ -> false)
+        && (match System.Byte.TryParse "256" with | true, _ -> false | _ -> true)
+    let floats =
+        (match System.Double.TryParse "2.5" with | true, x -> x = 2.5 | _ -> false)
+        && (match System.Double.TryParse "-1e3" with | true, x -> x = -1000.0 | _ -> false)
+        && (match System.Double.TryParse "0.1" with | true, x -> x = 0.1 | _ -> false)
+        && (match System.Double.TryParse " 1,5 " with | true, x -> x = 15.0 | _ -> false)
+        && (match System.Double.TryParse "NaN" with | true, x -> x <> x | _ -> false)
+        && (match System.Double.TryParse "-Infinity" with | true, x -> x = -infinity | _ -> false)
+        && (match System.Double.TryParse "1e309" with | true, x -> x = infinity | _ -> false)
+        && (match System.Double.TryParse "abc" with | true, _ -> false | _ -> true)
+        && (match System.Double.TryParse "" with | true, _ -> false | _ -> true)
+    let singles =
+        (match System.Single.TryParse "0.5" with | true, x -> x = 0.5f | _ -> false)
+        && (match System.Single.TryParse "-3" with | true, x -> x = -3.0f | _ -> false)
+        && (match System.Single.TryParse "1.x" with | true, _ -> false | _ -> true)
+    let inLoop =
+        let kept = [ "1"; "x"; "3"; "2147483648"; "-4" ] |> List.choose (fun s -> match System.Int32.TryParse s with | true, n -> Some n | _ -> None)
+        let mutable sum = 0
+        for s in [| "10"; "20"; "no"; "30" |] do
+            let mutable n = 0
+            if System.Int32.TryParse(s, &n) then sum <- sum + n
+        kept = [ 1; 3; -4 ] && sum = 60
+    (if ints then 10000 else 0) + (if wide then 1000 else 0) + (if floats then 100 else 0) + (if singles then 10 else 0) + (if inLoop then 1 else 0)
