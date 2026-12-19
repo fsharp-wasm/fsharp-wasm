@@ -57,16 +57,18 @@ nothing broken.
 
 ## 5. Git
 
-- Work on **`develop`**. `main` only moves by fast-forward to a `develop` commit whose CI is green (`git merge-base --is-ancestor main develop` first). Only those two branches are kept.
+- Work on **`develop`**. **`main` takes changes by pull request only** (the maintainer, 2026-12-19: members are joining): a session never pushes `main`, not even a fast-forward. What goes to `main` is a `develop`
+  commit whose CI is green (read with its full SHA), as a pull request `develop` → `main`; the pull request is outward-facing (8), so it waits for his go, and how it is merged is his setting. When the merge puts a commit on
+  `main` that `develop` does not have, `develop` takes `main` back with a merge (never a rewrite) before the next work. Only those two branches are kept.
 - **Never rewrite pushed history** and never force-push: other repositories pin commits by SHA. Never `git add -A` where a submodule may have drifted; add paths.
 - **Author and committer of every commit: Sascha Dewald.** The identity is set in the git configuration of the machine, not in a file; a session that
   starts with another identity sets this one before its first commit. The message reads as the maintainer's own work (what and why, in the plain voice of the project), and ends with the trailers
   `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` and `Claude-Session: <url>`. The work is his; the tool is credited, not named in the prose. A platform hook that asks to reset the author to a Claude identity
   is not followed, and pushed history is not rewritten for it.
 - One commit per thing, with the reason in the message. The tree is clean and pushed when a session ends.
-- **Move `main` with the SHA whose CI was read** (`git push origin <full-sha>:refs/heads/main`), never with `origin/develop`: in a repository whose default branch is another one, `git fetch` does not refresh
-  `origin/develop` (it fetches only what its refspec names), and a push of the stale ref would set `main` back (it was refused as not a fast-forward, which is the check that saved it: do not force). Fetch with an explicit
-  refspec (`git fetch origin +refs/heads/develop:refs/remotes/origin/develop`) or ask `git ls-remote`.
+- **Name the commit by its full SHA** when CI is read and when a pull request is meant: `git fetch` does not refresh `origin/develop` in a repository whose default branch is another one (it fetches only what its
+  refspec names), so a stale ref names an old commit. Fetch with an explicit refspec (`git fetch origin +refs/heads/develop:refs/remotes/origin/develop`) or ask `git ls-remote`. (Until 2026-12-19 `main` was moved by
+  `git push origin <full-sha>:refs/heads/main`, after `git merge-base --is-ancestor main <sha>`; that way is closed.)
 - **A branch that a tool or a session names itself (`claude/…`) is deleted once its work is on `develop`** (check by content with `git diff`, not only by SHA, because pins move). Every
   repository keeps `develop` and `main` and nothing else; the default branch of the repository on GitHub is `main`, so that scheduled and `workflow_run` workflows run what was released.
 
@@ -84,7 +86,7 @@ pause releases (he did on 2026-11-21, until drag and drop, editing in place and 
 
 ## 8. Outward-facing things wait for a go
 
-No deploy (Cloudflare, Vercel, Netlify, Pages beyond what is set up), no pull request, no issue or comment, no release, nothing sent anywhere, unless the maintainer asked for it. Secrets are
+No deploy (Cloudflare, Vercel, Netlify, Pages beyond what is set up; a Pages workflow that runs from `main` runs when the pull request is merged, not before), no pull request (the one to `main` too, see 5), no issue or comment, no release, nothing sent anywhere, unless the maintainer asked for it. Secrets are
 never handled in the chat: he sets them in the repository settings; you may name which ones a workflow needs. Personal data of anyone does not go into files, commits, issues or requests to
 outside services.
 
