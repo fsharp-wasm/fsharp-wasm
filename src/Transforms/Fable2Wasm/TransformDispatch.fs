@@ -455,6 +455,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             fun () -> tryBigIntInline ctx importStem sel wArgs (info.Args |> List.exists (fun a -> WasmGc.Util.FableQuery.isUnsignedInt a.Type) || WasmGc.Util.FableQuery.isUnsignedInt typ)
             fun () -> ResizeArrayOps.tryImport   eval ctx importStem sel info.Args typ
             fun () -> Array2DOps.tryImport       eval ctx sel info.Args typ
+            fun () -> ParseOps.tryImport         ctx importStem sel info.Args wArgs
             fun () -> tryMapInline               ctx importStem sel wArgs
             fun () -> trySetInline               ctx importStem sel wArgs
             // ── List combinators ────────────────────────────────────────────────────
@@ -746,6 +747,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         match argTy with
         | WType.Ref(si, _) when si = StringTypeIdx ->
             WExpr.Call(ctx.UseHelper("$strCompare"), [a; b], WType.I32)
+        | WType.I32 | WType.I64 when info.Args |> List.exists (fun x -> WasmGc.Util.FableQuery.isUnsignedInt x.Type) ->
+            numericCompareBy true a b argTy
         | _ ->
             // Numeric compare → -1 / 0 / 1 (floats: F# ordering, NaN lowest)
             compareValues ctx argTy a b
@@ -768,6 +771,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         match argTy with
         | WType.Ref(si, _) when si = StringTypeIdx ->
             WExpr.Call(ctx.UseHelper("$strCompare"), [a; b], WType.I32)
+        | WType.I32 | WType.I64 when info.Args |> List.exists (fun x -> WasmGc.Util.FableQuery.isUnsignedInt x.Type) ->
+            numericCompareBy true a b argTy
         | _ ->
             compareValues ctx argTy a b
     // toString for numbers (via LibCall path)

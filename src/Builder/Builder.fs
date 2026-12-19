@@ -127,6 +127,7 @@ let inline leS  a b = WExpr.Compare(WCompareOp.LeS,  a, b)
 let inline gtS  a b = WExpr.Compare(WCompareOp.GtS,  a, b)
 let inline geS  a b = WExpr.Compare(WCompareOp.GeS,  a, b)
 let inline ltU  a b = WExpr.Compare(WCompareOp.LtU,  a, b)
+let inline gtU  a b = WExpr.Compare(WCompareOp.GtU,  a, b)
 let inline geU  a b = WExpr.Compare(WCompareOp.GeU,  a, b)
 // TODO: do we need it?
 // let inline eqF  a b = WExpr.Compare(WCompareOp.EqF,  a, b)

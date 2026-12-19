@@ -186,7 +186,8 @@ let tryListTakeSkipSortInline
             | _ ->
                 // For numeric element types, delegate to the buildListSort combinator
                 let arrTypeIdx = getOrAddArrayType ctx elemT
-                Some(buildListSort gen s arrTypeIdx wLst descending)
+                let unsigned = (match listArg.Type with Fable.Type.List t -> WasmGc.Util.FableQuery.isUnsignedInt t | _ -> false)
+                Some(buildListSort gen s arrTypeIdx wLst descending unsigned)
         | None -> None
     // ── List.sortWith cmp xs ──────────────────────────────────────
     | "sortWith", (cmpArg :: listArg :: _) ->
