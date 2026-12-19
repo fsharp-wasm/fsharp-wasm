@@ -746,6 +746,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         match argTy with
         | WType.Ref(si, _) when si = StringTypeIdx ->
             WExpr.Call(ctx.UseHelper("$strCompare"), [a; b], WType.I32)
+        | WType.I32 | WType.I64 when info.Args |> List.exists (fun x -> WasmGc.Util.FableQuery.isUnsignedInt x.Type) ->
+            numericCompareBy true a b argTy
         | _ ->
             // Numeric compare → -1 / 0 / 1 (floats: F# ordering, NaN lowest)
             compareValues ctx argTy a b
@@ -768,6 +770,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         match argTy with
         | WType.Ref(si, _) when si = StringTypeIdx ->
             WExpr.Call(ctx.UseHelper("$strCompare"), [a; b], WType.I32)
+        | WType.I32 | WType.I64 when info.Args |> List.exists (fun x -> WasmGc.Util.FableQuery.isUnsignedInt x.Type) ->
+            numericCompareBy true a b argTy
         | _ ->
             compareValues ctx argTy a b
     // toString for numbers (via LibCall path)

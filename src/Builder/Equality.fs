@@ -305,8 +305,9 @@ let getOrAddTupleEquals (ctx: Ctx) (tupleTypeIdx: int) : string option =
 // ─────────────────────────────────────────────────────────────────
 
 /// `compare a b` on numbers → -1 / 0 / 1.  Floats follow F#'s generic comparison: NaN is below every other value
-/// and equal to itself —  x < y ? -1 : x > y ? 1 : x = y ? 0 : y = y ? -1 : (x = x ? 1 : 0).
-let numericCompare (a: WExpr) (b: WExpr) (argTy: WType) : WExpr =
+/// and equal to itself —  x < y ? -1 : x > y ? 1 : x = y ? 0 : y = y ? -1 : (x = x ? 1 : 0).  `unsigned` orders the bits of
+/// an integer as a number without a sign (uint32 and uint64 are the same i32 and i64 as the signed ones; 2^31 and 2^63 are the first to differ).
+let numericCompareBy (unsigned: bool) (a: WExpr) (b: WExpr) (argTy: WType) : WExpr =
     let x, y = WExpr.LocalGet("$cmp_a", argTy), WExpr.LocalGet("$cmp_b", argTy)
     let cmp op l r = WExpr.Compare(op, l, r)
     let i32 n = WExpr.Const(WConst.I32 n)
@@ -319,8 +320,10 @@ let numericCompare (a: WExpr) (b: WExpr) (argTy: WType) : WExpr =
                         WExpr.If(cmp WCompareOp.Eq y y, i32 -1,
                             WExpr.If(cmp WCompareOp.Eq x x, i32 1, i32 0, WType.I32), WType.I32), WType.I32), WType.I32), WType.I32)
         | _ ->
-            WExpr.If(cmp WCompareOp.Eq x y, i32 0, WExpr.If(cmp WCompareOp.LtS x y, i32 -1, i32 1, WType.I32), WType.I32)
+            WExpr.If(cmp WCompareOp.Eq x y, i32 0, WExpr.If(cmp (if unsigned then WCompareOp.LtU else WCompareOp.LtS) x y, i32 -1, i32 1, WType.I32), WType.I32)
     WExpr.Let("$cmp_a", a, WExpr.Let("$cmp_b", b, body))
+
+let numericCompare (a: WExpr) (b: WExpr) (argTy: WType) : WExpr = numericCompareBy false a b argTy
 
 /// Is `ty` something `compareValues` can order structurally (a record / DU / tuple / option reference)?
 let isStructuralRef (ty: WType) =

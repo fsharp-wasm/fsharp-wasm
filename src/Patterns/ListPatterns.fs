@@ -338,9 +338,14 @@ let buildListSort
         (arrTypeIdx : int)
         (list       : WExpr)
         (descending : bool)
+        (unsigned   : bool)         // the elements are uint32 / uint64: the same bits as the signed ones, ordered without a sign
         : WExpr =
     let arrRefTy = WType.Ref(arrTypeIdx, false)
-    let cmpOp    = if descending then gtS else ltS
+    let cmpOp    = match descending, unsigned with
+                   | false, false -> ltS
+                   | true, false -> gtS
+                   | false, true -> ltU
+                   | true, true -> gtU
 
     wasm {
         let! lst = list

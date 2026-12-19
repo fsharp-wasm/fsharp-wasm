@@ -1091,6 +1091,7 @@ check("Result.map into unit from an int: Error (5)", -1, exp.testResultMapToUnit
 check("Result.bind over a unit payload: Ok and large (4)", 4, exp.testResultBindUnitOk(4));
 check("Result.bind over a unit payload: Ok and small (2)", -2, exp.testResultBindUnitOk(2));
 check("Result.bind over a unit payload: Error (5)", -1, exp.testResultBindUnitOk(5));
+check("Ordering of uint32 and uint64 from 2^31 and 2^63 up: the operators, compare, max and min, List.sort and Array.sort (as .NET)", 11111, exp.testUnsignedOrdering());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

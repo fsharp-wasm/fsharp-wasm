@@ -40,7 +40,7 @@ let tryBigIntInline (ctx: Ctx) (stem: string) (sel: string) (wArgs: WExpr list) 
         | "op_LogicalNot", [ a ] -> Some(WExpr.Binary(WBinaryOp.Xor, wide a, WExpr.Const(WConst.I64 -1L), i64))
         // comparison
         | "equals", [ a; b ] -> Some(WExpr.Compare(WCompareOp.Eq, wide a, wide b))
-        | "compare", [ a; b ] when not unsigned -> Some(numericCompare (wide a) (wide b) i64)
+        | "compare", [ a; b ] -> Some(numericCompareBy unsigned (wide a) (wide b) i64)
         // conversions to int64 / uint64 (unchecked: the value is already 64 bits)
         | ("toInt64" | "toUInt64" | "toInt64_unchecked" | "toUInt64_unchecked" | "fromInt64" | "fromUInt64"), [ a ] -> Some(wide a)
         | ("fromInt32" | "fromInt16" | "fromInt8"), [ a ] -> Some(WExpr.Unary(WUnaryOp.ExtendI32S, a, i64))

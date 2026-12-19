@@ -5580,3 +5580,21 @@ let testResultBindUnitOk (n: int) : int =
     match unitCheck n |> Result.bind (fun () -> if n > 3 then Ok n else Error "small") with
     | Ok v -> v
     | Error e -> if e = "odd" then -1 else -2
+
+// ── Ordering of unsigned numbers ──────────────────────────────────────────
+
+/// uint32 and uint64 are the same i32 and i64 as the signed types, and 2^31 and 2^63 are the first numbers that order differently: the operators, `compare`, `max` and `min`, List.sort and Array.sort,
+/// each digit one of them (found when `Int64.TryParse` of the base library answered yes for 9223372036854775808: its `<=` of two uint64 went through a signed compare).
+let testUnsignedOrdering () : int =
+    let big64, small64 = 9223372036854775808UL, 9223372036854775807UL
+    let big32, small32 = 2147483648u, 2147483647u
+    let ops =
+        not (big64 <= small64) && not (big64 < small64) && big64 > small64 && big64 >= small64
+        && not (big32 <= small32) && not (big32 < small32) && big32 > small32 && big32 >= small32
+    let cmp = compare big64 small64 = 1 && compare small64 big64 = -1 && compare big32 small32 = 1 && compare small32 big32 = -1 && compare big64 big64 = 0
+    let extremes = max big64 small64 = big64 && min big64 small64 = small64 && max big32 small32 = big32 && min big32 small32 = small32
+    let lists =
+        List.sort [ big64; 5UL; small64 ] = [ 5UL; small64; big64 ] && List.sort [ big32; 5u; small32 ] = [ 5u; small32; big32 ]
+        && List.sortDescending [ 5UL; big64; small64 ] = [ big64; small64; 5UL ]
+    let arrays = Array.sort [| big64; 5UL; small64 |] = [| 5UL; small64; big64 |] && Array.sort [| big32; 5u; small32 |] = [| 5u; small32; big32 |]
+    (if ops then 10000 else 0) + (if cmp then 1000 else 0) + (if extremes then 100 else 0) + (if lists then 10 else 0) + (if arrays then 1 else 0)
