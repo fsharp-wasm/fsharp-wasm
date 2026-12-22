@@ -1080,7 +1080,12 @@ let moduleToWat (wmod: WModule) : string =
         sb.AppendLine("  ;; ── Types ───────────────────────────────────────────") |> ignore
         // Forward references (mutually recursive types) need `rec` groups — same grouping as the encoder.
         let typeArr = Array.ofList wmod.Types
-        let groups = WasmGc.Core.Traverse.recGroups (WasmGc.Core.Traverse.typeDefRefsGrouped (typeArr |> Array.map (fun e -> e.Def)))
+        let defs = typeArr |> Array.map (fun e -> e.Def)
+        let tested = WasmGc.Core.Traverse.testedTypes (wmod.Functions |> Seq.map (fun f -> f.Body))
+        let groups =
+            WasmGc.Core.Traverse.typeDefRefsGrouped defs
+            |> WasmGc.Core.Traverse.separateTested defs tested
+            |> WasmGc.Core.Traverse.recGroups
         for (first, last) in groups do
             if first = last then
                 sb.AppendLine(typeDefToWat typeNames typeArr.[first]) |> ignore

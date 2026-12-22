@@ -1094,6 +1094,7 @@ check("Result.bind over a unit payload: Ok and small (2)", -2, exp.testResultBin
 check("Result.bind over a unit payload: Error (5)", -1, exp.testResultBindUnitOk(5));
 check("Ordering of uint32 and uint64 from 2^31 and 2^63 up: the operators, compare, max and min, List.sort and Array.sort (as .NET)", 11111, exp.testUnsignedOrdering());
 check("TryParse of Int32 (match, let and byref forms), Int64, UInt32, UInt64, Int16, Byte, Double and Single: the limits of the type, what .NET refuses, 3 and the loop", 11111, exp.testTryParse());
+check("Two exceptions of the same shape are told apart by their handlers", 12, exp.testTwinExceptions());
 
 // Map and Set beyond int (as .NET)
 check("Map and Set beyond int: mapFind", 2, exp.testMapSetMapFind());

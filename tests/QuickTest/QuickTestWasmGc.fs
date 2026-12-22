@@ -5961,3 +5961,18 @@ let testEqOverrideOnlyEq () : int = (if EqOnly(3) = EqOnly(13) then 1 else 0) + 
 let testEqOverrideKeyEq () : int = (if { A = 1; B = "x" } = { A = 1; B = "y" } then 1 else 0) + (if { A = 1; B = "x" } = { A = 2; B = "x" } then 10 else 0)
 let testEqOverrideKeyHash () : int = hash { A = 7; B = "q" }
 let testEqOverrideKeyDict () : int = let d = System.Collections.Generic.Dictionary<EqKey, int>() in d.[{ A = 1; B = "x" }] <- 1; d.[{ A = 1; B = "other" }] <- 2; d.Count
+
+// two exceptions of the same shape are one struct type to WebAssembly GC unless a `rec` group holds both
+exception TwinMissing of string
+exception TwinDenied of string
+
+let testTwinExceptions () =
+    let caught (deny: bool) =
+        try
+            if deny then raise (TwinDenied "b") else raise (TwinMissing "a")
+        with
+        | TwinMissing _ -> 1
+        | TwinDenied _ -> 2
+        | _ -> 3
+
+    caught false * 10 + caught true
