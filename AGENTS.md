@@ -8,7 +8,7 @@ The repositories (all under github.com/fsharp-wasm): **fsharp-wasm** (the compil
 standard libraries: `FSharp.Wasm.Core`, `Data`, `Frame`, `Formula`, `Persist`, `Graph`, `Live`, `Edit`, `Actors`, `Ui`, `Icons`, `Design`), fsharp-wasm-graphics (scene graph, widgets),
 fsharp-wasm-gui (the app shell and the widgets of applications: `FSharp.Gui`), fsharp-glyph-aura (text shaping), fsharp-wasm-runtime
 (the browser runtime), fsharp-wasm-ide (the widget editor), fsharp-wasm-newsletter (the newsletter designer), fsharp-wasm-backend (server layer, Ghost / GGBP),
-fsharp-wasm-edge (the JS host and the platform adapters), fsharp-wasm-accounting (the accounting grid), fsharp-wasm-scada (SCADA and programmable control), fsharp-wasm-saas (the SaaS boilerplate), fsharp-wasm-workflow (the workflow engine and its editor), fsharp-wasm-ecommerce (the shop system), fsharp-wasm-codec (media codecs; no code yet), fsharp-wasm-medical (planning core of a medical information system), fsharp-wasm-lumen (a game on the stack), amano.tui (a terminal UI, .NET only), fsharp-wasm-sci (scientific computing; no code yet), fsharp-wasm-embedded (the universal shell: desktop and mobile hosts; the device probe), fsharp-wasm-mobile (the device APIs for iOS and Android, television later), fsharp-wasmecto (the test framework), fsharp-wasm.github.io (the site), `.github` (the organisation's defaults: profile, contributing, templates, owner scripts). The forks `fsharp` and `Fable`
+fsharp-wasm-edge (the JS host and the platform adapters), fsharp-wasm-accounting (the accounting grid), fsharp-wasm-scada (SCADA and programmable control), fsharp-wasm-saas (the SaaS boilerplate), fsharp-wasm-workflow (the workflow engine and its editor), fsharp-wasm-ecommerce (the shop system), fsharp-wasm-codec (media codecs; no code yet), fsharp-wasm-medical (planning core of a medical information system), fsharp-wasm-lumen (a game on the stack), amano.tui (a terminal UI, .NET only), fsharp-wasm-sci (scientific computing; no code yet), fsharp-wasm-embedded (the universal shell: desktop and mobile hosts; the device probe), fsharp-wasm-mobile (the device APIs for iOS and Android, television later), fsharp-wasmecto (the test framework), fsharp-wasm.github.io (the site), `.github` (the organisation's defaults: profile, contributing, templates, owner scripts), fsharp-zero (an F#-compatible compiler without C#; started 2026-12-22, see 12). The forks `fsharp` and `Fable`
 have their own rules (fork policy in the AGENTS.md of the Fable fork).
 
 ## 1. Talking to the maintainer
@@ -107,11 +107,12 @@ embedding and redistribution with the font): the licence text goes in `licenses/
 Documents are dated and honest: `docs/STATUS.md` of the compiler is the record of what passes and what does not. The full developer documentation comes later (it is planned, per repository);
 until then, write down what a change needs the next reader to know, next to the change.
 
-## 12. Far future, not now
+## 12. fsharp-zero
 
-Merging `fsharp/` and `Fable/`, and taking the F# compiler to WebAssembly and AOT only (no C#), later growing it into a language of our own with features from Lean (type classes by dictionary
-passing, stronger do-notation, compile-time evaluation, termination checking). Nothing works towards that yet; it is written down so that nobody mistakes the forks for the plan. Small changes,
-mergeable with upstream, until then.
+Since 2026-12-22 (before that: written down as far future). **fsharp-zero** is our own F#-compatible compiler without C#, with WebAssembly GC and native ahead-of-time output. It starts from the `develop`
+branch of the `fsharp` fork; the goal, the measured state and the plan are in its `docs/zero.md`. Until a step of that plan passes the suites this repository passes today, the current path (the `fsharp` fork,
+the `Fable` fork, this backend) stays as it is. The forks keep their fork policy (small changes, mergeable with upstream). Features from Lean (type classes by dictionary passing, stronger do-notation,
+compile-time evaluation, termination checking) and a language of our own stay far future: nothing works towards them.
 
 ## 13. Respect for what exists, and cleaning up
 
