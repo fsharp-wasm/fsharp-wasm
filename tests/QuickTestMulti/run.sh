@@ -105,7 +105,7 @@ run_domain() {
         fi
     fi
 
-    if ! $NODE --experimental-wasm-exnref "$wasm" 2>&1 | tee "$domain_out/run.log"; then
+    if ! $NODE --experimental-wasm-exnref "$SCRIPT_DIR/instantiate.mjs" "$wasm" 2>&1 | tee "$domain_out/run.log"; then
         echo "  ✗ FAILED: runtime error (see $domain_out/run.log)"
         return 1
     fi
