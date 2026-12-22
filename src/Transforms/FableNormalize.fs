@@ -340,6 +340,12 @@ module FableNormalize =
              | Type.Array _ -> iterate "Array"
              // a seq is a list here
              | Type.DeclaredType(ent, [ _ ]) when ent.FullName = "System.Collections.Generic.IEnumerable`1" -> iterate "Seq"
+             // a Set or a Map: over its bindings in key order, as a list of them (a Map's are pairs, what a `KeyValuePair` is here)
+             | Type.DeclaredType(ent, args) when WasmGc.Runtime.Types.libraryTypeName ent.FullName <> ent.FullName ->
+                 let stem, elem = if args.Length = 2 then "Map", Type.Tuple(args, false) else "Set", args.Head
+                 let bindings = Call(Import({ Selector = "toList"; Path = $"./{stem}.fs"; Kind = LibraryImport(LibraryImportInfo.Create()) }, Any, None), CallInfo.Create(args = [ src ]), Type.List elem, None)
+                 Call(Import({ Selector = "iterate"; Path = "./List.fs"; Kind = LibraryImport(LibraryImportInfo.Create()) }, Any, None),
+                      CallInfo.Create(args = [ Lambda(x, foreachLoops body, None); bindings ]), Unit, None)
              | _ -> visit foreachLoops e)
         | _ -> visit foreachLoops e
 

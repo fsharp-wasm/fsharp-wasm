@@ -224,6 +224,10 @@ type Ctx =
         /// instantiated per type-argument list, its constructor included.
         GenericCtors: System.Collections.Generic.Dictionary<string, ICompilerCore * Fable.ClassDecl>
 
+        /// The types the programs of the project declare, by full name (the entity a name stands for): the F# `Map` and `Set` are the base library's
+        /// `MapHandle` and `SetHandle`, which the program does not mention, so their entities are found here.
+        DeclaredTypes: System.Collections.Generic.Dictionary<string, Fable.EntityRef>
+
         /// Host callbacks (function-typed arguments of JS imports): signature key → index into `CallbackTramps`.
         CallbackSigs: System.Collections.Generic.Dictionary<string, int>
         /// Per callback signature: (trampoline function name, number of boxed JS arguments it takes).
@@ -331,6 +335,7 @@ type Ctx =
             InitSteps = new ResizeArray<WExpr>()
             AssignedIdents = System.Collections.Generic.HashSet<string>()
             GenericCtors = System.Collections.Generic.Dictionary<string, ICompilerCore * Fable.ClassDecl>()
+            DeclaredTypes = System.Collections.Generic.Dictionary<string, Fable.EntityRef>()
             CallbackSigs = System.Collections.Generic.Dictionary<string, int>()
             CallbackTramps = new ResizeArray<string * int>()
             ResizeArrayRegistry = System.Collections.Generic.Dictionary<string, int * int>()
@@ -655,6 +660,13 @@ let registerInterfaceVTable (ctx: Ctx) (ifaceKey: string) (methodSigs: (string *
 let private interfacesInProgress = System.Collections.Generic.HashSet<string>()
 
 /// Type mapping that resolves declared (record/DU) types via the context's type registry.
+/// The F# `Map<'K,'V>` and `Set<'T>` are, for this target, the base library's `MapHandle<'K,'V>` and `SetHandle<'T>` (FSharp.Wasm.Core/Collections): the name
+/// the library's type is declared by.  Any other name is its own.
+let libraryTypeName (fullName: string) : string =
+    if fullName.StartsWith "Microsoft.FSharp.Collections.FSharpMap" then "MapModule.MapHandle`2"
+    elif fullName.StartsWith "Microsoft.FSharp.Collections.FSharpSet" then "SetModule.SetHandle`1"
+    else fullName
+
 let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
     match t with
     // Resolve generic parameters from active type substitution (Sprint 5: monomorphization)
@@ -666,6 +678,9 @@ let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
         // `FSharpRef<T>`, `inref<T>`, `outref<T>` hold T; `byref<T, kind>` has the access kind as a second argument
         let innerT = match genericArgs with | t :: _ -> mapTypeKnown ctx t | [] -> WType.I32
         WType.Ref(getOrAddRefCellType ctx innerT, false)
+    // `Map<'K,'V>` and `Set<'T>`: the instantiation of the base library's handle, when the project has it
+    | Fable.Type.DeclaredType(entRef, genericArgs) when libraryTypeName entRef.FullName <> entRef.FullName && ctx.DeclaredTypes.ContainsKey(libraryTypeName entRef.FullName) ->
+        mapTypeKnown ctx (Fable.Type.DeclaredType(ctx.DeclaredTypes.[libraryTypeName entRef.FullName], genericArgs))
     // KeyValuePair<'K,'V> is a pair, like in Fable (`kv.Key` / `kv.Value` read the items; the constructor makes the tuple)
     | Fable.Type.DeclaredType(entRef, [ k; v ]) when entRef.FullName = "System.Collections.Generic.KeyValuePair`2" ->
         mapTypeKnown ctx (Fable.Type.Tuple([ k; v ], false))
@@ -751,7 +766,8 @@ let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
                 let typeIdx = ctx.TypeDefs.Count
                 ctx.TypeDefs.Add(
                     { Name = $"Option_{typeIdx}"
-                      Def = WTypeDef.Struct([{ Name = "value"; Type = innerWType; Mutable = false }], None) })
+                      // a `unit option` has no value to hold: its Some is the struct, its None is null (a field of no type is no valid type)
+                      Def = WTypeDef.Struct((if innerWType = WType.Void then [] else [ { Name = "value"; Type = innerWType; Mutable = false } ]), None) })
                 ctx.OptionRegistry.[key] <- typeIdx
                 WType.Ref(typeIdx, true)
     | Fable.Type.List(elementType) ->

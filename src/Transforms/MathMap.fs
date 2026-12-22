@@ -1,9 +1,7 @@
-/// WasmGC dispatch for Math operations and the Map<int,int> IComparer intercept.
+/// WasmGC dispatch for Math operations.
 /// dispatchMathCall — routes standard math selectors (abs, min, max, round, …)
 ///                    to the appropriate WasmGC instructions or software helpers.
-/// tryMapInline      — intercepts Fable's IComparer-injected Map.ofList / Map.empty
-///                    calls, passes the comparator through to Map_ofList / Map_empty
-///                    so the new generic MapHandle API can store cmp in the handle.
+/// (The calls of `Map` and `Set` are the base library's functions, instantiated like any generic function: `tryCollectionCall` in TransformDispatch.fs.)
 module WasmGc.Transforms.MathMap
 
 open Fable
@@ -144,105 +142,3 @@ let dispatchMathCall (name: string) (wArgs: WExpr list) (ty: WType) (unsigned: b
         // Never fabricate a value: a silent 0.0 is indistinguishable from a real result.
         eprintfn "[WasmGc] ERROR: unhandled Math call '%s' — emitting a trap (throws at runtime)" name
         WExpr.Throw(WExpr.Nop)
-
-// ─────────────────────────────────────────────────────────────────
-// Map module intercept
-// ─────────────────────────────────────────────────────────────────
-/// Intercept standard F# `Map.*` calls that come through Fable's `mapModule`
-/// replacement. Two operations get an extra IComparer argument appended by
-/// Fable's `injectArg`:
-///   - `Map.ofList [pairs...]`  → `LibCall("Map", "ofList", [list; comparer])`
-///   - `Map.empty`              → `LibCall("Map", "empty",  [comparer])`
-/// We drop the comparer (it's emitted as Nop anyway) and call the compiled
-/// fable-library function directly, using the actual return type from KnownFuncs
-/// to avoid the `FSharpMap<int,int>` → `I32` fallback in mapTypeKnown.
-///
-/// All other Map operations (`add`, `find`, `tryFind`, `containsKey`) receive
-/// NO injected comparer from Fable, but the comparer is stored inside the MapHandle
-/// produced by empty/ofList — so they work correctly by extracting it from the handle.
-let tryMapInline
-        (ctx: Ctx)
-        (importStem: string)
-        (selector: string)
-        (wArgs: WExpr list) : WExpr option =
-    if importStem <> "Map" then None
-    else
-    match selector, wArgs with
-    // Map.ofList [pairs; cmp] — Fable appends cmp last; new API wants (cmp, list)
-    | "ofList", [wList; wComparer] ->
-        match Map.tryFind "Map_ofList" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Map_ofList", [wComparer; wList], retTy))
-        | None -> None
-    // Map.empty [cmp] — Fable appends cmp last; pass it through
-    | "empty", [wComparer] ->
-        match Map.tryFind "Map_empty" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Map_empty", [wComparer], retTy))
-        | None -> None
-    // Map.map routes to Map_mapValues (since "map" conflicts in F#)
-    | "map", wArgs ->
-        match Map.tryFind "Map_mapValues" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Map_mapValues", wArgs, retTy))
-        | None -> None
-    // Map.iter — Fable emits "iterate" as the selector
-    | "iterate", wArgs ->
-        match Map.tryFind "Map_iter" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Map_iter", wArgs, retTy))
-        | None -> None
-    | _ -> None
-
-// ─────────────────────────────────────────────────────────────────
-// Set module intercept
-// ─────────────────────────────────────────────────────────────────
-/// Intercept standard F# `Set.*` calls that come through Fable's `setModule`
-/// replacement.  Operations that receive an injected IComparer pass it through
-/// to the new generic SetHandle API (comparer stored in handle).
-let trySetInline
-        (ctx: Ctx)
-        (importStem: string)
-        (selector: string)
-        (wArgs: WExpr list) : WExpr option =
-    if importStem <> "Set" then None
-    else
-    match selector, wArgs with
-    // Set.ofList [items; cmp] — Fable appends cmp last; new API wants (cmp, list)
-    | "ofList", [wList; wComparer] ->
-        match Map.tryFind "Set_ofList" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Set_ofList", [wComparer; wList], retTy))
-        | None -> None
-    // Set.ofArray [items; cmp] — Fable appends cmp last; new API wants (cmp, array)
-    | "ofArray", [wArr; wComparer] ->
-        match Map.tryFind "Set_ofArray" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Set_ofArray", [wComparer; wArr], retTy))
-        | None -> None
-    // Set.empty [cmp] — Fable appends cmp last; pass it through
-    | "empty", [wComparer] ->
-        match Map.tryFind "Set_empty" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Set_empty", [wComparer], retTy))
-        | None -> None
-    // Set.singleton [value; cmp] — Fable appends cmp last; new API wants (cmp, value)
-    | "singleton", [wVal; wComparer] ->
-        match Map.tryFind "Set_singleton" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Set_singleton", [wComparer; wVal], retTy))
-        | None -> None
-    // Set.map [mapping; set; cmp] — drop injected comparer (Set.map preserves type)
-    | "map", [wMapping; wSet; _comparer] ->
-        match Map.tryFind "Set_map" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Set_map", [wMapping; wSet], retTy))
-        | None -> None
-    // Set.iterate → Set_iter (naming mismatch)
-    | "iterate", wArgs ->
-        match Map.tryFind "Set_iter" ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call("Set_iter", wArgs, retTy))
-        | None -> None
-    // Direct-mapping operations (no comparer injection, pass args as-is)
-    | sel, wArgs when
-        sel = "add" || sel = "contains" || sel = "remove" || sel = "count" ||
-        sel = "isEmpty" || sel = "fold" || sel = "toList" ||
-        sel = "filter" || sel = "exists" || sel = "forAll" ||
-        sel = "union" || sel = "intersect" || sel = "difference" ||
-        sel = "isSubset" || sel = "minElement" || sel = "maxElement" ->
-        let funcName = $"Set_{sel}"
-        match Map.tryFind funcName ctx.KnownFuncs with
-        | Some (_, retTy) -> Some(WExpr.Call(funcName, wArgs, retTy))
-        | None -> None
-    | _ -> None

@@ -557,7 +557,8 @@ let rec getOrAddStructuralHash (ctx: Ctx) (typeIdx: int) : string option =
 and hashValue (ctx: Ctx) (ty: WType) (x: WExpr) : WExpr =
     let local n t = WExpr.LocalGet(n, t)
     match ty with
-    | WType.I32 -> x
+    // a packed element (a `byte[]` or `bool[]` is an array of i8 here) is read as an i32, which is its hash; it must not fall to the last arm, which binds it to a local of the packed type
+    | WType.I32 | WType.I8 | WType.I16 -> x
     | WType.I64 ->
         WExpr.Let("$h_x", x,
             WExpr.Unary(WUnaryOp.WrapI64,
