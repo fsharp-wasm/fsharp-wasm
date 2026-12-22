@@ -58,6 +58,31 @@ let report (s: string) : unit = nativeOnly
 [<Import("isEven", "host.js")>]
 let isEven (n: int) : bool = nativeOnly
 
+// ── an object of the host that the program holds and hands back: JsObj is an externref ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[<Import("makeThing", "host.js")>]
+let makeThing (n: float) : JsObj = nativeOnly
+
+[<Import("thingNum", "host.js")>]
+let thingNum (o: JsObj) (key: string) : float = nativeOnly
+
+[<Import("thingStr", "host.js")>]
+let thingStr (o: JsObj) (key: string) : string = nativeOnly
+
+[<Import("thingSet", "host.js")>]
+let thingSet (o: JsObj) (key: string) (v: float) : unit = nativeOnly
+
+[<Import("thingNone", "host.js")>]
+let thingNone () : JsObj = nativeOnly
+
+[<Import("sameThing", "host.js")>]
+let sameThing (a: JsObj) (b: JsObj) : bool = nativeOnly
+
+[<Import("eachThing", "host.js")>]
+let eachThing (n: int) (f: JsObj -> unit) : unit = nativeOnly
+
+type Holder = { Name: string; Thing: JsObj }
+
 let mutable private collected = ""
 
 /// A string crosses both ways, non-ASCII included: "héllo" → "HÉLLO!".
@@ -129,3 +154,26 @@ let testLinearMemory () : int =
     for i in 0 .. 3 do
         back <- back + loadF32 (64 + i * 4)
     (if seenByHost = 285.0 then 10 else 0) + (if back = 10.0f then 1 else 0)   // 11
+
+/// An object of the host is made, kept in a local, in a record and in an array, handed back to the host, read and written there, and a null of the host is a null here.
+let testJsObj () : int =
+    let a = makeThing 41.0
+    let b = makeThing 2.0
+    let held = { Name = "held"; Thing = a }
+    let many = [| a; b; held.Thing |]
+    thingSet a "n" (thingNum a "n" + 1.0)                                                          // 42
+    let sum = many |> Array.sumBy (fun o -> thingNum o "n")                                        // 42 + 2 + 42
+    let same = sameThing many.[0] many.[2]                                                         // the same object, kept three ways
+    let other = sameThing a b
+    let none = thingNone ()
+    (if thingNum held.Thing "n" = 42.0 then 1 else 0)
+    + (if sum = 86.0 then 10 else 0)
+    + (if same && not other then 100 else 0)
+    + (if isNull none then 1000 else 0)
+    + (if thingStr a "name" = "thing-41" then 10000 else 0)                                         // a string of the host's object
+
+/// A callback that receives an object of the host, which the module reads: the host hands over three.
+let testJsObjCallback () : int =
+    let mutable total = 0.0
+    eachThing 3 (fun o -> total <- total + thingNum o "n")
+    int total   // 0 + 1 + 2 = 3

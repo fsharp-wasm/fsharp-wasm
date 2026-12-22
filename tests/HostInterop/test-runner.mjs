@@ -24,6 +24,14 @@ const imports = {
     eachRect: (n, f) => { for (let i = 0; i < n; i++) f(i, i, 2 * i, 10, 2, i % 2 === 1); },
     eachEight: (f) => f(1, 2, 3, 4, 5, 6, 7, 8),
     report: (s) => { reported = s; },
+    // objects of the host: the module holds them as they are
+    makeThing: (n) => ({ n, name: `thing-${n}` }),
+    thingNum: (o, key) => o[key],
+    thingStr: (o, key) => String(o[key]),
+    thingSet: (o, key, v) => { o[key] = v; },
+    thingNone: () => null,
+    sameThing: (a, b) => a === b,
+    eachThing: (n, f) => { for (let i = 0; i < n; i++) f({ n: i }); },
     // the module's linear memory, as the glue of the runtime reaches it
     sumF32: (offset, n) => new Float32Array(instance.exports.memory.buffer, offset, n).reduce((a, b) => a + b, 0),
     fillF32: (offset, n, x) => { new Float32Array(instance.exports.memory.buffer, offset, n).fill(x); },
@@ -51,6 +59,8 @@ check("callback receiving a string array", 301, exp.testWithNames());
 check("bool result", 1, exp.testBool());
 check("linear memory (wasm:memory): the module's stores are the host's reads and the host's writes are the module's loads", 11, exp.testLinearMemory());
 check("callbacks with six and with eight arguments", 6911, exp.testWideCallbacks());
+check("an object of the host (JsObj): in a local, a record and an array, handed back, read and written; the host's null is null", 11111, exp.testJsObj());
+check("a callback that receives an object of the host", 3, exp.testJsObjCallback());
 
 // callbacks the host fires later, with strings and mixed arguments
 exp.testRegister();

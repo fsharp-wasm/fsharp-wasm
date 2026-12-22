@@ -402,6 +402,7 @@ let mapType (t: Fable.Type) : WType =
     | Fable.Type.Option _ -> WType.I32
     | Fable.Type.List _ -> WType.I32
     | Fable.Type.Array _ -> WType.I32
+    | Fable.Type.DeclaredType(entRef, _) when entRef.FullName = "Fable.Core.JsObj" -> WType.Externref
     | Fable.Type.DeclaredType _ -> WType.I32
     | Fable.Type.Any -> WType.I32
     | Fable.Type.GenericParam _ -> WType.I32
@@ -673,6 +674,8 @@ let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
         let elemT = mapTypeKnown ctx elementType
         let (_, idx) = getOrAddArray2DTypeFor ctx elementType elemT
         WType.Ref(idx, false)
+    // `JsObj`: a value of the host that the program cannot look into (an element, a 2D context, an event) is the host's own, an `externref`, and crosses the boundary as it is
+    | Fable.Type.DeclaredType(entRef, _) when entRef.FullName = "Fable.Core.JsObj" -> WType.Externref
     // StringBuilder: always maps to the pre-registered $StringBuilder struct
     | Fable.Type.DeclaredType(entRef, _) when entRef.FullName = "System.Text.StringBuilder" ->
         WType.Ref(StringBuilderTypeIdx, false)
