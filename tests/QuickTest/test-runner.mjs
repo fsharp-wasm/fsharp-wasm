@@ -1196,6 +1196,26 @@ check("Set and Map equality, order and hash, in records and in generic code: rec
 check("Set and Map equality, order and hash, in records and in generic code: setOfSets", 2, exp.testMapSetEqSetOfSets());
 check("Set and Map equality, order and hash, in records and in generic code: distinctMaps", 2, exp.testMapSetEqDistinctMaps());
 
+check("functions of List and Array that the library defines: mapi2", 137, exp.testLibFnMapi2());
+check("functions of List and Array that the library defines: zip3", 13, exp.testLibFnZip3());
+check("functions of List and Array that the library defines: foldBack2", 3531, exp.testLibFnFoldBack2());
+check("functions of List and Array that the library defines: transpose", 46, exp.testLibFnTranspose());
+check("functions of List and Array that the library defines: transposeEmpty", 0, exp.testLibFnTransposeEmpty());
+check("functions of List and Array that the library defines: allPairs", 64, exp.testLibFnAllPairs());
+check("functions of List and Array that the library defines: except", 135, exp.testLibFnExcept());
+check("functions of List and Array that the library defines: exceptStrings", 2, exp.testLibFnExceptStrings());
+check("functions of List and Array that the library defines: mapFold", 12106, exp.testLibFnMapFold());
+check("functions of List and Array that the library defines: scanBack", 17830, exp.testLibFnScanBack());
+check("functions of List and Array that the library defines: compareWith", -1, exp.testLibFnCompareWith());
+check("functions of List and Array that the library defines: compareWithShort", -1, exp.testLibFnCompareWithShort());
+check("functions of List and Array that the library defines: compareWithEqual", 0, exp.testLibFnCompareWithEqual());
+check("functions of List and Array that the library defines: aAllPairs", 496, exp.testLibFnAAllPairs());
+check("functions of List and Array that the library defines: aCompareWith", 1, exp.testLibFnACompareWith());
+check("functions of List and Array that the library defines: aFoldBack2", 3531, exp.testLibFnAFoldBack2());
+check("functions of List and Array that the library defines: aMapFold", 12106, exp.testLibFnAMapFold());
+check("functions of List and Array that the library defines: aMapFoldBack", 320106, exp.testLibFnAMapFoldBack());
+check("functions of List and Array that the library defines: aScanBack", 17830, exp.testLibFnAScanBack());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

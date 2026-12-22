@@ -465,26 +465,32 @@ let collectionBindings (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (collection: WExp
         | _ -> None
     | _ -> None
 
-/// `Map.*`, `Set.*` and the members of `Map<_,_>` and `Set<_>` (`m.Count`, `s.Contains x`): the base library's functions of FSharp.Wasm.Core/Collections, instantiated for the key and value types of the
-/// call, as any generic function.  Fable appends the comparer to the calls that make a collection (`ofList`, `empty`, `singleton`) and the library takes it first; two names differ (`Map.map` is
-/// `mapValues` there, `iterate` is `iter`).
-let private tryCollectionCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) : WExpr option =
+/// The functions that the base library defines for a module of F# (FSharp.Wasm.Core/Collections: Map.fs, Set.fs, List.fs, Array.fs, and Seq2.fs, where the front end keeps `except`): a call of `Map.find`, `Set.contains`, `List.zip3`, a member of
+/// `Map<_,_>` or `Set<_>` (`m.Count`, `m.[k]`, `s.Contains x`, `s1 + s2`) is a call of the library's function, instantiated for the types of the call as any generic function.  The file a call's
+/// import names is the file that defines the function: a function the library does not declare is none of this one's business (the inline handlers after it, or an error).  Fable appends the
+/// comparison to the calls that make a collection (`ofList`, `empty`, `singleton`) and the library takes it first; two names of the Map differ (`Map.map` is `mapValues` there, `iterate` is `iter`).
+let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) : WExpr option =
     let stem = FileKeys.keyOfImport ctx importInfo.Path
     // "./Set.fs" and "./Map.fs" are the paths of the calls the normalisation makes itself (a `for x in set`), which name the library by its file
     let isLibrary = isCoreLibraryPath ctx importInfo.Path || importInfo.Path = "./Set.fs" || importInfo.Path = "./Map.fs"
-    if (stem <> "Map" && stem <> "Set") || not isLibrary then None
+    // only these files: the others (the portable System.Collections.Generic classes among them) are instantiated by the rules of their own
+    if not isLibrary || not (List.contains stem [ "Map"; "Set"; "List"; "Array"; "Seq2" ]) then None
     else
         let name, args =
             match stem, importInfo.Selector, info.Args with
-            | _, ("ofList" | "ofArray" | "ofSeq" | "singleton" as sel), [ x; comparer ] -> sel, [ comparer; x ]
-            | _, "empty", [ comparer ] -> "empty", [ comparer ]
+            | ("Map" | "Set"), ("ofList" | "ofArray" | "ofSeq" | "singleton" as sel), [ x; comparer ] -> sel, [ comparer; x ]
+            | ("Map" | "Set"), "empty", [ comparer ] -> "empty", [ comparer ]
             | "Map", "map", _ -> "mapValues", info.Args
-            | _, "iterate", _ -> "iter", info.Args
+            | ("Map" | "Set"), "iterate", _ -> "iter", info.Args
+            // `except` is handed the equality of its element type as a third argument: the library's uses `=`, which is the structural one
+            | _, ("List_except" | "Array_except" as sel), [ excluded; xs; _equality ] -> sel, [ excluded; xs ]
             | _, sel, _ -> sel, info.Args
-        // the call of a getter or a method without arguments (`m.Count`, `s.IsEmpty`) carries a `()`, which the library's function does not declare
-        let args = if info.ThisArg.IsSome then args |> List.filter (fun a -> match a with Value(UnitConstant, _) -> false | _ -> true) else args
-        // the type arguments the call states are those of F#'s own function (`Map.fold<'Key,'T,'State>`), in its order: the library's say theirs by the types of the arguments instead
-        trySpecializeCall ctx eval name (Some(resolveImportPath ctx importInfo.Path)) { info with Args = args; GenericArgs = [] } typ
+        if not (ctx.GenericDeclsByFile.ContainsKey((stem, name))) then None
+        else
+            // the call of a getter or a method without arguments (`m.Count`, `s.IsEmpty`) carries a `()`, which the library's function does not declare
+            let args = if info.ThisArg.IsSome then args |> List.filter (fun a -> match a with Value(UnitConstant, _) -> false | _ -> true) else args
+            // the type arguments the call states are those of F#'s own function (`Map.fold<'Key,'T,'State>`), in its order: the library's say theirs by the types of the arguments instead
+            trySpecializeCall ctx eval name (Some(resolveImportPath ctx importInfo.Path)) { info with Args = args; GenericArgs = [] } typ
 
 let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) (wArgs: WExpr list) : WExpr =
     if isRecordConstructorCall ctx importInfo.Selector info typ then recordDefault ctx typ wArgs else
@@ -511,7 +517,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             fun () -> ResizeArrayOps.tryImport   eval ctx importStem sel info.Args typ
             fun () -> Array2DOps.tryImport       eval ctx sel info.Args typ
             fun () -> ParseOps.tryImport         ctx importStem sel info.Args wArgs
-            fun () -> tryCollectionCall          ctx eval importInfo info typ
+            fun () -> tryLibraryCall             ctx eval importInfo info typ
             // ── List combinators ────────────────────────────────────────────────────
             fun () -> tryListFoldInline           eval ctx sel info.Args
             fun () -> tryListFoldBackInline       eval ctx sel info.Args typ

@@ -5825,3 +5825,25 @@ let testMapSetEqRecCompare () : int =
     compare a { a with Items = Map.ofList [ "a", 2 ] }
 let testMapSetEqSetOfSets () : int = Set.ofList [ Set.ofList [ 1; 2 ]; Set.ofList [ 2; 1 ]; Set.ofList [ 3 ] ] |> Set.count
 let testMapSetEqDistinctMaps () : int = [ Map.ofList [ "a", 1 ]; Map.ofList [ "a", 1 ]; Map.ofList [ "b", 1 ] ] |> List.distinct |> List.length
+
+// The functions of `List` and `Array` that have no inline form (`List.mapi2`, `zip3`, `foldBack2`, `transpose`, `allPairs`, `except`, `mapFold`, `scanBack`, `compareWith`; `Array.allPairs`,
+// `compareWith`, `foldBack2`, `mapFold`, `mapFoldBack`, `scanBack`) are the base library's (Collections/List.fs, Array.fs, Seq2.fs), called as any generic function; each result is what .NET gives.
+let testLibFnMapi2 () : int = List.mapi2 (fun i a b -> i * 100 + a * 10 + b) [ 1; 2 ] [ 3; 4 ] |> List.sum
+let testLibFnZip3 () : int = List.zip3 [ 1; 2 ] [ "a"; "bb" ] [ 3.0; 4.0 ] |> List.sumBy (fun (a, b, c) -> a + b.Length + int c)
+let testLibFnFoldBack2 () : int = List.foldBack2 (fun a b acc -> acc * 10 + a + b) [ 1; 2; 3 ] [ 10; 20; 30 ] 0
+let testLibFnTranspose () : int = List.transpose [ [ 1; 2; 3 ]; [ 4; 5; 6 ] ] |> List.mapi (fun i row -> (i + 1) * List.sum row) |> List.sum
+let testLibFnTransposeEmpty () : int = List.transpose ([] : int list list) |> List.length
+let testLibFnAllPairs () : int = List.allPairs [ 1; 2 ] [ "a"; "bb"; "c" ] |> List.mapi (fun i (a, b) -> (i + 1) * (a + b.Length)) |> List.sum
+let testLibFnExcept () : int = List.except [ 2; 4 ] [ 1; 2; 3; 3; 4; 5; 1 ] |> List.fold (fun acc x -> acc * 10 + x) 0
+let testLibFnExceptStrings () : int = List.except [ "b" ] [ "a"; "b"; "c"; "a" ] |> List.length
+let testLibFnMapFold () : int = let ys, s = List.mapFold (fun acc x -> x * 2, acc + x) 100 [ 1; 2; 3 ] in List.sum ys * 1000 + s
+let testLibFnScanBack () : int = List.scanBack (fun x acc -> x + acc * 2) [ 1; 2; 3 ] 0 |> List.fold (fun acc x -> acc * 10 + x) 0
+let testLibFnCompareWith () : int = List.compareWith (fun a b -> compare a b) [ 1; 2; 3 ] [ 1; 2; 4 ]
+let testLibFnCompareWithShort () : int = List.compareWith (fun a b -> compare a b) [ 1; 2 ] [ 1; 2; 4 ]
+let testLibFnCompareWithEqual () : int = List.compareWith (fun a b -> compare a b) [ 1; 2 ] [ 1; 2 ]
+let testLibFnAAllPairs () : int = Array.allPairs [| 1; 2 |] [| 10; 20; 30 |] |> Array.mapi (fun i (a, b) -> (i + 1) * (a + b)) |> Array.sum
+let testLibFnACompareWith () : int = Array.compareWith (fun a b -> compare a b) [| 1; 5 |] [| 1; 2; 3 |]
+let testLibFnAFoldBack2 () : int = Array.foldBack2 (fun a b acc -> acc * 10 + a + b) [| 1; 2; 3 |] [| 10; 20; 30 |] 0
+let testLibFnAMapFold () : int = let ys, s = Array.mapFold (fun acc x -> x * 2, acc + x) 100 [| 1; 2; 3 |] in Array.sum ys * 1000 + s
+let testLibFnAMapFoldBack () : int = let ys, s = Array.mapFoldBack (fun x acc -> x * 2 + acc, acc + x) [| 1; 2; 3 |] 100 in Array.sum ys * 1000 + s
+let testLibFnAScanBack () : int = Array.scanBack (fun x acc -> x + acc * 2) [| 1; 2; 3 |] 0 |> Array.fold (fun acc x -> acc * 10 + x) 0

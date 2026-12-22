@@ -1,7 +1,7 @@
 /// WasmGC dispatch for Math operations.
 /// dispatchMathCall — routes standard math selectors (abs, min, max, round, …)
 ///                    to the appropriate WasmGC instructions or software helpers.
-/// (The calls of `Map` and `Set` are the base library's functions, instantiated like any generic function: `tryCollectionCall` in TransformDispatch.fs.)
+/// (The calls of `Map` and `Set` are the base library's functions, instantiated like any generic function: `tryLibraryCall` in TransformDispatch.fs.)
 module WasmGc.Transforms.MathMap
 
 open Fable
