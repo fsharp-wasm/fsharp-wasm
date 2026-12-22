@@ -5686,3 +5686,10 @@ let testTwinExceptions () =
         | _ -> 3
 
     caught false * 10 + caught true
+
+/// `BitOperations` of 64 bit numbers: `i64.popcnt`, `i64.ctz` and `i64.clz`, not the 32 bit instructions
+let testBitCounts64 () =
+    let ones = System.Numerics.BitOperations.PopCount 0xFFFFFFFFFFUL
+    let trailing = System.Numerics.BitOperations.TrailingZeroCount(1L <<< 40)
+    let leading = System.Numerics.BitOperations.LeadingZeroCount 1UL
+    ones * 10000 + trailing * 100 + leading
