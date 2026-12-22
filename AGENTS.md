@@ -109,10 +109,11 @@ until then, write down what a change needs the next reader to know, next to the 
 
 ## 12. fsharp-zero
 
-Since 2026-12-22 (before that: written down as far future). **fsharp-zero** is our own F#-compatible compiler without C#, with WebAssembly GC and native ahead-of-time output. It starts from the `develop`
-branch of the `fsharp` fork; the goal, the measured state and the plan are in its `docs/zero.md`. Until a step of that plan passes the suites this repository passes today, the current path (the `fsharp` fork,
-the `Fable` fork, this backend) stays as it is. The forks keep their fork policy (small changes, mergeable with upstream). Features from Lean (type classes by dictionary passing, stronger do-notation,
-compile-time evaluation, termination checking) and a language of our own stay far future: nothing works towards them.
+Since 2026-12-22. **fsharp-zero** is our own compiler for F# 11 and later, improved and compatible, **without C# and without .NET**: our own libraries, WebAssembly GC as the output (native code is that module
+precompiled), Lean features (dependent types among them), later LLVM bitcode as a further target and an own garbage collector for native code (the maintainer's design is to come). It starts from the `develop`
+branch of the `fsharp` fork and works **beside** the current path (the forks and this backend), which stays as it is until fsharp-zero passes what it passes; `fsharp-wasm` with Fable 6 is an option while the
+compiler is still hosted on .NET, if it gives smaller or faster output. Goal, measured state and plan: its `docs/zero.md`; the Lean features: `docs/lean.md`. A valid F# program keeps its meaning there:
+every feature of our own is opt-in. The forks keep their fork policy (small changes, mergeable with upstream).
 
 ## 13. Respect for what exists, and cleaning up
 
