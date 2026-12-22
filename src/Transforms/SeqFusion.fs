@@ -263,19 +263,21 @@ let rec private fuse (transform: TransformFn) (ctx: Ctx) (yieldTo: Yield) (e: Fa
 /// Stages of `List` / `Array` must be pure (see `isPure`); the consumer's own lambda may do anything.
 /// None = not a fusable shape: the call is compiled the ordinary way.
 let trySeqFusionInline (transform: TransformFn) (ctx: Ctx) (call: Fable.Expr) : WExpr option =
+    // the elements are consed onto a reversed accumulator list, which is turned around (list) or poured back to
+    // front into the array
+    let collect (t: Fable.Type) (producer: Fable.Expr) (finish: ListShape -> WExpr -> WExpr) =
+        tryListTypeInfoFromElemType ctx t
+        |> Option.bind (fun (elemWT, consIdx) ->
+            let s = mkListShape elemWT consIdx
+            let acc = freshName ()
+            let accGet = WExpr.LocalGet(acc, s.BaseTy)
+            fuse transform ctx (fun elem -> WExpr.Assign(acc, s.Cons elem accGet)) producer
+            |> Option.map (fun body -> WExpr.LetMut(acc, s.Nil, WExpr.Sequence [ body; finish s accGet ])))
+    let toList (t: Fable.Type) (producer: Fable.Expr) = collect t producer (fun s rev -> listRevInPlace (LabelGen "fzl") s rev)
     match call with
+    // a range that is a `seq` value (`f (seq { 1 .. 100 })`, the result of a function): Fable gives the range call itself, not a `Seq.delay` of it; a seq is a strict list, so it is the list of the range
+    | RangeCall _ when (seqElemType call.Type).IsSome -> toList (seqElemType call.Type).Value call
     | StreamCall(stem, selector, args) ->
-        // the elements are consed onto a reversed accumulator list, which is turned around (list) or poured back to
-        // front into the array
-        let collect (t: Fable.Type) (producer: Fable.Expr) (finish: ListShape -> WExpr -> WExpr) =
-            tryListTypeInfoFromElemType ctx t
-            |> Option.bind (fun (elemWT, consIdx) ->
-                let s = mkListShape elemWT consIdx
-                let acc = freshName ()
-                let accGet = WExpr.LocalGet(acc, s.BaseTy)
-                fuse transform ctx (fun elem -> WExpr.Assign(acc, s.Cons elem accGet)) producer
-                |> Option.map (fun body -> WExpr.LetMut(acc, s.Nil, WExpr.Sequence [ body; finish s accGet ])))
-        let toList (t: Fable.Type) (producer: Fable.Expr) = collect t producer (fun s rev -> listRevInPlace (LabelGen "fzl") s rev)
         let toArray (t: Fable.Type) (producer: Fable.Expr) =
             collect t producer (fun s rev ->
                 let elemWT = mapTypeKnown ctx t

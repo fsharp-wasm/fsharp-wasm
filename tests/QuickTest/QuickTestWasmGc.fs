@@ -4672,6 +4672,21 @@ let testSeqAsValue () : int =
     let e = Seq.append (seqEvens 4) (Seq.singleton 100) |> Seq.sum                     // 106
     (if a = 30 then 1 else 0) + (if b = 12 then 10 else 0) + (if c = 3 then 100 else 0) + (if d = 17 then 1000 else 0) + (if e = 106 then 10000 else 0)
 
+// A range that is a seq value: `f (seq { 1 .. 100 })` gives the range call itself, not a `Seq.delay` of it, and it compiled only where a consumer read it on the spot ("Unhandled import call 'rangeDouble'", WGC002):
+// as an argument of a function of `seq<int>`, of a generic function, of a function that keeps it, with a step, counting down, of floats, of chars.
+let rangeSumOf (xs: seq<int>) : int = Seq.sum xs
+let rangeLengthOf (xs: seq<'T>) : int = Seq.length xs
+let rangeKeptBy (xs: seq<int>) : int list = Seq.toList xs
+
+let testRangeAsSeqValue () : int =
+    let a = rangeSumOf (seq { 1 .. 100 })                                  // 5050
+    let b = rangeLengthOf (seq { 1 .. 100 })                               // 100
+    let c = rangeSumOf (seq { 10 .. -3 .. 0 })                             // 10 + 7 + 4 + 1 = 22
+    let d = rangeLengthOf (seq { 0.0 .. 0.5 .. 2.0 })                      // 5
+    let e = rangeLengthOf (seq { 'a' .. 'e' })                             // 5
+    let f = rangeKeptBy (seq { 3 .. 5 }) |> List.map (fun x -> x * x) |> List.sum   // 9 + 16 + 25 = 50
+    (if a = 5050 then 1 else 0) + (if b = 100 then 10 else 0) + (if c = 22 then 100 else 0) + (if d = 5 then 1000 else 0) + (if e = 5 then 10000 else 0) + (if f = 50 then 100000 else 0)
+
 // Seq.zip walks two sequences together and ends with the shorter (as .NET's does): lists, arrays, a list with an array, seq values, an empty one
 let testSeqZip () : int =
     let a = Seq.zip [ 1; 2; 3 ] [ 10; 20; 30; 40 ] |> Seq.sumBy (fun (x, y) -> x * y)                       // 140

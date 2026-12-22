@@ -1003,6 +1003,7 @@ check("EndsWith with a suffix that also occurs earlier", 15, exp.testEndsWithRep
 
 console.log("\n─── Seq as a value, and Seq.zip ───\n");
 check("a seq that is a value: the result of a function, an argument, delay, singleton, empty, append", 11111, exp.testSeqAsValue());
+check("a range that is a seq value: an argument of a function of seq<int>, of a generic one, of one that keeps it; with a step, counting down, floats, chars", 111111, exp.testRangeAsSeqValue());
 check("Seq.zip: lists of different lengths, arrays, a list with an array, seq values, an empty one", 111111, exp.testSeqZip());
 
 check("Option.toList / toArray of an int, a string, a closure and a record option, Some and None", 11111111, exp.testOptionToList());
