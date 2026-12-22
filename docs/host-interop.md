@@ -39,6 +39,26 @@ await WebAssembly.instantiateStreaming(fetch(url), imports, { builtins: ["js-str
 `runtime/boot.js` in fsharp-wasm-runtime is a complete example, including `env.consolePrint` for `printfn`
 (the module passes an opaque string and exports `__str_len` / `__str_at` to read it).
 
+## Values of the host, and functions of the host, without glue
+
+A host value that the program cannot look into (an element, a 2D context, an event) is a `JsObj` (`Fable.Core.JsObj`, in the core's `Interop.fs`): the compiler maps it to `externref`, so it lives in a local, a
+record field, an array or a closure, goes to the host and comes back as it is, and `null` is the host's `null`.  There is no table of handles between, so nothing to drop: the host's own garbage collector owns it.
+What is done with it is done by functions the host provides.  Those need no file of JavaScript when the program names them: an import from the module `"global"` is looked up by the loader (the fsharp-wasm-runtime has
+this in `runtime/global.js`, 69 lines, for every API):
+
+| the name of the import | what it is | example |
+|---|---|---|
+| `a.b.c` | the function `c` of the object `a.b`, called with `a.b` as `this` | `[<Import("localStorage.getItem", "global")>]`, `setTimeout`, `Date.now` |
+| `get:a.b`, `set:a.b` | a property of a global object | `get:location.href` |
+| `new:A.B` | `new A.B(...)` | `new:URL` |
+| `.m` | the method `m` of the first argument, a `JsObj`; the rest are its arguments | `[<Import(".fillRect", "global")>] let fillRect (ctx: JsObj) (x: float) …` |
+| `.get:p`, `.set:p` | a property of the first argument | `.set:fillStyle` |
+| any of them with `#suffix` | the same function with another signature (the compiler registers an import by its name) | `.set:fillStyle#obj` for a gradient |
+
+Numbers, booleans and strings cross as they always do (strings as JS strings by the builtins), a function argument as a JS function, so an API that takes numbers, strings, callbacks and objects of the host is declared in
+F#, one line a function, and has no JavaScript.  What stays glue is what a program cannot build: an array of the host, a call with `null` where the API wants an object, and what needs logic (a cookie string, a query parameter).
+Browser.Storage, Browser.Timing, the URL part of Browser.Location and Browser.Canvas are on it (fsharp-wasm-runtime, 2026-12-22).
+
 ## Strings without the builtins: the Exports ABI
 
 The builtins are the default. They need an engine that compiles the module with `{ builtins: ["js-string"] }` — and a precompiled
