@@ -5671,3 +5671,18 @@ let testTryParse () : int =
             if System.Int32.TryParse(s, &n) then sum <- sum + n
         kept = [ 1; 3; -4 ] && sum = 60
     (if ints then 10000 else 0) + (if wide then 1000 else 0) + (if floats then 100 else 0) + (if singles then 10 else 0) + (if inLoop then 1 else 0)
+
+// two exceptions of the same shape are one struct type to WebAssembly GC unless a `rec` group holds both
+exception TwinMissing of string
+exception TwinDenied of string
+
+let testTwinExceptions () =
+    let caught (deny: bool) =
+        try
+            if deny then raise (TwinDenied "b") else raise (TwinMissing "a")
+        with
+        | TwinMissing _ -> 1
+        | TwinDenied _ -> 2
+        | _ -> 3
+
+    caught false * 10 + caught true

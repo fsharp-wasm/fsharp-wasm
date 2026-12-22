@@ -830,6 +830,8 @@ type WasmModule =
         StructTypes: WTypeDeclEntry list
         /// Type section entries — func types: (params, results)
         FuncTypes: (WType list * WType list) list
+        /// The struct types some `ref.test` asks for: twins among them must not be one type
+        TestedTypes: Set<int>
         /// Import entries
         Imports: WImport list
         /// Type-section index for each import (parallel to Imports list)
@@ -1090,6 +1092,7 @@ let emitModule (wmod: WModule) : WasmModule =
     {
         StructTypes = structTypes
         FuncTypes = funcTypes |> Seq.toList
+        TestedTypes = WasmGc.Core.Traverse.testedTypes (wmod.Functions |> Seq.map (fun f -> f.Body))
         Imports = wmod.Imports
         ImportTypeIndices = importTypeIndices
         FuncTypeIndices = funcTypeIndices
