@@ -99,6 +99,16 @@ let private rangeKind (t: Fable.Type) : RangeKind option =
     | Type.Number(NumberKind.Float64, _) -> Some(Real WType.F64)
     | _ -> None
 
+/// A range the loop can walk: both ends are numbers of one kind. An end the backend cannot translate has no such type; the
+/// ordinary call reports it, and taking the range here again from there would never end.
+let private (|LoopRange|_|) (e: Fable.Expr) =
+    match e with
+    | RangeCall(start, step, stop) ->
+        match rangeKind start.Type with
+        | Some kind when rangeKind stop.Type = Some kind -> Some(kind, start, step, stop)
+        | _ -> None
+    | _ -> None
+
 let private i64Const (n: int64) = WExpr.Const(WConst.I64 n)
 let private cmp op a b = WExpr.Compare(op, a, b)
 let private bin64 op a b = WExpr.Binary(op, a, b, WType.I64)
@@ -217,8 +227,7 @@ let rec private fuse (transform: TransformFn) (ctx: Ctx) (yieldTo: Yield) (e: Fa
     | Let(x, value, body) ->
         fuse transform (bound x) yieldTo body |> Option.map (fun wb -> WExpr.Let(x.Name, transform ctx value, wb))
     // the arguments say it is an int32 range; the type of the call itself is a list or a `seq<int>`, whichever the source wrote
-    | RangeCall(start, step, stop) when (rangeKind start.Type).IsSome && rangeKind stop.Type = rangeKind start.Type ->
-        let kind = (rangeKind start.Type).Value
+    | LoopRange(kind, start, step, stop) ->
         Some(range transform ctx yieldTo kind start step stop)
     | src ->
         match src.Type with
@@ -276,7 +285,7 @@ let trySeqFusionInline (transform: TransformFn) (ctx: Ctx) (call: Fable.Expr) : 
     let toList (t: Fable.Type) (producer: Fable.Expr) = collect t producer (fun s rev -> listRevInPlace (LabelGen "fzl") s rev)
     match call with
     // a range that is a `seq` value (`f (seq { 1 .. 100 })`, the result of a function): Fable gives the range call itself, not a `Seq.delay` of it; a seq is a strict list, so it is the list of the range
-    | RangeCall _ when (seqElemType call.Type).IsSome -> toList (seqElemType call.Type).Value call
+    | LoopRange _ when (seqElemType call.Type).IsSome -> toList (seqElemType call.Type).Value call
     | StreamCall(stem, selector, args) ->
         let toArray (t: Fable.Type) (producer: Fable.Expr) =
             collect t producer (fun s rev ->
