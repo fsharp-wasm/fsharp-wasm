@@ -5847,3 +5847,17 @@ let testLibFnAFoldBack2 () : int = Array.foldBack2 (fun a b acc -> acc * 10 + a 
 let testLibFnAMapFold () : int = let ys, s = Array.mapFold (fun acc x -> x * 2, acc + x) 100 [| 1; 2; 3 |] in Array.sum ys * 1000 + s
 let testLibFnAMapFoldBack () : int = let ys, s = Array.mapFoldBack (fun x acc -> x * 2 + acc, acc + x) [| 1; 2; 3 |] 100 in Array.sum ys * 1000 + s
 let testLibFnAScanBack () : int = Array.scanBack (fun x acc -> x + acc * 2) [| 1; 2; 3 |] 0 |> Array.fold (fun acc x -> acc * 10 + x) 0
+
+// the rest of the Set and Map functions the documentation lists (Set.singleton, foldBack, partition, isSuperset, isProperSubset, toArray; Map.tryFindKey, findKey, maxKeyValue)
+let testMapSetMoreSetSingleton () : int = Set.singleton "q" |> Set.count
+let testMapSetMoreSetFoldBack () : int = Set.foldBack (fun x acc -> acc * 10 + x) (Set.ofList [ 1; 2; 3 ]) 0
+let testMapSetMoreSetPartition () : int = let a, b = Set.ofList [ 1; 2; 3; 4; 5 ] |> Set.partition (fun x -> x > 3) in Set.count a * 10 + Set.count b
+let testMapSetMoreSetIsSuperset () : int = (if Set.isSuperset (Set.ofList [ 1; 2; 3 ]) (Set.ofList [ 2 ]) then 1 else 0) + (if Set.isSuperset (Set.ofList [ 1 ]) (Set.ofList [ 2 ]) then 10 else 0)
+let testMapSetMoreSetToArray () : int = Set.ofList [ 3; 1; 2 ] |> Set.toArray |> Array.fold (fun acc x -> acc * 10 + x) 0
+let testMapSetMoreSetIsProperSubset () : int = (if Set.isProperSubset (Set.ofList [ 1 ]) (Set.ofList [ 1; 2 ]) then 1 else 0) + (if Set.isProperSubset (Set.ofList [ 1 ]) (Set.ofList [ 1 ]) then 10 else 0)
+let testMapSetMoreMapTryFindKey () : int = Map.ofList [ "a", 1; "b", 2; "c", 2 ] |> Map.tryFindKey (fun _ v -> v = 2) |> Option.map (fun k -> k.Length + 10) |> Option.defaultValue 0
+let testMapSetMoreMapFindKey () : int = (Map.ofList [ "a", 1; "bb", 2 ] |> Map.findKey (fun _ v -> v = 2)).Length
+let testMapSetMoreMapMaxKeyValue () : int = snd (Map.ofList [ 3, 30; 1, 10; 2, 20 ] |> Map.maxKeyValue)
+let testMapSetMoreMapMinKeyValueKey () : int = fst (Map.ofList [ 3, 30; 1, 10; 2, 20 ] |> Map.minKeyValue)
+let testMapSetMoreSetIsEmptyModule () : int = (if Set.isEmpty (Set.empty<int>) then 1 else 0) + (if Set.isEmpty (Set.ofList [ 1 ]) then 10 else 0)
+let testMapSetMoreSetEmptyAdd () : int = (Set.empty<string> |> Set.add "a" |> Set.add "b" |> Set.add "a").Count

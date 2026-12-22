@@ -1216,6 +1216,19 @@ check("functions of List and Array that the library defines: aMapFold", 12106, e
 check("functions of List and Array that the library defines: aMapFoldBack", 320106, exp.testLibFnAMapFoldBack());
 check("functions of List and Array that the library defines: aScanBack", 17830, exp.testLibFnAScanBack());
 
+check("Map and Set beyond int: setSingleton", 1, exp.testMapSetMoreSetSingleton());
+check("Map and Set beyond int: setFoldBack", 321, exp.testMapSetMoreSetFoldBack());
+check("Map and Set beyond int: setPartition", 23, exp.testMapSetMoreSetPartition());
+check("Map and Set beyond int: setIsSuperset", 1, exp.testMapSetMoreSetIsSuperset());
+check("Map and Set beyond int: setToArray", 123, exp.testMapSetMoreSetToArray());
+check("Map and Set beyond int: setIsProperSubset", 1, exp.testMapSetMoreSetIsProperSubset());
+check("Map and Set beyond int: mapTryFindKey", 11, exp.testMapSetMoreMapTryFindKey());
+check("Map and Set beyond int: mapFindKey", 2, exp.testMapSetMoreMapFindKey());
+check("Map and Set beyond int: mapMaxKeyValue", 30, exp.testMapSetMoreMapMaxKeyValue());
+check("Map and Set beyond int: mapMinKeyValueKey", 1, exp.testMapSetMoreMapMinKeyValueKey());
+check("Map and Set beyond int: setIsEmptyModule", 1, exp.testMapSetMoreSetIsEmptyModule());
+check("Map and Set beyond int: setEmptyAdd", 2, exp.testMapSetMoreSetEmptyAdd());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

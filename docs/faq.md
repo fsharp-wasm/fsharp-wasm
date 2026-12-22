@@ -64,7 +64,6 @@ Well-supported today:
 Not yet supported:
 
 - Interfaces / abstract members
-- Generic `Map<'K,'V>` and `Set<'T>` (only `int` keys)
 - `seq { }` / lazy sequences
 - Async / computation expressions beyond `seq`
 - Typed exception dispatch
