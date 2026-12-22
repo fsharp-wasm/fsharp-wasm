@@ -9,12 +9,16 @@ OUT="$HERE/output"
 
 echo ""
 echo "=== 1/3  Compiling F# → WasmGc ==="
+# a module of an earlier run must not pass for this one's
+rm -rf "$OUT"
+# the module is named after the last file of the build, which here is linked from outside the project
+MODULE="$OUT/Shared/Linked.wasm"
 dotnet run --project "$ROOT/tools/FSharp.Wasm.Cli" -- "$HERE/App" --outDir "$OUT" --noCache
 
 echo ""
 echo "=== 2/3  Validating WASM binary ==="
 if command -v wasm-tools &>/dev/null; then
-    wasm-tools validate "$OUT/Program.wasm" --features gc
+    wasm-tools validate "$MODULE" --features gc
     echo "    ✅ wasm-tools validate passed"
 else
     echo "    ⚠️  wasm-tools not found — skipping validation"
