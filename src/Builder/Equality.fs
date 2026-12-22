@@ -38,6 +38,7 @@ let strEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
 /// Uses registered equality functions for nested struct/DU types.
 let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
     match ty with
+    | WType.Void -> WExpr.Sequence [ a; b; i32Const 1 ]
     | WType.I32 | WType.I64 | WType.F32 | WType.F64 ->
         WExpr.Compare(WCompareOp.Eq, a, b)
     | WType.Ref(idx, _) when idx = StringTypeIdx -> strEquals ctx a b
@@ -361,6 +362,7 @@ let private lexicographic (comparisons: WExpr list) : WExpr =
 let rec compareValues (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
     let i32 n = WExpr.Const(WConst.I32 n)
     match ty with
+    | WType.Void -> WExpr.Sequence [ a; b; i32 0 ]
     | WType.I32 | WType.I64 | WType.F32 | WType.F64 -> numericCompare a b ty
     | WType.Ref(idx, false) when idx = StringTypeIdx ->
         let c = WExpr.LocalGet("$cmp_s", WType.I32)
@@ -486,6 +488,8 @@ let structuralEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
     else
     let ty = exprWType a
     match ty with
+    // `() = ()`: unit has the one value, so the two are equal; they are still evaluated
+    | WType.Void -> WExpr.Sequence [ a; b; i32Const 1 ]
     | WType.Ref(idx, _) when ctx.CollectionTypes.ContainsKey idx -> compareByWType ctx ty a b     // a Set or a Map: by its bindings
     | WType.Ref(idx, nullable) when idx <> StringTypeIdx ->
         getOrAddStructuralEquals ctx idx |> ignore

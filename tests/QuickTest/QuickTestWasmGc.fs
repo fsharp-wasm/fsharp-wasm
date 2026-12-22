@@ -5861,3 +5861,38 @@ let testMapSetMoreMapMaxKeyValue () : int = snd (Map.ofList [ 3, 30; 1, 10; 2, 2
 let testMapSetMoreMapMinKeyValueKey () : int = fst (Map.ofList [ 3, 30; 1, 10; 2, 20 ] |> Map.minKeyValue)
 let testMapSetMoreSetIsEmptyModule () : int = (if Set.isEmpty (Set.empty<int>) then 1 else 0) + (if Set.isEmpty (Set.ofList [ 1 ]) then 10 else 0)
 let testMapSetMoreSetEmptyAdd () : int = (Set.empty<string> |> Set.add "a" |> Set.add "b" |> Set.add "a").Count
+
+// An exception with a payload is caught by its type, and the payload is read (a tuple payload too): this was listed as a gap and is not one (measured 2026-12-22).  `() = ()` and `compare () ()` (the one value of unit).
+exception MsErr of string
+exception MsCoded of int * string
+
+let testExnCatchPayload () : int =
+    try
+        raise (MsErr "boom")
+    with
+    | MsErr m -> m.Length
+
+let testExnCatchTuple () : int =
+    try
+        raise (MsCoded(7, "x"))
+    with
+    | MsCoded(c, s) -> c * 10 + s.Length
+
+let testExnCatchOther () : int =
+    try
+        raise (MsErr "a")
+    with
+    | MsCoded(c, _) -> c
+    | MsErr m -> 100 + m.Length
+
+let testExnCatchFailwith () : int =
+    try
+        failwith "oops"
+    with
+    | MsErr _ -> 1
+    | e -> e.Message.Length
+
+
+let testUnitUnitEq () : int = if () = () then 1 else 0
+let testUnitUnitNe () : int = if () <> () then 1 else 0
+let testUnitUnitCompare () : int = compare () ()

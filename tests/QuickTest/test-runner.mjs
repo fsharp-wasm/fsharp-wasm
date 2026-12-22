@@ -1229,6 +1229,14 @@ check("Map and Set beyond int: mapMinKeyValueKey", 1, exp.testMapSetMoreMapMinKe
 check("Map and Set beyond int: setIsEmptyModule", 1, exp.testMapSetMoreSetIsEmptyModule());
 check("Map and Set beyond int: setEmptyAdd", 2, exp.testMapSetMoreSetEmptyAdd());
 
+check("typed exceptions with a payload, and unit equality: catchPayload", 4, exp.testExnCatchPayload());
+check("typed exceptions with a payload, and unit equality: catchTuple", 71, exp.testExnCatchTuple());
+check("typed exceptions with a payload, and unit equality: catchOther", 101, exp.testExnCatchOther());
+check("typed exceptions with a payload, and unit equality: catchFailwith", 4, exp.testExnCatchFailwith());
+check("typed exceptions with a payload, and unit equality: unitEq", 1, exp.testUnitUnitEq());
+check("typed exceptions with a payload, and unit equality: unitNe", 0, exp.testUnitUnitNe());
+check("typed exceptions with a payload, and unit equality: unitCompare", 0, exp.testUnitUnitCompare());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
