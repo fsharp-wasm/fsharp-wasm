@@ -228,6 +228,10 @@ type Ctx =
         /// `MapHandle` and `SetHandle`, which the program does not mention, so their entities are found here.
         DeclaredTypes: System.Collections.Generic.Dictionary<string, Fable.EntityRef>
 
+        /// The `Set` and `Map` instantiations that were mapped, by the index of their struct: the library's type name and the type arguments as WebAssembly types.  What the structural `=`, `compare`
+        /// and `hash` need to turn such a value into its bindings, where no F# type is at hand (a field of a record, an `'a` that is a Map).
+        CollectionTypes: System.Collections.Generic.Dictionary<int, string * WType list>
+
         /// Host callbacks (function-typed arguments of JS imports): signature key → index into `CallbackTramps`.
         CallbackSigs: System.Collections.Generic.Dictionary<string, int>
         /// Per callback signature: (trampoline function name, number of boxed JS arguments it takes).
@@ -336,6 +340,7 @@ type Ctx =
             AssignedIdents = System.Collections.Generic.HashSet<string>()
             GenericCtors = System.Collections.Generic.Dictionary<string, ICompilerCore * Fable.ClassDecl>()
             DeclaredTypes = System.Collections.Generic.Dictionary<string, Fable.EntityRef>()
+            CollectionTypes = System.Collections.Generic.Dictionary<int, string * WType list>()
             CallbackSigs = System.Collections.Generic.Dictionary<string, int>()
             CallbackTramps = new ResizeArray<string * int>()
             ResizeArrayRegistry = System.Collections.Generic.Dictionary<string, int * int>()
@@ -660,6 +665,10 @@ let registerInterfaceVTable (ctx: Ctx) (ifaceKey: string) (methodSigs: (string *
 let private interfacesInProgress = System.Collections.Generic.HashSet<string>()
 
 /// Type mapping that resolves declared (record/DU) types via the context's type registry.
+/// What turns a Set or a Map (a value of a type in `CollectionTypes`) into the list of its bindings: the dispatch sets it, because it is the one that has the specialiser; the structural
+/// `=`, `compare` and `hash` of the builder (Equality.fs) ask it for the fields of a record and the elements of a tuple that are collections.
+let mutable collectionBindingsHook : Ctx -> WExpr -> WExpr option = fun _ _ -> None
+
 /// The F# `Map<'K,'V>` and `Set<'T>` are, for this target, the base library's `MapHandle<'K,'V>` and `SetHandle<'T>` (FSharp.Wasm.Core/Collections): the name
 /// the library's type is declared by.  Any other name is its own.
 let libraryTypeName (fullName: string) : string =
@@ -680,7 +689,12 @@ let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
         WType.Ref(getOrAddRefCellType ctx innerT, false)
     // `Map<'K,'V>` and `Set<'T>`: the instantiation of the base library's handle, when the project has it
     | Fable.Type.DeclaredType(entRef, genericArgs) when libraryTypeName entRef.FullName <> entRef.FullName && ctx.DeclaredTypes.ContainsKey(libraryTypeName entRef.FullName) ->
-        mapTypeKnown ctx (Fable.Type.DeclaredType(ctx.DeclaredTypes.[libraryTypeName entRef.FullName], genericArgs))
+        let libName = libraryTypeName entRef.FullName
+        let mapped = mapTypeKnown ctx (Fable.Type.DeclaredType(ctx.DeclaredTypes.[libName], genericArgs))
+        match mapped with
+        | WType.Ref(idx, _) when not (ctx.CollectionTypes.ContainsKey idx) -> ctx.CollectionTypes.[idx] <- (libName, genericArgs |> List.map (mapTypeKnown ctx))
+        | _ -> ()
+        mapped
     // KeyValuePair<'K,'V> is a pair, like in Fable (`kv.Key` / `kv.Value` read the items; the constructor makes the tuple)
     | Fable.Type.DeclaredType(entRef, [ k; v ]) when entRef.FullName = "System.Collections.Generic.KeyValuePair`2" ->
         mapTypeKnown ctx (Fable.Type.Tuple([ k; v ], false))

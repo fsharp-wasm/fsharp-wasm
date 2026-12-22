@@ -5789,3 +5789,39 @@ let testMapSetMapTryPick () : int = Map.ofList [ "a", 1; "b", 2 ] |> Map.tryPick
 // `hash` of a list asks for the hash of every list type the module has, and some of them are lists of things this file has too: a `unit option` (a struct with a field of no type)
 // and a `byte[]` (an array of packed i8 elements, bound to a local of that type): the module was invalid, and only a large module has them.
 let testHashOfAListInALargeModule () : int = if hash [ 1; 2 ] = hash [ 1; 2 ] && hash [ 1; 2 ] <> hash [ 2; 1 ] then 1 else 0
+
+// `=`, `compare` and `hash` of a Set or a Map where no F# type says so: a field of a record (also an option of a Map), a tuple, a Map inside a Map, and generic code (`a = b` with `'T` a Map).
+type MsModel = { Items: Map<string, int>; Tags: Set<string>; Pick: Map<string, int> option }
+let msEqGeneric (a: 'T) (b: 'T) : bool = a = b
+let msCmpGeneric (a: 'T) (b: 'T) : int = compare a b
+let msHashGeneric (a: 'T) : int = hash a
+
+let testMapSetEqRecEqual () : int =
+    let a = { Items = Map.ofList [ "a", 1; "b", 2 ]; Tags = Set.ofList [ "x"; "y" ]; Pick = None }
+    let b = { Items = Map.ofList [ "b", 2; "a", 1 ]; Tags = Set.ofList [ "y"; "x" ]; Pick = None }
+    if a = b then 1 else 0
+let testMapSetEqRecDiffers () : int =
+    let a = { Items = Map.ofList [ "a", 1 ]; Tags = Set.ofList [ "x" ]; Pick = None }
+    (if a = { a with Tags = Set.ofList [ "z" ] } then 1 else 0) + (if a = { a with Items = Map.ofList [ "a", 2 ] } then 10 else 0) + (if a <> { a with Items = Map.empty } then 100 else 0)
+let testMapSetEqRecOptional () : int =
+    let a = { Items = Map.empty; Tags = Set.empty; Pick = Some (Map.ofList [ "k", 1; "j", 2 ]) }
+    let b = { Items = Map.empty; Tags = Set.empty; Pick = Some (Map.ofList [ "j", 2; "k", 1 ]) }
+    (if a = b then 1 else 0) + (if a = { b with Pick = None } then 10 else 0)
+let testMapSetEqGenericEqual () : int =
+    (if msEqGeneric (Map.ofList [ "a", 1; "b", 2 ]) (Map.ofList [ "b", 2; "a", 1 ]) then 1 else 0)
+    + (if msEqGeneric (Set.ofList [ 1; 2 ]) (Set.ofList [ 2; 1 ]) then 10 else 0)
+    + (if msEqGeneric (Set.ofList [ 1 ]) (Set.ofList [ 2 ]) then 100 else 0)
+let testMapSetEqTupleEqual () : int = if (Set.ofList [ 1; 2 ], 5) = (Set.ofList [ 2; 1 ], 5) then 1 else 0
+let testMapSetEqNestedEqual () : int = if Map.ofList [ "k", Set.ofList [ 1; 2 ] ] = Map.ofList [ "k", Set.ofList [ 2; 1 ] ] then 1 else 0
+let testMapSetEqListContains () : int = if List.contains (Map.ofList [ "a", 1 ]) [ Map.ofList [ "b", 2 ]; Map.ofList [ "a", 1 ] ] then 1 else 0
+let testMapSetEqGenericCompare () : int = msCmpGeneric (Set.ofList [ 1; 2 ]) (Set.ofList [ 1; 3 ])
+let testMapSetEqGenericHash () : int = if msHashGeneric (Set.ofList [ "a"; "b" ]) = msHashGeneric (Set.ofList [ "b"; "a" ]) then 1 else 0
+let testMapSetEqRecHash () : int =
+    let a = { Items = Map.ofList [ "a", 1; "b", 2 ]; Tags = Set.empty; Pick = None }
+    let b = { Items = Map.ofList [ "b", 2; "a", 1 ]; Tags = Set.empty; Pick = None }
+    if hash a = hash b then 1 else 0
+let testMapSetEqRecCompare () : int =
+    let a = { Items = Map.ofList [ "a", 1 ]; Tags = Set.ofList [ "x" ]; Pick = None }
+    compare a { a with Items = Map.ofList [ "a", 2 ] }
+let testMapSetEqSetOfSets () : int = Set.ofList [ Set.ofList [ 1; 2 ]; Set.ofList [ 2; 1 ]; Set.ofList [ 3 ] ] |> Set.count
+let testMapSetEqDistinctMaps () : int = [ Map.ofList [ "a", 1 ]; Map.ofList [ "a", 1 ]; Map.ofList [ "b", 1 ] ] |> List.distinct |> List.length

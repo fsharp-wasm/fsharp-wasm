@@ -1182,6 +1182,20 @@ check("Map and Set beyond int: mapTryPick", 0, exp.testMapSetMapTryPick());
 
 check("hash of a list in a module that has unit options and byte arrays: valid, equal lists equal, a reordered list differs", 1, exp.testHashOfAListInALargeModule());
 
+check("Set and Map equality, order and hash, in records and in generic code: recEqual", 1, exp.testMapSetEqRecEqual());
+check("Set and Map equality, order and hash, in records and in generic code: recDiffers", 100, exp.testMapSetEqRecDiffers());
+check("Set and Map equality, order and hash, in records and in generic code: recOptional", 1, exp.testMapSetEqRecOptional());
+check("Set and Map equality, order and hash, in records and in generic code: genericEqual", 11, exp.testMapSetEqGenericEqual());
+check("Set and Map equality, order and hash, in records and in generic code: tupleEqual", 1, exp.testMapSetEqTupleEqual());
+check("Set and Map equality, order and hash, in records and in generic code: nestedEqual", 1, exp.testMapSetEqNestedEqual());
+check("Set and Map equality, order and hash, in records and in generic code: listContains", 1, exp.testMapSetEqListContains());
+check("Set and Map equality, order and hash, in records and in generic code: genericCompare", -1, exp.testMapSetEqGenericCompare());
+check("Set and Map equality, order and hash, in records and in generic code: genericHash", 1, exp.testMapSetEqGenericHash());
+check("Set and Map equality, order and hash, in records and in generic code: recHash", 1, exp.testMapSetEqRecHash());
+check("Set and Map equality, order and hash, in records and in generic code: recCompare", -1, exp.testMapSetEqRecCompare());
+check("Set and Map equality, order and hash, in records and in generic code: setOfSets", 2, exp.testMapSetEqSetOfSets());
+check("Set and Map equality, order and hash, in records and in generic code: distinctMaps", 2, exp.testMapSetEqDistinctMaps());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

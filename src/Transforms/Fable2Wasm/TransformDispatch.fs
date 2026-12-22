@@ -128,13 +128,14 @@ let private inferTypeArgs (memberDecl: MemberDecl) (info: CallInfo) (resultFable
 /// Try to specialize a call to a generic function (or a member / constructor of a generic class).
 /// Returns Some(WExpr.Call to the specialized version) or None if not applicable.
 /// None means: fall through to the regular (unspecialized) call handling.
-let trySpecializeCall
+let private specializeCore
     (ctx: Ctx)
     (eval: Ctx -> Expr -> WExpr)
     (funcName: string)
     (declFile: string option)
     (info: CallInfo)
     (resultFableType: Type)
+    (explicit: ((string * WType) list * WExpr list) option)
     : WExpr option =
 
     // 1. Is this function body registered (i.e., defined in-module)?
@@ -172,7 +173,8 @@ let trySpecializeCall
         // 2. The type arguments: stated by the call, or read off its types.
         //    A generic class's constructor takes them from the instance type it returns.
         let stated : (string * WType) list option =
-            if info.GenericArgs.IsEmpty then None
+            if explicit.IsSome then explicit |> Option.map fst     // the caller has the types already (`specializeNamed`)
+            elif info.GenericArgs.IsEmpty then None
             else
                 // 3. The call states them: names in declaration order via the declaring compiler.
                 match memberDecl.MemberRef with
@@ -228,6 +230,9 @@ let trySpecializeCall
         let isOptional (a: Ident) = match a.Type with Type.Option _ -> true | _ -> false
         let omittedOptional (given: int) = memberDecl.Args |> List.skip (min given memberDecl.Args.Length) |> List.forall isOptional
         let wArgs =
+            match explicit with
+            | Some(_, given) -> given
+            | None ->
             let receiver =
                 match info.ThisArg with
                 | Some t when memberDecl.Args.Length = info.Args.Length + 1
@@ -254,7 +259,9 @@ let trySpecializeCall
             if not missing.IsEmpty && missing |> List.forall isOptional then
                 given @ (missing |> List.map (fun a -> WExpr.Const(WConst.Null(mapTypeKnown substCtx a.Type))))
             else given
-        let retTy = mapTypeKnown ctx resultFableType
+        let retTy =
+            if explicit.IsSome then mapResultTypeKnown { ctx with TypeSubst = List.zip paramNames wTypeArgs |> Map.ofList } memberDecl.Body.Type
+            else mapTypeKnown ctx resultFableType
 
         // 6. Already emitted? Just emit a call — body is already in ctx.Functions.
         if ctx.MonoCache.ContainsKey(mangledName) then
@@ -315,6 +322,15 @@ let trySpecializeCall
                     Exported = false }
             ctx.Functions.Add(func |> resolveLocals)
             Some(WExpr.Call(mangledName, wArgs, retTy'))
+
+/// Try to specialize a call to a generic function (or a member / constructor of a generic class): the type arguments are the call's, or read off the types of its arguments.
+let trySpecializeCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (funcName: string) (declFile: string option) (info: CallInfo) (resultFableType: Type) : WExpr option =
+    specializeCore ctx eval funcName declFile info resultFableType None
+
+/// The same for a call whose arguments are compiled already and whose type arguments are known as WebAssembly types (what a Set or a Map of a given instantiation is):
+/// `specializeNamed ctx eval "toList" file [ "K", string; "V", int ] [ map ]`.
+let specializeNamed (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (funcName: string) (declFile: string option) (named: (string * WType) list) (wArgs: WExpr list) : WExpr option =
+    specializeCore ctx eval funcName declFile (CallInfo.Create()) Type.Unit (Some(named, wArgs))
 
 /// `String.Join(sep, xs)` with non-string elements: each element is converted first (`string x`).
 let private stringifyItems (ctx: Ctx) (itemsType: Fable.Type) (items: WExpr) : WExpr =
@@ -432,17 +448,21 @@ let private stringComparisonArg (args: Fable.Expr list) : int option =
         | Fable.Type.Number(_, NumberInfo.IsEnum e) -> e.FullName = "System.StringComparison"
         | _ -> false)
 
-/// The bindings of a `Set` or a `Map` in key order, as a list (the library's `toList`, instantiated for the type of the collection); `None` for any other value.
-/// A seq is a list for this target, and two collections are equal when their bindings are.
-let collectionToList (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (collection: Expr) : WExpr option =
-    match collection.Type with
-    | Type.DeclaredType(e, args) when libraryTypeName e.FullName <> e.FullName ->
-        let declaredIn =
-            match ctx.DeclaredTypes.TryGetValue(libraryTypeName e.FullName) with
-            | true, { Path = SourcePath file } -> Some file
-            | _ -> None
-        let bindings = match args with [ k; v ] -> Type.List(Type.Tuple([ k; v ], false)) | [ t ] -> Type.List t | _ -> Type.Any
-        trySpecializeCall ctx eval "toList" declaredIn (CallInfo.Create(args = [ collection ])) bindings
+/// The bindings of a `Set` or a `Map` in key order, as a list (the library's `toList`, instantiated for the type of the collection); `None` for any other value.  The type is read off
+/// the WebAssembly type of `collection` (`CollectionTypes`, which `mapTypeKnown` fills), so this works where the F# type is a type parameter (`Expect.equal a b` of two Maps) and where the
+/// collection is a field of a record that is compared.  A seq is a list for this target, and two collections are equal when their bindings are.
+let collectionBindings (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (collection: WExpr) : WExpr option =
+    match exprWType collection with
+    | WType.Ref(idx, _) ->
+        match ctx.CollectionTypes.TryGetValue idx with
+        | true, (libName, args) ->
+            let declaredIn =
+                match ctx.DeclaredTypes.TryGetValue libName with
+                | true, { Path = SourcePath file } -> Some file
+                | _ -> None
+            let names = if libName = libraryTypeName "Microsoft.FSharp.Collections.FSharpMap" then [ "K"; "V" ] else [ "T" ]
+            specializeNamed ctx eval "toList" declaredIn (List.zip names args) [ collection ]
+        | _ -> None
     | _ -> None
 
 /// `Map.*`, `Set.*` and the members of `Map<_,_>` and `Set<_>` (`m.Count`, `s.Contains x`): the base library's functions of FSharp.Wasm.Core/Collections, instantiated for the key and value types of the
@@ -529,9 +549,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // `=`, `compare` and `hash` of a Set or a Map are those of their bindings in key order: the tree has a shape of its own, which two equal collections need not share
     let wArgs =
         match sel with
-        | "equals" | "op_Equality" | "equalArrays" | "equalsWith" | "compare" | "compareArrays" | "numberHash" | "safeHash" | "structuralHash" | "arrayHash" | "fastStructuralHash"
-            when info.Args.Length = wArgs.Length ->
-            List.map2 (fun (a: Expr) w -> collectionToList ctx eval a |> Option.defaultValue w) info.Args wArgs
+        | "equals" | "op_Equality" | "equalArrays" | "equalsWith" | "compare" | "compareArrays" | "numberHash" | "safeHash" | "structuralHash" | "arrayHash" | "fastStructuralHash" ->
+            wArgs |> List.map (fun w -> collectionBindings ctx eval w |> Option.defaultValue w)
         | _ -> wArgs
     match sel, wArgs, ty with
     // ── Structural equality: Fable compiles record/DU/tuple `=` as Util.equals/equalArrays ──
@@ -1267,8 +1286,9 @@ let private transformCallCore
             | _ -> indirectCall ctx eval callee info wArgs ty
         // ── `a.Equals b` of two Sets or two Maps (what `=` is for them): their bindings are equal ───────────────
         | Fable.Expr.Get(a, GetKind.FieldGet fi, _, _)
-            when fi.Name = "Equals" && info.Args.Length = 1 && (collectionToList ctx eval a).IsSome ->
-            match collectionToList ctx eval a, collectionToList ctx eval info.Args.Head with
+            when fi.Name = "Equals" && info.Args.Length = 1
+                 && (match a.Type with Type.DeclaredType(e, _) -> libraryTypeName e.FullName <> e.FullName | _ -> false) ->
+            match collectionBindings ctx eval (eval ctx a), collectionBindings ctx eval (eval ctx info.Args.Head) with
             | Some left, Some right -> structuralEquals ctx left right
             | _ -> indirectCall ctx eval callee info wArgs ty
         // ── StringBuilder.ToString() ─────────────────────────────────────────────

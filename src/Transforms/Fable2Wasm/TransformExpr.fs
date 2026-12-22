@@ -879,7 +879,7 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
             | None -> w
         // `s :> seq<_>` of a `Set` or a `Map`: the list of its bindings; a seq is a list here
         | Fable.Type.DeclaredType(e, _), target when isSeqType target && libraryTypeName e.FullName <> e.FullName ->
-            collectionToList ctx transformExpr innerExpr |> Option.defaultValue w
+            collectionBindings ctx transformExpr w |> Option.defaultValue w
         | _, target when isSeqType target -> w
         | _ -> buildTypeCast ctx w targetTy
 

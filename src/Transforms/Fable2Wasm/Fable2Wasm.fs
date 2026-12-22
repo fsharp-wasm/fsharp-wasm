@@ -538,6 +538,8 @@ let processFileIntoCtx (ctx: Ctx) (com: ICompilerCore) (file: Fable.File) (isLas
             let taken (name: string) = baseCtx.KnownFuncs.ContainsKey name || baseCtx.MutableGlobals.ContainsKey name
             { baseCtx with FuncNameAlias = collectMembers taken Map.empty file.Declarations }
     preScanGenerics ctx file.Declarations
+    // the builder of the structural `=`, `compare` and `hash` asks the dispatch for the bindings of a Set or a Map it meets as a field or an element
+    collectionBindingsHook <- fun c w -> TransformDispatch.collectionBindings c transformExpr w
     for decl in file.Declarations do
         for name in FableNormalize.assignedIdents decl do
             ctx.AssignedIdents.Add name |> ignore

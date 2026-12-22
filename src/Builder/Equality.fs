@@ -41,6 +41,13 @@ let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
     | WType.I32 | WType.I64 | WType.F32 | WType.F64 ->
         WExpr.Compare(WCompareOp.Eq, a, b)
     | WType.Ref(idx, _) when idx = StringTypeIdx -> strEquals ctx a b
+    // a Set or a Map is equal to another by its bindings: the shape of its tree depends on the order it was built in, and its comparison is a closure
+    | WType.Ref(idx, false) when ctx.CollectionTypes.ContainsKey idx ->
+        match collectionBindingsHook ctx a, collectionBindingsHook ctx b with
+        | Some la, Some lb ->
+            let lt, na, nb = exprWType la, $"$col_a{idx}", $"$col_b{idx}"
+            WExpr.Let(na, la, WExpr.Let(nb, lb, compareByWType ctx lt (WExpr.LocalGet(na, lt)) (WExpr.LocalGet(nb, lt))))
+        | _ -> WExpr.Compare(WCompareOp.RefEq, a, b)
     | WType.Ref(idx, false) ->
         // Non-nullable ref: look up or generate structural equality (records, unions, tuples, arrays)
         match getOrAddStructuralEquals ctx idx with
@@ -57,7 +64,9 @@ let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
             (wasmIf (or_ nullA nullB)
                 (i32Const 0)
                 // both non-null: cast to non-nullable and compare
-                (match getOrAddStructuralEquals ctx idx with
+                (match (if ctx.CollectionTypes.ContainsKey idx then None else getOrAddStructuralEquals ctx idx) with
+                 | None when ctx.CollectionTypes.ContainsKey idx ->
+                     compareByWType ctx (WType.Ref(idx, false)) (WExpr.Cast(a, WType.Ref(idx, false))) (WExpr.Cast(b, WType.Ref(idx, false)))
                  | Some funcName ->
                      let aFixed = WExpr.Cast(a, WType.Ref(idx, false))
                      let bFixed = WExpr.Cast(b, WType.Ref(idx, false))
@@ -358,6 +367,13 @@ let rec compareValues (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
         WExpr.Let("$cmp_s", WExpr.Call("$strCompare", [ a; b ], WType.I32),
             WExpr.If(WExpr.Compare(WCompareOp.LtS, c, i32 0), i32 -1,
                 WExpr.If(WExpr.Compare(WCompareOp.GtS, c, i32 0), i32 1, i32 0, WType.I32), WType.I32))
+    // a Set or a Map is ordered by its bindings (see compareByWType)
+    | WType.Ref(idx, false) when ctx.CollectionTypes.ContainsKey idx ->
+        match collectionBindingsHook ctx a, collectionBindingsHook ctx b with
+        | Some la, Some lb ->
+            let lt, na, nb = exprWType la, $"$col_a{idx}", $"$col_b{idx}"
+            WExpr.Let(na, la, WExpr.Let(nb, lb, compareValues ctx lt (WExpr.LocalGet(na, lt)) (WExpr.LocalGet(nb, lt))))
+        | _ -> i32 0
     | WType.Ref(idx, false) ->
         match getOrAddStructuralCompare ctx idx with
         | Some funcName -> WExpr.Call(funcName, [ a; b ], WType.I32)
@@ -470,6 +486,7 @@ let structuralEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
     else
     let ty = exprWType a
     match ty with
+    | WType.Ref(idx, _) when ctx.CollectionTypes.ContainsKey idx -> compareByWType ctx ty a b     // a Set or a Map: by its bindings
     | WType.Ref(idx, nullable) when idx <> StringTypeIdx ->
         getOrAddStructuralEquals ctx idx |> ignore
         ctx.UseHelper "$strEq" |> ignore                      // fields may be strings
@@ -573,6 +590,11 @@ and hashValue (ctx: Ctx) (ty: WType) (x: WExpr) : WExpr =
             WExpr.If(WExpr.Compare(WCompareOp.Eq, local "$h_f" ty, zero), i32Const 0,
                 (if is32 then bits else hashValue ctx WType.I64 bits), WType.I32))
     | WType.Ref(idx, false) when idx = StringTypeIdx -> WExpr.Call(ctx.UseHelper "$strHash", [ x ], WType.I32)
+    // a Set or a Map hashes by its bindings, which is what makes equal ones hash alike
+    | WType.Ref(idx, false) when ctx.CollectionTypes.ContainsKey idx ->
+        match collectionBindingsHook ctx x with
+        | Some lx -> hashValue ctx (exprWType lx) lx
+        | None -> WExpr.Let("$h_d", x, i32Const 0)
     | WType.Ref(idx, false) ->
         match getOrAddStructuralHash ctx idx with
         | Some fn -> WExpr.Call(fn, [ x ], WType.I32)
