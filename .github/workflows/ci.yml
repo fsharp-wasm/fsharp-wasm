@@ -157,6 +157,12 @@ jobs:
           FSHARP_COMPILER: ${{ steps.fsc.outputs.fsc }}
         run: bash tests/BackendHarness/run.sh
 
+      - name: Diagnostics (what cannot be compiled is reported, not crashed on)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          FSHARP_COMPILER: ${{ steps.fsc.outputs.fsc }}
+        run: bash tests/Diagnostics/run.sh
+
       # Same F# functions as .NET (Release) and as wasm on node: results must be identical (the checksum), the times
       # are printed to the job summary.  Timing is informational — shared runners are too noisy to gate on.
       - name: Benchmarks (.NET vs wasm)

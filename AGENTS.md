@@ -33,7 +33,7 @@ The compiler is the flagship, and the tooling around it (libraries, runtime, IDE
   for several, QuickTestProjects for a program that references projects (the names of the functions of a referenced file), the Dogfood suites for what only a real program shows (see 3).
 - **The F# compiler itself (`fsharp/`) is not changed on our own.** Look first in our compiler and its libraries; if the fault is in the F# compiler, bring the minimal program and the proposed
   change to the maintainer and agree on it before touching the fork (the fork policy of its `AGENTS.md` then applies).
-- Then `docs/STATUS.md` moves the item from the known gaps to the dated closed list, and the whole suite runs (`bash tests/run-all.sh`, 20 suites, about 25 minutes) before the push.
+- Then `docs/STATUS.md` moves the item from the known gaps to the dated closed list, and the whole suite runs (`bash tests/run-all.sh`, 21 suites, about 25 minutes) before the push.
 - **Never change a test to make it pass if it passes on .NET.** The compiler or the runtime library is what is wrong.
 
 How a compiler fault is found: a minimal program outside the repository, compiled with the CLI (`dotnet tools/FSharp.Wasm.Cli/bin/Debug/net10.0/fsharp-wasm.dll <dir> --outDir out
@@ -109,10 +109,11 @@ until then, write down what a change needs the next reader to know, next to the 
 
 ## 12. fsharp-zero
 
-Since 2026-12-22 (before that: written down as far future). **fsharp-zero** is our own F#-compatible compiler without C#, with WebAssembly GC and native ahead-of-time output. It starts from the `develop`
-branch of the `fsharp` fork; the goal, the measured state and the plan are in its `docs/zero.md`. Until a step of that plan passes the suites this repository passes today, the current path (the `fsharp` fork,
-the `Fable` fork, this backend) stays as it is. The forks keep their fork policy (small changes, mergeable with upstream). Features from Lean (type classes by dictionary passing, stronger do-notation,
-compile-time evaluation, termination checking) and a language of our own stay far future: nothing works towards them.
+Since 2026-12-22. **fsharp-zero** is our own compiler for F# 11 and later, improved and compatible, **without C# and without .NET**: our own libraries, WebAssembly GC as the output (native code is that module
+precompiled), Lean features (dependent types among them), later LLVM bitcode as a further target and an own garbage collector for native code (the maintainer's design is to come). It starts from the `develop`
+branch of the `fsharp` fork and works **beside** the current path (the forks and this backend), which stays as it is until fsharp-zero passes what it passes; `fsharp-wasm` with Fable 6 is an option while the
+compiler is still hosted on .NET, if it gives smaller or faster output. Goal, measured state and plan: its `docs/zero.md`; the Lean features: `docs/lean.md`. A valid F# program keeps its meaning there:
+every feature of our own is opt-in. The forks keep their fork policy (small changes, mergeable with upstream).
 
 ## 13. Respect for what exists, and cleaning up
 

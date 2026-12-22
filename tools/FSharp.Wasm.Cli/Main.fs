@@ -135,6 +135,7 @@ module private Util =
                         {|
                             File = fileName
                             Exception = e
+                            Logs = com.Logs
                         |}
         }
 
@@ -345,6 +346,8 @@ type FableCompileResult =
         {|
             File: string
             Exception: exn
+            // what was reported before the compilation gave up: it usually names the cause
+            Logs: LogEntry[]
         |}
      >
 
@@ -1076,7 +1079,7 @@ let private compilationCycle (state: State) (changes: ISet<string>) =
 
                                 LogEntry.MakeError(msg, fileName = e.File, tag = "EXCEPTION")
 
-                        Array.append logs [| log |], deps
+                        Array.concat [ logs; e.Logs; [| log |] ], deps
                 )
 
             let state =

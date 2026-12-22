@@ -27,6 +27,7 @@ SUITES=(
   "wasm|tests/Wasm/run-tests.sh"
   "bclbootstrap|tests/BclBootstrap/run.sh"
   "backendharness|tests/BackendHarness/run.sh"
+  "diagnostics|tests/Diagnostics/run.sh"
   "component-embed|examples/component-embed/run.sh"
   "component-linking|examples/component-linking/run.sh"
   "wasmecto|bash ${FSHARP_WASMECTO_DIR:-../fsharp-wasmecto}/run-tests.sh"
