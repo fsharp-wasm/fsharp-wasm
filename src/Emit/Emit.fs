@@ -4,7 +4,6 @@
 module WasmGc.Emit.Emit
 
 open WasmGc.Core.AST
-open WasmGc.Runtime.Types
 
 // ─────────────────────────────────────────────────────────────────
 // Emitter Context — tracks index assignments
