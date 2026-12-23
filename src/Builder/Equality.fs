@@ -34,6 +34,11 @@ let strEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
                     (i32Const 0)
                     (strEq (WExpr.Cast(la, nonNull)) (WExpr.Cast(lb, nonNull))))))
 
+/// Two objects of the host (externrefs) are equal when they are the same object, which only the host can tell: `Object.is`, imported from the module "global" like any
+/// function a program names itself (runtime/global.js).  A hash of one is the same for all of them, which is correct and only slow.
+let private hostSame (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
+    WExpr.Call(ctx.RegisterExternFunc("global", "Object.is", [ WType.Externref; WType.Externref ], WType.I32), [ a; b ], WType.I32)
+
 /// Return a WExpr (result: i32) that compares two WExprs of the given WType.
 /// Uses registered equality functions for nested struct/DU types.
 let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
@@ -76,6 +81,8 @@ let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
                      let bFixed = WExpr.Cast(b, WType.Ref(idx, false))
                      WExpr.Call(funcName, [aFixed; bFixed], WType.I32)
                  | None -> WExpr.Compare(WCompareOp.RefEq, a, b)))
+    // an object of the host (a `JsObj`, an externref) is not an `eq` type, so `ref.eq` does not validate on it: the host says whether two are the same object
+    | WType.Externref -> hostSame ctx a b
     | _ -> WExpr.Compare(WCompareOp.RefEq, a, b)
 
 /// Generate an equality function for a record struct type.
@@ -510,6 +517,7 @@ let structuralEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
     // strings compare by content (generic code reaches `=` with a string only once instantiated)
     | WType.Ref(idx, _) when idx = StringTypeIdx -> strEquals ctx a b
     | WType.EqRef -> WExpr.Compare(WCompareOp.RefEq, a, b)
+    | WType.Externref -> hostSame ctx a b
     | _ -> WExpr.Compare(WCompareOp.Eq, a, b)
 
 // ─────────────────────────────────────────────────────────────────
