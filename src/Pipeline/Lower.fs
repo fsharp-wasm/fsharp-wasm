@@ -17,7 +17,6 @@ module WasmGc.Pipeline.Lower
 
 open WasmGc.Core.AST
 open WasmGc.Core.Traverse
-open WasmGc.Runtime.Types
 
 // ─────────────────────────────────────────────────────────────────
 // Fresh name generation
