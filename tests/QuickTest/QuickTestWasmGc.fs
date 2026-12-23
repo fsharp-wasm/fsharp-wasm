@@ -5896,3 +5896,16 @@ let testExnCatchFailwith () : int =
 let testUnitUnitEq () : int = if () = () then 1 else 0
 let testUnitUnitNe () : int = if () <> () then 1 else 0
 let testUnitUnitCompare () : int = compare () ()
+
+// `string` of a list ("[1; 2; 3]", each element as `string` gives it: strings, bools, chars, floats, the cases of a union), as .NET prints it
+type MsColor = MsRed | MsGreen | MsBlue
+
+let testStringOfListInts () : int = (string [ 1; 2; 3 ]).Length
+let testStringOfListEmpty () : int = (string ([] : int list)).Length
+let testStringOfListStrings () : int = (string [ "ab"; "c" ]).Length
+let testStringOfListBools () : int = (string [ true; false ]).Length
+let testStringOfListChars () : int = (string [ 'a'; 'b' ]).Length
+let testStringOfListFloats () : int = (string [ 1.5; 2.0 ]).Length
+let testStringOfListUnions () : int = (string [ MsRed; MsBlue ]).Length
+let testStringOfListInterp () : int = (sprintf "<%s>" (string [ 10; 200 ])).Length
+let testStringOfListConcat () : int = ("xs: " + string [ 1 ]).Length

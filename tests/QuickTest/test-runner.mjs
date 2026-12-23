@@ -1237,6 +1237,16 @@ check("typed exceptions with a payload, and unit equality: unitEq", 1, exp.testU
 check("typed exceptions with a payload, and unit equality: unitNe", 0, exp.testUnitUnitNe());
 check("typed exceptions with a payload, and unit equality: unitCompare", 0, exp.testUnitUnitCompare());
 
+check("string of a list: strInts", 9, exp.testStringOfListInts());
+check("string of a list: strEmpty", 2, exp.testStringOfListEmpty());
+check("string of a list: strStrings", 7, exp.testStringOfListStrings());
+check("string of a list: strBools", 13, exp.testStringOfListBools());
+check("string of a list: strChars", 6, exp.testStringOfListChars());
+check("string of a list: strFloats", 8, exp.testStringOfListFloats());
+check("string of a list: strUnions", 15, exp.testStringOfListUnions());
+check("string of a list: strInterp", 11, exp.testStringOfListInterp());
+check("string of a list: strConcat", 7, exp.testStringOfListConcat());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

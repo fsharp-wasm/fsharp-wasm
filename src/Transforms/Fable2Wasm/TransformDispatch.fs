@@ -559,6 +559,12 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             wArgs |> List.map (fun w -> collectionBindings ctx eval w |> Option.defaultValue w)
         | _ -> wArgs
     match sel, wArgs, ty with
+    // ── `string` of a list (or an array, which Fable hands the same call): "[1; 2; 3]", each element as `string` gives it ──
+    | "seqToString", [ items ], WType.Ref(si, _) when si = StringTypeIdx && not info.Args.IsEmpty ->
+        let strRef = WType.Ref(StringTypeIdx, false)
+        let lit (text: string) = WExpr.ArrayNewFixed(StringTypeIdx, text |> Seq.map (fun c -> WExpr.Const(WConst.I32(int c))) |> Seq.toList, strRef)
+        let concat a b = WExpr.Call(ctx.UseHelper "$strConcat", [ a; b ], strRef)
+        concat (concat (lit "[") (strJoin ctx (lit "; ") (stringifyItems ctx (List.last info.Args).Type items))) (lit "]")
     // ── Structural equality: Fable compiles record/DU/tuple `=` as Util.equals/equalArrays ──
     // `a = b` of two objects of a class: the same object (a record, a union or a tuple is compared by its content)
     | ("equals" | "op_Equality" | "equalArrays"), [a; b], WType.I32
