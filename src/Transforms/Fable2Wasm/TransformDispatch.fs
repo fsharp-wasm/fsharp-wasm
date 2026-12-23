@@ -637,8 +637,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | "atan2", [y; x], _ -> WExpr.Call(ctx.UseHelper("$mathAtan2"), [y; x], WType.F64)
     
     // BitOperations: LeadingZeroCount → Math.clz32 (intercepted here); TrailingZeroCount/PopCount come as LibCall
-    | "trailingZeroCount", [arg], _ -> WExpr.Unary(WUnaryOp.Ctz,    arg, WType.I32)
-    | "popCount",          [arg], _ -> WExpr.Unary(WUnaryOp.Popcnt, arg, WType.I32)
+    | "trailingZeroCount", [arg], _ -> bitCount WUnaryOp.Ctz arg
+    | "popCount",          [arg], _ -> bitCount WUnaryOp.Popcnt arg
     
     // BitConverter reinterpret-cast helpers (no memory access, pure bit rewriting)
     | "int32BitsToSingle",  [arg], _ -> WExpr.Unary(WUnaryOp.ReinterpretI32ToF32, arg, WType.F32)
@@ -1415,7 +1415,7 @@ let private transformCallCore
             List.head wArgs
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "clz32" ->
-            WExpr.Unary(WUnaryOp.Clz, List.head wArgs, WType.I32)
+            bitCount WUnaryOp.Clz (List.head wArgs)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _) ->
             dispatchMathCall fi.Name wArgs ty (info.Args |> List.exists (fun a -> WasmGc.Util.FableQuery.isUnsignedInt a.Type))
         // Double.IsNaN is `Number.isNaN` in Fable's output
