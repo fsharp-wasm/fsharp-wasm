@@ -177,3 +177,24 @@ let testJsObjCallback () : int =
     let mutable total = 0.0
     eachThing 3 (fun o -> total <- total + thingNum o "n")
     int total   // 0 + 1 + 2 = 3
+
+/// The `null` of the language, for a value of the host: in a local, as a field of a union (`Element.nil` of the runtime), passed to the host, and read back from it.
+type JsBox = JsBox of JsObj
+let testJsObjNullLiteral () : int =
+    let nothing : JsObj = null
+    let boxed = JsBox null
+    (if isNull nothing then 1 else 0)
+    + (if (match boxed with JsBox o -> isNull o) then 10 else 0)
+    + (if sameThing nothing (thingNone ()) then 100 else 0)
+    + (if isNull (thingNone ()) then 1000 else 0)
+
+/// A value that holds an object of the host is equal to another by the object: the same one, not another with the same fields (structural equality of a union and a record over a `JsObj`).
+type JsCase = JsCase of JsObj
+let testJsObjEquality () : int =
+    let a, b = makeThing 1.0, makeThing 1.0
+    let h1, h2, h3 = { Name = "n"; Thing = a }, { Name = "n"; Thing = a }, { Name = "n"; Thing = b }
+    (if h1 = h2 then 1 else 0)
+    + (if h1 <> h3 then 10 else 0)
+    + (if JsCase a = JsCase a && JsCase a <> JsCase b then 100 else 0)
+    + (if hash h1 = hash h2 then 1000 else 0)
+    + (if List.contains (JsCase a) [ JsCase b; JsCase a ] then 10000 else 0)

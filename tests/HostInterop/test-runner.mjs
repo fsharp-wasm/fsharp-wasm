@@ -61,6 +61,8 @@ check("linear memory (wasm:memory): the module's stores are the host's reads and
 check("callbacks with six and with eight arguments", 6911, exp.testWideCallbacks());
 check("an object of the host (JsObj): in a local, a record and an array, handed back, read and written; the host's null is null", 11111, exp.testJsObj());
 check("a callback that receives an object of the host", 3, exp.testJsObjCallback());
+check("the null of the language is the host's null for a value of the host: a local, a union field, passed to the host and read back", 1111, exp.testJsObjNullLiteral());
+check("a record or a union over an object of the host is equal by the object (Object.is): the same one, not another with the same fields; hash and List.contains too", 11111, exp.testJsObjEquality());
 
 // callbacks the host fires later, with strings and mixed arguments
 exp.testRegister();

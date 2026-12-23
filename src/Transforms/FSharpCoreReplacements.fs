@@ -28,8 +28,8 @@ open WasmGc.Builder.Operators
 /// Returns: null (refs), 0 (i32), 0L (i64), 0.0 (f64), or Nop (unknown types).
 let tryHandleDefaultOf (ctx: Ctx) (wArgs: WExpr list) (ty: WType) : WExpr option =
     match ty with
-    | WType.Ref(_, _) ->
-        // Reference type: null value
+    | WType.Ref(_, _) | WType.Externref | WType.AnyRef | WType.EqRef ->
+        // Reference type: null value (a `JsObj` is an externref: its `null` is the host's)
         Some (WExpr.Const(WConst.Null ty))
     | WType.I32 ->
         Some (i32Zero)

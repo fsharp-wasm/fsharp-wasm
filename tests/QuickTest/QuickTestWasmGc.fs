@@ -5926,6 +5926,42 @@ let testFailwithInANonNullBranch () : int =
     let caught = try (wantOkOf (Error [ "bad" ]) "y" : MsBox).N with MsFail m -> m.Length
     ok.N + caught
 
+// Types that override Equals, GetHashCode and ToString (a class, a record with [<CustomEquality>]): they compile with one, two or three of them (the vtable of System.Object has its three slots,
+// the others default), and `=`, `hash`, `string`, a Dictionary key, a HashSet, `List.contains` and `List.distinct` use the override.  Each result is what .NET gives.
+type EqPt(x: int, y: int) =
+    member _.X = x
+    member _.Y = y
+    override p.Equals(o: obj) = match o with :? EqPt as q -> q.X = p.X && q.Y = p.Y | _ -> false
+    override p.GetHashCode() = p.X * 31 + p.Y
+    override p.ToString() = sprintf "(%d,%d)" p.X p.Y
+
+type EqOnly(v: int) =
+    member _.V = v
+    override o.Equals(x: obj) = match x with :? EqOnly as q -> q.V % 10 = o.V % 10 | _ -> false
+    override o.GetHashCode() = o.V % 10
+
+[<CustomEquality; NoComparison>]
+type EqKey = { A: int; B: string }
+    with
+        override x.Equals(o: obj) = match o with :? EqKey as k -> k.A = x.A | _ -> false
+        override x.GetHashCode() = x.A
+
+let testEqOverridePtEquals () : int = if EqPt(1, 2).Equals(EqPt(1, 2) :> obj) then 1 else 0
+let testEqOverridePtEqOp () : int = if EqPt(1, 2) = EqPt(1, 2) then 1 else 0
+let testEqOverridePtNe () : int = if EqPt(1, 2) <> EqPt(1, 3) then 1 else 0
+let testEqOverridePtHash () : int = (EqPt(1, 2)).GetHashCode()
+let testEqOverridePtHashOp () : int = hash (EqPt(1, 2))
+let testEqOverridePtToString () : int = (EqPt(12, 3).ToString()).Length
+let testEqOverridePtString () : int = (string (EqPt(12, 3))).Length
+let testEqOverridePtDict () : int = let d = System.Collections.Generic.Dictionary<EqPt, int>() in d.[EqPt(1, 2)] <- 5; d.[EqPt(1, 2)] <- 7; d.Count * 100 + d.[EqPt(1, 2)]
+let testEqOverridePtHashSet () : int = let s = System.Collections.Generic.HashSet<EqPt>() in s.Add(EqPt(1, 2)) |> ignore; s.Add(EqPt(1, 2)) |> ignore; s.Add(EqPt(2, 1)) |> ignore; s.Count
+let testEqOverridePtListContains () : int = if List.contains (EqPt(1, 2)) [ EqPt(3, 4); EqPt(1, 2) ] then 1 else 0
+let testEqOverridePtDistinct () : int = [ EqPt(1, 2); EqPt(1, 2); EqPt(3, 4) ] |> List.distinct |> List.length
+let testEqOverrideOnlyEq () : int = (if EqOnly(3) = EqOnly(13) then 1 else 0) + (if EqOnly(3) = EqOnly(4) then 10 else 0)
+let testEqOverrideKeyEq () : int = (if { A = 1; B = "x" } = { A = 1; B = "y" } then 1 else 0) + (if { A = 1; B = "x" } = { A = 2; B = "x" } then 10 else 0)
+let testEqOverrideKeyHash () : int = hash { A = 7; B = "q" }
+let testEqOverrideKeyDict () : int = let d = System.Collections.Generic.Dictionary<EqKey, int>() in d.[{ A = 1; B = "x" }] <- 1; d.[{ A = 1; B = "other" }] <- 2; d.Count
+
 // two exceptions of the same shape are one struct type to WebAssembly GC unless a `rec` group holds both
 exception TwinMissing of string
 exception TwinDenied of string
@@ -5947,3 +5983,64 @@ let testBitCounts64 () =
     let trailing = System.Numerics.BitOperations.TrailingZeroCount(1L <<< 40)
     let leading = System.Numerics.BitOperations.LeadingZeroCount 1UL
     ones * 10000 + trailing * 100 + leading
+
+// ─────────────────────────────────────────────────────────────────
+// Type tests and casts of an interface value: about the object, not the box
+// ─────────────────────────────────────────────────────────────────
+
+type INamed =
+    abstract Name: int
+
+type ISized =
+    abstract Size: int
+
+type NamedSquare(side: int) =
+    member _.Side = side
+
+    interface INamed with
+        member _.Name = 1
+
+    interface ISized with
+        member _.Size = side * side
+
+type NamedCircle() =
+    interface INamed with
+        member _.Name = 2
+
+let private namedKind (o: INamed) =
+    match o with
+    | :? NamedSquare as s -> 100 + s.Side
+    | :? NamedCircle -> 200
+    | _ -> 300
+
+let private namedSize (o: INamed) =
+    match o with
+    | :? ISized as s -> s.Size
+    | _ -> -1
+
+let testInterfaceTypeTest () : int =
+    namedKind (NamedSquare 7) * 1000000 + namedKind (NamedCircle()) * 1000 + namedSize (NamedSquare 3) * 10 - namedSize (NamedCircle())
+
+let testInterfaceCast () : int =
+    let o = NamedSquare 5 :> INamed
+    (o :?> NamedSquare).Side * 1000 + (o :?> ISized).Size * 10 + (if (o :? NamedCircle) then 1 else 0)
+
+type IBaseValue =
+    abstract Base: int
+
+type IDerivedValue =
+    inherit IBaseValue
+    abstract Derived: int
+
+type BothValues() =
+    interface IDerivedValue with
+        member _.Derived = 2
+
+    interface IBaseValue with
+        member _.Base = 1
+
+let private baseOf (b: IBaseValue) = b.Base
+
+let testInterfaceUpcast () : int =
+    let d = BothValues() :> IDerivedValue
+    baseOf (d :> IBaseValue) * 10 + d.Derived

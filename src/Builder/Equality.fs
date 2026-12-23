@@ -34,6 +34,11 @@ let strEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
                     (i32Const 0)
                     (strEq (WExpr.Cast(la, nonNull)) (WExpr.Cast(lb, nonNull))))))
 
+/// Two objects of the host (externrefs) are equal when they are the same object, which only the host can tell: `Object.is`, imported from the module "global" like any
+/// function a program names itself (runtime/global.js).  A hash of one is the same for all of them, which is correct and only slow.
+let private hostSame (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
+    WExpr.Call(ctx.RegisterExternFunc("global", "Object.is", [ WType.Externref; WType.Externref ], WType.I32), [ a; b ], WType.I32)
+
 /// Return a WExpr (result: i32) that compares two WExprs of the given WType.
 /// Uses registered equality functions for nested struct/DU types.
 let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
@@ -49,6 +54,9 @@ let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
             let lt, na, nb = exprWType la, $"$col_a{idx}", $"$col_b{idx}"
             WExpr.Let(na, la, WExpr.Let(nb, lb, compareByWType ctx lt (WExpr.LocalGet(na, lt)) (WExpr.LocalGet(nb, lt))))
         | _ -> WExpr.Compare(WCompareOp.RefEq, a, b)
+    // a type that overrides Equals: the override decides (the other object is passed as the `obj` it is)
+    | WType.Ref(idx, false) when (match ctx.EqualityOverrides.TryGetValue idx with | true, (Some _, _) -> true | _ -> false) ->
+        WExpr.Call((fst ctx.EqualityOverrides.[idx]).Value, [ a; b ], WType.I32)
     | WType.Ref(idx, false) ->
         // Non-nullable ref: look up or generate structural equality (records, unions, tuples, arrays)
         match getOrAddStructuralEquals ctx idx with
@@ -65,14 +73,16 @@ let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
             (wasmIf (or_ nullA nullB)
                 (i32Const 0)
                 // both non-null: cast to non-nullable and compare
-                (match (if ctx.CollectionTypes.ContainsKey idx then None else getOrAddStructuralEquals ctx idx) with
-                 | None when ctx.CollectionTypes.ContainsKey idx ->
+                (match (if ctx.CollectionTypes.ContainsKey idx || ctx.EqualityOverrides.ContainsKey idx then None else getOrAddStructuralEquals ctx idx) with
+                 | None when ctx.CollectionTypes.ContainsKey idx || ctx.EqualityOverrides.ContainsKey idx ->
                      compareByWType ctx (WType.Ref(idx, false)) (WExpr.Cast(a, WType.Ref(idx, false))) (WExpr.Cast(b, WType.Ref(idx, false)))
                  | Some funcName ->
                      let aFixed = WExpr.Cast(a, WType.Ref(idx, false))
                      let bFixed = WExpr.Cast(b, WType.Ref(idx, false))
                      WExpr.Call(funcName, [aFixed; bFixed], WType.I32)
                  | None -> WExpr.Compare(WCompareOp.RefEq, a, b)))
+    // an object of the host (a `JsObj`, an externref) is not an `eq` type, so `ref.eq` does not validate on it: the host says whether two are the same object
+    | WType.Externref -> hostSame ctx a b
     | _ -> WExpr.Compare(WCompareOp.RefEq, a, b)
 
 /// Generate an equality function for a record struct type.
@@ -491,6 +501,7 @@ let structuralEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
     // `() = ()`: unit has the one value, so the two are equal; they are still evaluated
     | WType.Void -> WExpr.Sequence [ a; b; i32Const 1 ]
     | WType.Ref(idx, _) when ctx.CollectionTypes.ContainsKey idx -> compareByWType ctx ty a b     // a Set or a Map: by its bindings
+    | WType.Ref(idx, _) when (match ctx.EqualityOverrides.TryGetValue idx with | true, (Some _, _) -> true | _ -> false) -> compareByWType ctx ty a b     // an override of Equals
     | WType.Ref(idx, nullable) when idx <> StringTypeIdx ->
         getOrAddStructuralEquals ctx idx |> ignore
         ctx.UseHelper "$strEq" |> ignore                      // fields may be strings
@@ -506,6 +517,7 @@ let structuralEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
     // strings compare by content (generic code reaches `=` with a string only once instantiated)
     | WType.Ref(idx, _) when idx = StringTypeIdx -> strEquals ctx a b
     | WType.EqRef -> WExpr.Compare(WCompareOp.RefEq, a, b)
+    | WType.Externref -> hostSame ctx a b
     | _ -> WExpr.Compare(WCompareOp.Eq, a, b)
 
 // ─────────────────────────────────────────────────────────────────
@@ -599,6 +611,9 @@ and hashValue (ctx: Ctx) (ty: WType) (x: WExpr) : WExpr =
         match collectionBindingsHook ctx x with
         | Some lx -> hashValue ctx (exprWType lx) lx
         | None -> WExpr.Let("$h_d", x, i32Const 0)
+    // a type that overrides GetHashCode: the override
+    | WType.Ref(idx, false) when (match ctx.EqualityOverrides.TryGetValue idx with | true, (_, Some _) -> true | _ -> false) ->
+        WExpr.Call((snd ctx.EqualityOverrides.[idx]).Value, [ x ], WType.I32)
     | WType.Ref(idx, false) ->
         match getOrAddStructuralHash ctx idx with
         | Some fn -> WExpr.Call(fn, [ x ], WType.I32)

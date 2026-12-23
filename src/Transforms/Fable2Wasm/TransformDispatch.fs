@@ -568,7 +568,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // ── Structural equality: Fable compiles record/DU/tuple `=` as Util.equals/equalArrays ──
     // `a = b` of two objects of a class: the same object (a record, a union or a tuple is compared by its content)
     | ("equals" | "op_Equality" | "equalArrays"), [a; b], WType.I32
-        when (match info.Args with x :: _ -> isClassInstance ctx x | [] -> false) ->
+        when (match info.Args with x :: _ -> isClassInstance ctx x | [] -> false)
+             && (match exprWType a with WType.Ref(idx, _) -> not (ctx.EqualityOverrides.ContainsKey idx) | _ -> true) ->
         WExpr.Compare(WCompareOp.RefEq, a, b)
     | ("equals" | "op_Equality" | "equalArrays"), [a; b], WType.I32
     | "equalsWith", [_; a; b], WType.I32 ->
@@ -981,14 +982,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         let refTypeIdx = getOrAddRefCellType ctx innerWType
         WExpr.StructNew(refTypeIdx, [initVal], WType.Ref(refTypeIdx, false))
     // ── Unchecked.defaultof<'T> — zero-like value for type T ──────────────────────
-    | "defaultOf", [], _ ->
-        match ty with
-        | WType.Ref(_, _) -> WExpr.Const(WConst.Null ty)
-        | WType.I32 -> i32Zero
-        | WType.I64 -> i64Const 0L
-        | WType.F32 -> f32Const 0.0f
-        | WType.F64 -> f64Const 0.0
-        | _ -> WExpr.Nop
+    | "defaultOf", [], _ -> FSharpCoreReplacements.tryHandleDefaultOf ctx [] ty |> Option.defaultValue WExpr.Nop
     // ── IDisposable.Dispose: `use`, an explicit `x.Dispose()`, a builder's `Using` — Fable calls them all `disposeSafe` ─────
     | "disposeSafe", [wObj], _ ->
         disposeCall ctx wObj
@@ -1040,8 +1034,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // Fable emits `Call(Import("downcast","./Util.fs"), [obj])` when narrowing
     // an anyref/base-type catch variable to a concrete exception/DU type.
     // We emit ref.cast to the target struct type (inferred from the return type).
-    | "downcast", [arg], WType.Ref(typeIdx, _) ->
-        WExpr.Cast(arg, WType.Ref(typeIdx, false))
+    | "downcast", [arg], WType.Ref(typeIdx, _) -> VT.castTo ctx typeIdx arg
     | "downcast", [arg], _ ->
         // ty was computed via mapTypeKnown from the call's Fable return type.
         // If it resolved to a non-struct type (e.g. I32 for unregistered DeclaredType),
@@ -1296,6 +1289,15 @@ let private transformCallCore
                             | _ -> false) ->
                 WExpr.Call("consolePrint", [ str ], WType.Void)
             | _ -> indirectCall ctx eval callee info wArgs ty
+        // ── `x.Equals y`, `x.GetHashCode()`, `x.ToString()` of a type that overrides it: the override ───────────
+        | Fable.Expr.Get(recv, GetKind.FieldGet fi, _, _)
+            when (fi.Name = "Equals" || fi.Name = "GetHashCode" || fi.Name = "ToString")
+                 && (match recv.Type with
+                     | Fable.Type.DeclaredType(e, _) -> ctx.Functions.Exists(fun f -> f.Name = e.FullName + "_" + fi.Name)
+                     | _ -> false) ->
+            let (Fable.Type.DeclaredType(e, _)) = recv.Type
+            let fn = ctx.Functions |> Seq.findBack (fun f -> f.Name = e.FullName + "_" + fi.Name)
+            WExpr.Call(fn.Name, eval ctx recv :: wArgs, fn.Result)
         // ── `a.Equals b` of two Sets or two Maps (what `=` is for them): their bindings are equal ───────────────
         | Fable.Expr.Get(a, GetKind.FieldGet fi, _, _)
             when fi.Name = "Equals" && info.Args.Length = 1
