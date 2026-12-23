@@ -1247,6 +1247,8 @@ check("string of a list: strUnions", 15, exp.testStringOfListUnions());
 check("string of a list: strInterp", 11, exp.testStringOfListInterp());
 check("string of a list: strConcat", 7, exp.testStringOfListConcat());
 
+check("a failwith in a branch of a generic function whose other branch gives a record: valid, and the failure is caught", 13, exp.testFailwithInANonNullBranch());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

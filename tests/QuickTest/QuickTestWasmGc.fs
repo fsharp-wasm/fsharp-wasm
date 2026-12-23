@@ -5909,3 +5909,19 @@ let testStringOfListFloats () : int = (string [ 1.5; 2.0 ]).Length
 let testStringOfListUnions () : int = (string [ MsRed; MsBlue ]).Length
 let testStringOfListInterp () : int = (sprintf "<%s>" (string [ 10; 200 ])).Length
 let testStringOfListConcat () : int = ("xs: " + string [ 1 ]).Length
+
+// A generic function whose Error branch raises and then gives `Unchecked.defaultof<'a>`, and whose Ok branch gives a record (a non-null reference): the default after the throw was a nullable
+// null, and the block did not validate (`Expect.wantOk` of the test framework with a list as the error: the CI of fsharp-wasm-medical).
+type MsBox = { N: int }
+exception MsFail of string
+let private failNow (msg: string) : unit = raise (MsFail msg)
+let private wantOkOf (r: Result<'a, 'e list>) (msg: string) : 'a =
+    match r with
+    | Ok v -> v
+    | Error e ->
+        failNow (msg + ": " + string e)
+        Unchecked.defaultof<'a>
+let testFailwithInANonNullBranch () : int =
+    let ok = wantOkOf (Ok { N = 5 } : Result<MsBox, string list>) "x"
+    let caught = try (wantOkOf (Error [ "bad" ]) "y" : MsBox).N with MsFail m -> m.Length
+    ok.N + caught
