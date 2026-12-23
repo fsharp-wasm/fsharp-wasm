@@ -155,6 +155,19 @@ let tryFindMemberSlot (ctx: Ctx) (ifaceName: string) (names: string list) : int 
     | _ -> None
 
 // ─────────────────────────────────────────────────────────────────
+// Unboxing: `match o with :? Square` of an interface value
+// ─────────────────────────────────────────────────────────────────
+
+/// Is this the type of an interface value, the box of its vtable and the object?
+let isBox (ctx: Ctx) (ty: WType) =
+    match ty with
+    | WType.Ref(idx, _) -> ctx.VTableRegistry.Values |> Seq.exists (fun (_, box, _, _) -> box = idx)
+    | _ -> false
+
+/// The object an interface value holds: what a type test and a cast are about.
+let boxedSelf (box: WExpr) : WExpr = WExpr.StructGet(box, 1, WType.EqRef)
+
+// ─────────────────────────────────────────────────────────────────
 // Boxing: (obj :> IFoo)
 // ─────────────────────────────────────────────────────────────────
 
@@ -181,6 +194,66 @@ let emitBox
             $"'{implTypeName}' used as '{ifaceName}', but it has no vtable"
             "See the earlier errors for this type: its members could not be matched to the slots of the interface / abstract class."
         obj
+
+// ─────────────────────────────────────────────────────────────────
+// Downcasts: `:? T as x`, `o :?> T`
+// ─────────────────────────────────────────────────────────────────
+
+let private castCounter = ref 0
+
+/// The interface whose box is the struct `typeIdx`
+let private interfaceOfBox (ctx: Ctx) (typeIdx: int) =
+    ctx.VTableRegistry
+    |> Seq.tryPick (fun (KeyValue(ifaceName, (_, boxTypeIdx, _, _))) -> if boxTypeIdx = typeIdx then Some ifaceName else None)
+
+/// The classes of the program that implement an interface; a derived class is declared after its base and a test for the base
+/// holds for both, so it comes first
+let private classesOf (ctx: Ctx) (ifaceName: string) =
+    [ for (implTypeName, iface) in ctx.VTableImplRegistry.Keys do
+          if iface = ifaceName then
+              match Map.tryFind implTypeName ctx.TypeRegistry with
+              | Some idx -> yield implTypeName, idx
+              | None -> () ]
+    |> List.sortByDescending snd
+
+/// An interface value as another interface: the object boxed anew, with the vtable of the class it turns out to be.
+/// `otherwise` says what an object of no such class is, given the box and the object
+let private rebox (ctx: Ctx) (ifaceName: string) (boxTypeIdx: int) (otherwise: WExpr -> WExpr -> WExpr) (box: WExpr) : WExpr =
+    let boxTy = WType.Ref(boxTypeIdx, false)
+    let name = sprintf "$rebox%d" (System.Threading.Interlocked.Increment castCounter)
+    let original = WExpr.LocalGet(name, exprWType box)
+    let self = WExpr.LocalGet(name + "self", WType.EqRef)
+
+    let boxed =
+        List.foldBack
+            (fun (implTypeName, idx) rest ->
+                let classTy = WType.Ref(idx, false)
+                let asIface = emitBox ctx (WExpr.Cast(self, classTy)) implTypeName ifaceName boxTypeIdx
+                WExpr.If(WExpr.RefTest(self, classTy), asIface, rest, boxTy))
+            (classesOf ctx ifaceName)
+            (WExpr.Cast(otherwise original self, boxTy))
+
+    WExpr.Let(name, box, WExpr.Let(name + "self", boxedSelf original, boxed))
+
+/// `value` downcast to the struct `typeIdx`.  Of an interface value the object inside is meant: cast to a class, or boxed
+/// anew where the target is another interface; an object that is not that fails the cast
+let castTo (ctx: Ctx) (typeIdx: int) (value: WExpr) : WExpr =
+    let target = WType.Ref(typeIdx, false)
+
+    match exprWType value with
+    | WType.Ref(source, _) as ty when source <> typeIdx && isBox ctx ty ->
+        match interfaceOfBox ctx typeIdx with
+        | Some ifaceName -> rebox ctx ifaceName typeIdx (fun _ self -> self) value
+        | None -> WExpr.Cast(boxedSelf value, target)
+    | _ -> WExpr.Cast(value, target)
+
+/// An interface value as an interface it inherits (`x :> IBase`): the vtable is another one.  An object of no class the
+/// program knows keeps its box, which is right where the two interfaces have the same slots
+let upcastBox (ctx: Ctx) (typeIdx: int) (value: WExpr) : WExpr =
+    match exprWType value, interfaceOfBox ctx typeIdx with
+    | WType.Ref(source, false), Some ifaceName when source <> typeIdx && not (List.isEmpty (classesOf ctx ifaceName)) ->
+        rebox ctx ifaceName typeIdx (fun box _ -> box) value
+    | _ -> value
 
 // ─────────────────────────────────────────────────────────────────
 // Dispatch: call interface method on a box

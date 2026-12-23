@@ -6,6 +6,7 @@ open Fable.AST.Fable
 open WasmGc.Core.AST
 open WasmGc.Runtime.Types
 open WasmGc.Builder.Core
+module VT = WasmGc.Runtime.VTable
 
 let private typeTestCounter = ref 0
 
@@ -65,29 +66,43 @@ let transformTest
     | TypeTest typ ->
         // Runtime type test: ref.test (ref $TypeIdx) against the typed exception/object.
         // Used for `:? SomeType` and `with :? SomeException as e` patterns.
-        match typ with
-        | Fable.Type.DeclaredType(entRef, _) ->
-            match Map.tryFind entRef.FullName ctx.TypeRegistry with
-            | Some typeIdx ->
-                WExpr.RefTest(wExpr, WType.Ref(typeIdx, false))
-            | None ->
-                // Type not (yet) registered — check GenericDuRegistry too
-                match ctx.GenericDuRegistry.TryGetValue(entRef.FullName) with
-                | true, typeIdx -> WExpr.RefTest(wExpr, WType.Ref(typeIdx, false))
-                | false, _ ->
-                    // An interface (`x :? IDisposable`, which F# writes for every `use` of a type that is not sealed): the value is the box of the
-                    // interface, or an instance of one of the classes that implement it.
-                    match ctx.VTableRegistry.TryGetValue entRef.FullName with
-                    | true, (_, boxTypeIdx, _, _) ->
-                        let name = sprintf "$tt%d" (System.Threading.Interlocked.Increment typeTestCounter)
-                        let v = WExpr.LocalGet(name, exprWType wExpr)
-                        let implementors =
-                            ctx.VTableImplRegistry.Keys
-                            |> Seq.choose (fun (impl, iface) -> if iface = entRef.FullName then Map.tryFind impl ctx.TypeRegistry else None)
-                            |> Seq.toList
-                        let tests = (boxTypeIdx :: implementors) |> List.map (fun idx -> WExpr.RefTest(v, WType.Ref(idx, false)))
-                        WExpr.Let(name, wExpr, List.reduce (fun a b -> WExpr.Binary(WBinaryOp.Or, a, b, WType.I32)) tests)
-                    | false, _ -> WExpr.Const(WConst.I32 0)  // unknown type: test fails
-        | _ ->
-            // Primitive / other types can't be runtime-tested via ref.test
-            WExpr.Const(WConst.I32 0)
+        let local (value: WExpr) (body: WExpr -> WExpr) =
+            let name = sprintf "$tt%d" (System.Threading.Interlocked.Increment typeTestCounter)
+            WExpr.Let(name, value, body (WExpr.LocalGet(name, exprWType value)))
+        let test (value: WExpr) =
+            match typ with
+            | Fable.Type.DeclaredType(entRef, _) ->
+                match Map.tryFind entRef.FullName ctx.TypeRegistry with
+                | Some typeIdx ->
+                    WExpr.RefTest(value, WType.Ref(typeIdx, false))
+                | None ->
+                    // Type not (yet) registered — check GenericDuRegistry too
+                    match ctx.GenericDuRegistry.TryGetValue(entRef.FullName) with
+                    | true, typeIdx -> WExpr.RefTest(value, WType.Ref(typeIdx, false))
+                    | false, _ ->
+                        // An interface (`x :? IDisposable`, which F# writes for every `use` of a type that is not sealed): the value is an
+                        // instance of one of the classes that implement it, or a box of the interface.
+                        match ctx.VTableRegistry.TryGetValue entRef.FullName with
+                        | true, (_, boxTypeIdx, _, _) ->
+                            let implementors =
+                                ctx.VTableImplRegistry.Keys
+                                |> Seq.choose (fun (impl, iface) -> if iface = entRef.FullName then Map.tryFind impl ctx.TypeRegistry else None)
+                                |> Seq.toList
+                            local value (fun v ->
+                                (boxTypeIdx :: implementors)
+                                |> List.map (fun idx -> WExpr.RefTest(v, WType.Ref(idx, false)))
+                                |> List.reduce (fun a b -> WExpr.Binary(WBinaryOp.Or, a, b, WType.I32)))
+                        | false, _ -> WExpr.Const(WConst.I32 0)  // unknown type: test fails
+            | _ ->
+                // Primitive / other types can't be runtime-tested via ref.test
+                WExpr.Const(WConst.I32 0)
+        match exprWType wExpr, typ with
+        // an interface value is a box: the test is about the object inside, not about the box
+        | (WType.Ref(_, nullable) as boxTy), Fable.Type.DeclaredType(entRef, _) when VT.isBox ctx boxTy ->
+            match ctx.VTableRegistry.TryGetValue entRef.FullName with
+            // the interface the value already has: every object in such a box implements it
+            | true, (_, boxTypeIdx, _, _) when boxTy = WType.Ref(boxTypeIdx, nullable) -> refIsNotNull wExpr
+            | _ when nullable ->
+                local wExpr (fun box -> WExpr.If(WExpr.RefIsNull box, WExpr.Const(WConst.I32 0), test (VT.boxedSelf box), WType.I32))
+            | _ -> test (VT.boxedSelf wExpr)
+        | _ -> test wExpr

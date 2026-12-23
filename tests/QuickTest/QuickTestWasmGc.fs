@@ -5983,3 +5983,64 @@ let testBitCounts64 () =
     let trailing = System.Numerics.BitOperations.TrailingZeroCount(1L <<< 40)
     let leading = System.Numerics.BitOperations.LeadingZeroCount 1UL
     ones * 10000 + trailing * 100 + leading
+
+// ─────────────────────────────────────────────────────────────────
+// Type tests and casts of an interface value: about the object, not the box
+// ─────────────────────────────────────────────────────────────────
+
+type INamed =
+    abstract Name: int
+
+type ISized =
+    abstract Size: int
+
+type NamedSquare(side: int) =
+    member _.Side = side
+
+    interface INamed with
+        member _.Name = 1
+
+    interface ISized with
+        member _.Size = side * side
+
+type NamedCircle() =
+    interface INamed with
+        member _.Name = 2
+
+let private namedKind (o: INamed) =
+    match o with
+    | :? NamedSquare as s -> 100 + s.Side
+    | :? NamedCircle -> 200
+    | _ -> 300
+
+let private namedSize (o: INamed) =
+    match o with
+    | :? ISized as s -> s.Size
+    | _ -> -1
+
+let testInterfaceTypeTest () : int =
+    namedKind (NamedSquare 7) * 1000000 + namedKind (NamedCircle()) * 1000 + namedSize (NamedSquare 3) * 10 - namedSize (NamedCircle())
+
+let testInterfaceCast () : int =
+    let o = NamedSquare 5 :> INamed
+    (o :?> NamedSquare).Side * 1000 + (o :?> ISized).Size * 10 + (if (o :? NamedCircle) then 1 else 0)
+
+type IBaseValue =
+    abstract Base: int
+
+type IDerivedValue =
+    inherit IBaseValue
+    abstract Derived: int
+
+type BothValues() =
+    interface IDerivedValue with
+        member _.Derived = 2
+
+    interface IBaseValue with
+        member _.Base = 1
+
+let private baseOf (b: IBaseValue) = b.Base
+
+let testInterfaceUpcast () : int =
+    let d = BothValues() :> IDerivedValue
+    baseOf (d :> IBaseValue) * 10 + d.Derived

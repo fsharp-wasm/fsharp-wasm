@@ -1034,8 +1034,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // Fable emits `Call(Import("downcast","./Util.fs"), [obj])` when narrowing
     // an anyref/base-type catch variable to a concrete exception/DU type.
     // We emit ref.cast to the target struct type (inferred from the return type).
-    | "downcast", [arg], WType.Ref(typeIdx, _) ->
-        WExpr.Cast(arg, WType.Ref(typeIdx, false))
+    | "downcast", [arg], WType.Ref(typeIdx, _) -> VT.castTo ctx typeIdx arg
     | "downcast", [arg], _ ->
         // ty was computed via mapTypeKnown from the call's Fable return type.
         // If it resolved to a non-struct type (e.g. I32 for unregistered DeclaredType),

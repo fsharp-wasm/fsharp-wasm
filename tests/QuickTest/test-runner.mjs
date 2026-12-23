@@ -1266,6 +1266,9 @@ check("overrides of Equals, GetHashCode and ToString: onlyEq", 1, exp.testEqOver
 check("overrides of Equals, GetHashCode and ToString: keyEq", 1, exp.testEqOverrideKeyEq());
 check("overrides of Equals, GetHashCode and ToString: keyHash", 7, exp.testEqOverrideKeyHash());
 check("overrides of Equals, GetHashCode and ToString: keyDict", 1, exp.testEqOverrideKeyDict());
+check("a type test of an interface value is about the object in it", 107200091, exp.testInterfaceTypeTest());
+check("a cast of an interface value gives the object in it", 5250, exp.testInterfaceCast());
+check("an interface value as an interface it inherits calls the members of that one", 12, exp.testInterfaceUpcast());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
