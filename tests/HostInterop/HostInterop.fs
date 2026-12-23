@@ -177,3 +177,13 @@ let testJsObjCallback () : int =
     let mutable total = 0.0
     eachThing 3 (fun o -> total <- total + thingNum o "n")
     int total   // 0 + 1 + 2 = 3
+
+/// The `null` of the language, for a value of the host: in a local, as a field of a union (`Element.nil` of the runtime), passed to the host, and read back from it.
+type JsBox = JsBox of JsObj
+let testJsObjNullLiteral () : int =
+    let nothing : JsObj = null
+    let boxed = JsBox null
+    (if isNull nothing then 1 else 0)
+    + (if (match boxed with JsBox o -> isNull o) then 10 else 0)
+    + (if sameThing nothing (thingNone ()) then 100 else 0)
+    + (if isNull (thingNone ()) then 1000 else 0)

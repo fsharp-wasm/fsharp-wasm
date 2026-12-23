@@ -982,14 +982,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         let refTypeIdx = getOrAddRefCellType ctx innerWType
         WExpr.StructNew(refTypeIdx, [initVal], WType.Ref(refTypeIdx, false))
     // ── Unchecked.defaultof<'T> — zero-like value for type T ──────────────────────
-    | "defaultOf", [], _ ->
-        match ty with
-        | WType.Ref(_, _) -> WExpr.Const(WConst.Null ty)
-        | WType.I32 -> i32Zero
-        | WType.I64 -> i64Const 0L
-        | WType.F32 -> f32Const 0.0f
-        | WType.F64 -> f64Const 0.0
-        | _ -> WExpr.Nop
+    | "defaultOf", [], _ -> FSharpCoreReplacements.tryHandleDefaultOf ctx [] ty |> Option.defaultValue WExpr.Nop
     // ── IDisposable.Dispose: `use`, an explicit `x.Dispose()`, a builder's `Using` — Fable calls them all `disposeSafe` ─────
     | "disposeSafe", [wObj], _ ->
         disposeCall ctx wObj
