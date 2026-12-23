@@ -278,6 +278,9 @@ let private unaryMnemonic (op: WUnaryOp) (ty: WType) : string list =
     | WUnaryOp.Clz, WType.I32 -> ["i32.clz"]
     | WUnaryOp.Ctz, WType.I32 -> ["i32.ctz"]
     | WUnaryOp.Popcnt, WType.I32 -> ["i32.popcnt"]
+    | WUnaryOp.Clz, WType.I64 -> ["i64.clz"]
+    | WUnaryOp.Ctz, WType.I64 -> ["i64.ctz"]
+    | WUnaryOp.Popcnt, WType.I64 -> ["i64.popcnt"]
     | WUnaryOp.WrapI64, _ -> ["i32.wrap_i64"]
     | WUnaryOp.ExtendI32S, _ -> ["i64.extend_i32_s"]
     | WUnaryOp.ExtendI32U, _ -> ["i64.extend_i32_u"]
@@ -1080,7 +1083,12 @@ let moduleToWat (wmod: WModule) : string =
         sb.AppendLine("  ;; ── Types ───────────────────────────────────────────") |> ignore
         // Forward references (mutually recursive types) need `rec` groups — same grouping as the encoder.
         let typeArr = Array.ofList wmod.Types
-        let groups = WasmGc.Core.Traverse.recGroups (WasmGc.Core.Traverse.typeDefRefsGrouped (typeArr |> Array.map (fun e -> e.Def)))
+        let defs = typeArr |> Array.map (fun e -> e.Def)
+        let tested = WasmGc.Core.Traverse.testedTypes (wmod.Functions |> Seq.map (fun f -> f.Body))
+        let groups =
+            WasmGc.Core.Traverse.typeDefRefsGrouped defs
+            |> WasmGc.Core.Traverse.separateTested defs tested
+            |> WasmGc.Core.Traverse.recGroups
         for (first, last) in groups do
             if first = last then
                 sb.AppendLine(typeDefToWat typeNames typeArr.[first]) |> ignore

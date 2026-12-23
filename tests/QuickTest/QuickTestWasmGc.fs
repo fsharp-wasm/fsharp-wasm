@@ -5961,3 +5961,86 @@ let testEqOverrideOnlyEq () : int = (if EqOnly(3) = EqOnly(13) then 1 else 0) + 
 let testEqOverrideKeyEq () : int = (if { A = 1; B = "x" } = { A = 1; B = "y" } then 1 else 0) + (if { A = 1; B = "x" } = { A = 2; B = "x" } then 10 else 0)
 let testEqOverrideKeyHash () : int = hash { A = 7; B = "q" }
 let testEqOverrideKeyDict () : int = let d = System.Collections.Generic.Dictionary<EqKey, int>() in d.[{ A = 1; B = "x" }] <- 1; d.[{ A = 1; B = "other" }] <- 2; d.Count
+
+// two exceptions of the same shape are one struct type to WebAssembly GC unless a `rec` group holds both
+exception TwinMissing of string
+exception TwinDenied of string
+
+let testTwinExceptions () =
+    let caught (deny: bool) =
+        try
+            if deny then raise (TwinDenied "b") else raise (TwinMissing "a")
+        with
+        | TwinMissing _ -> 1
+        | TwinDenied _ -> 2
+        | _ -> 3
+
+    caught false * 10 + caught true
+
+/// `BitOperations` of 64 bit numbers: `i64.popcnt`, `i64.ctz` and `i64.clz`, not the 32 bit instructions
+let testBitCounts64 () =
+    let ones = System.Numerics.BitOperations.PopCount 0xFFFFFFFFFFUL
+    let trailing = System.Numerics.BitOperations.TrailingZeroCount(1L <<< 40)
+    let leading = System.Numerics.BitOperations.LeadingZeroCount 1UL
+    ones * 10000 + trailing * 100 + leading
+
+// ─────────────────────────────────────────────────────────────────
+// Type tests and casts of an interface value: about the object, not the box
+// ─────────────────────────────────────────────────────────────────
+
+type INamed =
+    abstract Name: int
+
+type ISized =
+    abstract Size: int
+
+type NamedSquare(side: int) =
+    member _.Side = side
+
+    interface INamed with
+        member _.Name = 1
+
+    interface ISized with
+        member _.Size = side * side
+
+type NamedCircle() =
+    interface INamed with
+        member _.Name = 2
+
+let private namedKind (o: INamed) =
+    match o with
+    | :? NamedSquare as s -> 100 + s.Side
+    | :? NamedCircle -> 200
+    | _ -> 300
+
+let private namedSize (o: INamed) =
+    match o with
+    | :? ISized as s -> s.Size
+    | _ -> -1
+
+let testInterfaceTypeTest () : int =
+    namedKind (NamedSquare 7) * 1000000 + namedKind (NamedCircle()) * 1000 + namedSize (NamedSquare 3) * 10 - namedSize (NamedCircle())
+
+let testInterfaceCast () : int =
+    let o = NamedSquare 5 :> INamed
+    (o :?> NamedSquare).Side * 1000 + (o :?> ISized).Size * 10 + (if (o :? NamedCircle) then 1 else 0)
+
+type IBaseValue =
+    abstract Base: int
+
+type IDerivedValue =
+    inherit IBaseValue
+    abstract Derived: int
+
+type BothValues() =
+    interface IDerivedValue with
+        member _.Derived = 2
+
+    interface IBaseValue with
+        member _.Base = 1
+
+let private baseOf (b: IBaseValue) = b.Base
+
+let testInterfaceUpcast () : int =
+    let d = BothValues() :> IDerivedValue
+    baseOf (d :> IBaseValue) * 10 + d.Derived

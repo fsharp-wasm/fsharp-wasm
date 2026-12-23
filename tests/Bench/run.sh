@@ -9,7 +9,8 @@ dotnet run --project "$ROOT/tools/FSharp.Wasm.Cli" -- "$HERE/Wasm" --outDir "$OU
 WASM="$HERE/Bench.wasm"
 wasm-tools validate "$WASM" --features gc
 echo "=== .NET (Release) ==="
-dotnet run -c Release --project "$HERE/Bench.fsproj" 2>/dev/null > "$OUT/dotnet.txt"
+# only the rows: the build writes its warnings to the same stream
+dotnet run -c Release --project "$HERE/Bench.fsproj" 2>/dev/null | grep '^bench_' > "$OUT/dotnet.txt"
 echo "=== wasm (node $(node --version)) ==="
 node "$HERE/bench.mjs" "$WASM" > "$OUT/wasm.txt"
 echo
