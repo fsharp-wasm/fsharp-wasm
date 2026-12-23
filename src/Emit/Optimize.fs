@@ -340,6 +340,34 @@ let private usesLocal (name: string) (e: WExpr) =
         | WExpr.LocalGet(n, _) | WExpr.Assign(n, _) -> n = name
         | _ -> false) e
 
+/// The value a block of a non-null reference type ends in, when that is the null of the type (what `Unchecked.defaultof<'a>` of a record is after a call that raises): a nullable null does not
+/// validate where a non-null reference is wanted, so it is cast, which traps if it is ever reached (the nearest thing to the NullReferenceException of .NET: a type of this target that is not
+/// nullable has no null to give).  Where the null starts a mutable local and is never a block's result, it stays a null.
+let rec private nonNullTail (ty: WType) (e: WExpr) : WExpr =
+    match ty, e with
+    | WType.Ref(_, false), WExpr.Const(WConst.Null _) -> WExpr.Cast(e, ty)
+    | _, WExpr.Sequence xs when not xs.IsEmpty -> WExpr.Sequence(List.take (xs.Length - 1) xs @ [ nonNullTail ty (List.last xs) ])
+    | _, WExpr.Let(name, value, body) -> WExpr.Let(name, value, nonNullTail ty body)
+    | _, WExpr.LetMut(name, value, body) -> WExpr.LetMut(name, value, nonNullTail ty body)
+    | _, WExpr.If(guard, whenTrue, whenFalse, (WType.Ref(_, false) as resultTy)) ->
+        WExpr.If(guard, nonNullTail resultTy whenTrue, nonNullTail resultTy whenFalse, resultTy)
+    | _ -> e
+
+let rec private endsInNull (e: WExpr) : bool =
+    match e with
+    | WExpr.Const(WConst.Null _) -> true
+    | WExpr.Sequence xs when not xs.IsEmpty -> endsInNull (List.last xs)
+    | WExpr.Let(_, _, body) | WExpr.LetMut(_, _, body) -> endsInNull body
+    | _ -> false
+
+/// Does the expression end in a throw (so that nothing after it is reached)?
+let rec private endsInThrow (e: WExpr) : bool =
+    match e with
+    | WExpr.Throw _ -> true
+    | WExpr.Sequence xs when not xs.IsEmpty -> endsInThrow (List.last xs)
+    | WExpr.Let(_, _, body) | WExpr.LetMut(_, _, body) -> endsInThrow body
+    | _ -> false
+
 /// Remove `let x = e in body` when x is never used in body AND e is pure.
 let private eliminateDeadCode (expr: WExpr) : WExpr =
     rewrite (function
@@ -356,6 +384,13 @@ let private eliminateDeadCode (expr: WExpr) : WExpr =
         // Drop pure unused mutable let-bindings (no writes in body either)
         | WExpr.LetMut(name, value, body) when isPure value && not (usesLocal name body) ->
             Some body
+        // What follows a throw never runs.  A placeholder after it (the null a `failwith` of a record type leaves, typed as a nullable reference) does not validate in a block whose result is a
+        // non-null reference, so the sequence ends at the throw when only pure values follow it
+        | WExpr.Sequence exprs
+            when (match List.tryFindIndex endsInThrow exprs with
+                  | Some i -> i < exprs.Length - 1 && List.forall isPure (List.skip (i + 1) exprs)
+                  | None -> false) ->
+            Some(WExpr.Sequence(List.take (List.findIndex endsInThrow exprs + 1) exprs))
         // Flatten/trim sequences
         | WExpr.Sequence [] -> Some WExpr.Nop
         | WExpr.Sequence [e] -> Some e
@@ -367,6 +402,9 @@ let private eliminateDeadCode (expr: WExpr) : WExpr =
                 |> List.filter (isPure >> not)   // drop pure non-final expressions
             if init.Length = exprs.Length - 1 then None  // nothing changed
             else Some(match init with [] -> last | _ -> WExpr.Sequence(init @ [last]))
+        // an arm of a block that wants a non-null reference ends in a null: see `nonNullTail`
+        | WExpr.If(guard, whenTrue, whenFalse, (WType.Ref(_, false) as ty)) when endsInNull whenTrue || endsInNull whenFalse ->
+            Some(WExpr.If(guard, nonNullTail ty whenTrue, nonNullTail ty whenFalse, ty))
         // Both branches pure Nop → no-op if
         | WExpr.If(guard, WExpr.Nop, WExpr.Nop, _) when isPure guard -> Some WExpr.Nop
         // Unreachable continuations after diverging expressions
@@ -408,5 +446,5 @@ let optimizeModule (wmod: WModule) : WModule =
     { wmod with
         Functions =
             functions
-            |> List.map (fun f -> { f with Body = optimizeFuncBody f.Body }) }
+            |> List.map (fun f -> { f with Body = nonNullTail f.Result (optimizeFuncBody f.Body) }) }
 

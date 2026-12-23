@@ -167,22 +167,19 @@ they produce no runtime library dependency.
 | `Char.IsWhiteSpace`             | ⏳     | Planned |
 | `Char.ToUpper` / `ToLower`      | ⏳     | Planned |
 
-## `Map<'K,'V>`
+## `Map<'K,'V>` and `Set<'T>`
 
-| Function               | Status | Notes                              |
-| ---------------------- | ------ | ---------------------------------- |
-| `Map.empty`            | ✅     | `int` keys only                    |
-| `Map.add`              | ✅     | `int` keys only                    |
-| `Map.find` / `tryFind` | ✅     | `int` keys only                    |
-| `Map.containsKey`      | ✅     | `int` keys only                    |
-| `Map.remove`           | ✅     | `int` keys only                    |
-| Generic `Map<'K,'V>`   | ❌     | Needs vtable dispatch — Sprint 17+ |
+Any key and any element type, as an F# program has them (measured 2026-12-22: 71 functions and members against the results of .NET, in `tests/QuickTest`). They are the base library's `Map.fs` and `Set.fs`
+(weight-balanced trees), instantiated per type; `m.Count`, `m.[k]`, `m.ContainsKey`, `s.Contains x`, `s1 + s2`, `for x in set`, a Set or a Map as a `seq`, and `=`, `compare` and `hash` of them
+(by their bindings, also as a field of a record) work.
 
-## `Set<'T>`
-
-| Function          | Status | Notes                  |
-| ----------------- | ------ | ---------------------- |
-| Generic `Set<'T>` | ❌     | Stub only — Sprint 17+ |
+| Function                                                                                   | Status | Notes                                         |
+| ------------------------------------------------------------------------------------------ | ------ | --------------------------------------------- |
+| `Map.empty`, `ofList`, `ofSeq`, `ofArray`, `add`, `remove`, `change`, `find`, `tryFind`, `containsKey`, `count`, `isEmpty` | ✅     |                                               |
+| `Map.fold`, `foldBack`, `iter`, `map`, `filter`, `partition`, `exists`, `forall`, `pick`, `tryPick`, `tryFindKey`, `findKey`, `minKeyValue`, `maxKeyValue`, `toList`, `toSeq`, `toArray` | ✅     |                                               |
+| `Set.empty`, `singleton`, `ofList`, `ofSeq`, `ofArray`, `add`, `remove`, `contains`, `count`, `isEmpty`, `union`, `intersect`, `difference`, `isSubset`, `isSuperset`, `minElement`, `maxElement`, `fold`, `foldBack`, `iter`, `map`, `filter`, `partition`, `exists`, `forall`, `toList`, `toSeq`, `toArray` | ✅     |                                               |
+| `Map.keys`, `Map.values`, `m.TryGetValue`, `Set.unionMany`                                  | ❌     | measured 2026-12-22, see the known gaps       |
+| `string` / `%A` of a Map or a Set                                                           | ❌     | the module is invalid, as for a list          |
 
 ## `Seq<'T>`
 

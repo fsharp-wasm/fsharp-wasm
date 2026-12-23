@@ -38,9 +38,20 @@ let strEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
 /// Uses registered equality functions for nested struct/DU types.
 let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
     match ty with
+    | WType.Void -> WExpr.Sequence [ a; b; i32Const 1 ]
     | WType.I32 | WType.I64 | WType.F32 | WType.F64 ->
         WExpr.Compare(WCompareOp.Eq, a, b)
     | WType.Ref(idx, _) when idx = StringTypeIdx -> strEquals ctx a b
+    // a Set or a Map is equal to another by its bindings: the shape of its tree depends on the order it was built in, and its comparison is a closure
+    | WType.Ref(idx, false) when ctx.CollectionTypes.ContainsKey idx ->
+        match collectionBindingsHook ctx a, collectionBindingsHook ctx b with
+        | Some la, Some lb ->
+            let lt, na, nb = exprWType la, $"$col_a{idx}", $"$col_b{idx}"
+            WExpr.Let(na, la, WExpr.Let(nb, lb, compareByWType ctx lt (WExpr.LocalGet(na, lt)) (WExpr.LocalGet(nb, lt))))
+        | _ -> WExpr.Compare(WCompareOp.RefEq, a, b)
+    // a type that overrides Equals: the override decides (the other object is passed as the `obj` it is)
+    | WType.Ref(idx, false) when (match ctx.EqualityOverrides.TryGetValue idx with | true, (Some _, _) -> true | _ -> false) ->
+        WExpr.Call((fst ctx.EqualityOverrides.[idx]).Value, [ a; b ], WType.I32)
     | WType.Ref(idx, false) ->
         // Non-nullable ref: look up or generate structural equality (records, unions, tuples, arrays)
         match getOrAddStructuralEquals ctx idx with
@@ -57,7 +68,9 @@ let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
             (wasmIf (or_ nullA nullB)
                 (i32Const 0)
                 // both non-null: cast to non-nullable and compare
-                (match getOrAddStructuralEquals ctx idx with
+                (match (if ctx.CollectionTypes.ContainsKey idx || ctx.EqualityOverrides.ContainsKey idx then None else getOrAddStructuralEquals ctx idx) with
+                 | None when ctx.CollectionTypes.ContainsKey idx || ctx.EqualityOverrides.ContainsKey idx ->
+                     compareByWType ctx (WType.Ref(idx, false)) (WExpr.Cast(a, WType.Ref(idx, false))) (WExpr.Cast(b, WType.Ref(idx, false)))
                  | Some funcName ->
                      let aFixed = WExpr.Cast(a, WType.Ref(idx, false))
                      let bFixed = WExpr.Cast(b, WType.Ref(idx, false))
@@ -352,12 +365,20 @@ let private lexicographic (comparisons: WExpr list) : WExpr =
 let rec compareValues (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
     let i32 n = WExpr.Const(WConst.I32 n)
     match ty with
+    | WType.Void -> WExpr.Sequence [ a; b; i32 0 ]
     | WType.I32 | WType.I64 | WType.F32 | WType.F64 -> numericCompare a b ty
     | WType.Ref(idx, false) when idx = StringTypeIdx ->
         let c = WExpr.LocalGet("$cmp_s", WType.I32)
         WExpr.Let("$cmp_s", WExpr.Call("$strCompare", [ a; b ], WType.I32),
             WExpr.If(WExpr.Compare(WCompareOp.LtS, c, i32 0), i32 -1,
                 WExpr.If(WExpr.Compare(WCompareOp.GtS, c, i32 0), i32 1, i32 0, WType.I32), WType.I32))
+    // a Set or a Map is ordered by its bindings (see compareByWType)
+    | WType.Ref(idx, false) when ctx.CollectionTypes.ContainsKey idx ->
+        match collectionBindingsHook ctx a, collectionBindingsHook ctx b with
+        | Some la, Some lb ->
+            let lt, na, nb = exprWType la, $"$col_a{idx}", $"$col_b{idx}"
+            WExpr.Let(na, la, WExpr.Let(nb, lb, compareValues ctx lt (WExpr.LocalGet(na, lt)) (WExpr.LocalGet(nb, lt))))
+        | _ -> i32 0
     | WType.Ref(idx, false) ->
         match getOrAddStructuralCompare ctx idx with
         | Some funcName -> WExpr.Call(funcName, [ a; b ], WType.I32)
@@ -470,6 +491,10 @@ let structuralEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
     else
     let ty = exprWType a
     match ty with
+    // `() = ()`: unit has the one value, so the two are equal; they are still evaluated
+    | WType.Void -> WExpr.Sequence [ a; b; i32Const 1 ]
+    | WType.Ref(idx, _) when ctx.CollectionTypes.ContainsKey idx -> compareByWType ctx ty a b     // a Set or a Map: by its bindings
+    | WType.Ref(idx, _) when (match ctx.EqualityOverrides.TryGetValue idx with | true, (Some _, _) -> true | _ -> false) -> compareByWType ctx ty a b     // an override of Equals
     | WType.Ref(idx, nullable) when idx <> StringTypeIdx ->
         getOrAddStructuralEquals ctx idx |> ignore
         ctx.UseHelper "$strEq" |> ignore                      // fields may be strings
@@ -557,7 +582,8 @@ let rec getOrAddStructuralHash (ctx: Ctx) (typeIdx: int) : string option =
 and hashValue (ctx: Ctx) (ty: WType) (x: WExpr) : WExpr =
     let local n t = WExpr.LocalGet(n, t)
     match ty with
-    | WType.I32 -> x
+    // a packed element (a `byte[]` or `bool[]` is an array of i8 here) is read as an i32, which is its hash; it must not fall to the last arm, which binds it to a local of the packed type
+    | WType.I32 | WType.I8 | WType.I16 -> x
     | WType.I64 ->
         WExpr.Let("$h_x", x,
             WExpr.Unary(WUnaryOp.WrapI64,
@@ -572,6 +598,14 @@ and hashValue (ctx: Ctx) (ty: WType) (x: WExpr) : WExpr =
             WExpr.If(WExpr.Compare(WCompareOp.Eq, local "$h_f" ty, zero), i32Const 0,
                 (if is32 then bits else hashValue ctx WType.I64 bits), WType.I32))
     | WType.Ref(idx, false) when idx = StringTypeIdx -> WExpr.Call(ctx.UseHelper "$strHash", [ x ], WType.I32)
+    // a Set or a Map hashes by its bindings, which is what makes equal ones hash alike
+    | WType.Ref(idx, false) when ctx.CollectionTypes.ContainsKey idx ->
+        match collectionBindingsHook ctx x with
+        | Some lx -> hashValue ctx (exprWType lx) lx
+        | None -> WExpr.Let("$h_d", x, i32Const 0)
+    // a type that overrides GetHashCode: the override
+    | WType.Ref(idx, false) when (match ctx.EqualityOverrides.TryGetValue idx with | true, (_, Some _) -> true | _ -> false) ->
+        WExpr.Call((snd ctx.EqualityOverrides.[idx]).Value, [ x ], WType.I32)
     | WType.Ref(idx, false) ->
         match getOrAddStructuralHash ctx idx with
         | Some fn -> WExpr.Call(fn, [ x ], WType.I32)

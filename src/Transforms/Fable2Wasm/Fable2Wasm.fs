@@ -30,10 +30,11 @@ let private preScanGenerics (ctx: Ctx) (decls: Declaration list) : unit =
         | MemberDeclaration m ->
             ctx.GenericFuncRegistry.[m.Name] <- (ctx.Compiler, m :> obj)
             ctx.GenericFuncAliases.[m.Name] <- ctx.FuncNameAlias
-            ctx.GenericDeclsByFile.[(ctx.Compiler.CurrentFile, m.Name)] <- (ctx.Compiler, m :> obj, ctx.FuncNameAlias)
+            ctx.GenericDeclsByFile.[(FileKeys.keyOf ctx ctx.Compiler.CurrentFile, m.Name)] <- (ctx.Compiler, m :> obj, ctx.FuncNameAlias)
         | ModuleDeclaration md ->
             md.Members |> List.iter scan
         | ClassDeclaration cd ->
+            ctx.DeclaredTypes.[cd.Entity.FullName] <- cd.Entity
             cd.AttachedMembers |> List.iter (fun m ->
                 ctx.GenericFuncRegistry.[m.Name] <- (ctx.Compiler, m :> obj)
                 ctx.GenericFuncAliases.[m.Name] <- ctx.FuncNameAlias)
@@ -88,7 +89,35 @@ let private wireInterfaces (ctx: Ctx) (classDecl: Fable.ClassDecl) (typeIdx: int
                     let ps = List.map snd func.Params
                     keyFor ifaceEntityRef ifaceMemberInfo.CompiledName ps func.Result, ifaceMemberInfo.CompiledName, qualName, ps, func.Result)
             | _ -> None)
-    VT.wireImplementation ctx classDecl.Entity.FullName typeIdx members
+    // A type that overrides Equals and GetHashCode is compared and hashed by them (`=`, `hash`, a Dictionary key, `List.contains`, the field of a record that is compared).
+    let entityName = classDecl.Entity.FullName
+    let compiled (name: string) = ctx.Functions |> Seq.tryFindBack (fun f -> f.Name = $"{entityName}_{name}")
+    let equalsFn = compiled "Equals" |> Option.filter (fun f -> f.Params.Length = 2 && snd f.Params.[1] = WType.EqRef && f.Result = WType.I32) |> Option.map (fun f -> f.Name)
+    let hashFn = compiled "GetHashCode" |> Option.filter (fun f -> f.Params.Length = 1 && f.Result = WType.I32) |> Option.map (fun f -> f.Name)
+    if equalsFn.IsSome || hashFn.IsSome then ctx.EqualityOverrides.[typeIdx] <- (equalsFn, hashFn)
+    // The vtable of `System.Object` has its three slots (Equals, GetHashCode, ToString) for every type that overrides one of them: the others are the defaults of the object (the same
+    // object, the hash of the structure, the name of the type).
+    let members =
+        if not (members |> List.exists (fun (iface, _, _, _, _) -> iface = "System.Object")) then members
+        else
+            let self = WType.Ref(typeIdx, false)
+            let strRef = WType.Ref(StringTypeIdx, false)
+            let has (m: string) = members |> List.exists (fun (iface, name, _, _, _) -> iface = "System.Object" && name = m)
+            let add (m: string) (ps: (string * WType) list) (ret: WType) (body: WExpr) =
+                let fname = $"{entityName}$default_{m}"
+                ctx.Functions.Add { Name = fname; Params = ps; Result = ret; Locals = []; Body = body; Exported = false }
+                ("System.Object", m, fname, ps |> List.map snd, ret)
+            let me = WExpr.LocalGet("self", self)
+            members
+            @ [ if not (has "Equals") then
+                    add "Equals" [ "self", self; "other", WType.EqRef ] WType.I32 (WExpr.Compare(WCompareOp.RefEq, me, WExpr.LocalGet("other", WType.EqRef)))
+                if not (has "GetHashCode") then
+                    // a record or a union is hashed by its structure; any other object has no address to read here, so its hash is the same for all (correct, only slow: `identityHash`)
+                    let structural = (match ctx.Compiler.TryGetEntity classDecl.Entity with Some e -> e.IsFSharpRecord || e.IsFSharpUnion | None -> false)
+                    add "GetHashCode" [ "self", self ] WType.I32 (if structural then WasmGc.Runtime.Equality.structuralHash ctx me else WExpr.Const(WConst.I32 0))
+                if not (has "ToString") then
+                    add "ToString" [ "self", self ] strRef (WExpr.ArrayNewFixed(StringTypeIdx, entityName |> Seq.map (fun c -> WExpr.Const(WConst.I32(int c))) |> Seq.toList, strRef)) ]
+    VT.wireImplementation ctx entityName typeIdx members
 
 /// A module-level value whose initialiser is not a scalar literal: it is computed once and kept, not recomputed (a
 /// literal is as cheap to repeat as to read).
@@ -537,6 +566,8 @@ let processFileIntoCtx (ctx: Ctx) (com: ICompilerCore) (file: Fable.File) (isLas
             let taken (name: string) = baseCtx.KnownFuncs.ContainsKey name || baseCtx.MutableGlobals.ContainsKey name
             { baseCtx with FuncNameAlias = collectMembers taken Map.empty file.Declarations }
     preScanGenerics ctx file.Declarations
+    // the builder of the structural `=`, `compare` and `hash` asks the dispatch for the bindings of a Set or a Map it meets as a field or an element
+    collectionBindingsHook <- fun c w -> TransformDispatch.collectionBindings c transformExpr w
     for decl in file.Declarations do
         for name in FableNormalize.assignedIdents decl do
             ctx.AssignedIdents.Add name |> ignore

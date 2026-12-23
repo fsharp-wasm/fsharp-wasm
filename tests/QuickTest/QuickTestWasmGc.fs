@@ -5671,3 +5671,293 @@ let testTryParse () : int =
             if System.Int32.TryParse(s, &n) then sum <- sum + n
         kept = [ 1; 3; -4 ] && sum = 60
     (if ints then 10000 else 0) + (if wide then 1000 else 0) + (if floats then 100 else 0) + (if singles then 10 else 0) + (if inLoop then 1 else 0)
+
+// ── Map and Set beyond `int`: the F# collections are the base library's handles, instantiated per key and value type (2026-12-22) ──
+// Every result is what .NET gives for the same function.  The instance members (`m.Count`, `m.[k]`, `s.Contains x`), `for … in` over a Set or a Map,
+// a Set or a Map as a seq, and `=` on them go through the same instantiation as `Map.find`.
+type MsRec = { M: Map<string, int>; S: Set<string> }
+type MsPerson = { Name: string; N: int }
+
+let testMapSetMapFind () : int = Map.find "b" (Map.ofList [ "a", 1; "b", 2 ])
+let testMapSetMapTryFind () : int = Map.tryFind "a" (Map.ofList [ "a", 7 ]) |> Option.defaultValue 0
+let testMapSetMapTryFindMissing () : int = Map.tryFind "zz" (Map.ofList [ "a", 7 ]) |> Option.defaultValue -1
+let testMapSetSetContains () : int = if Set.contains "x" (Set.ofList [ "x"; "y" ]) then 1 else 0
+let testMapSetSetNotContains () : int = if Set.contains "q" (Set.ofList [ "x"; "y" ]) then 1 else 0
+let testMapSetSetCount () : int = Set.count (Set.ofList [ "x"; "y"; "x" ])
+let testMapSetMapCount () : int = (Map.ofList [ "a", 1; "b", 2 ]).Count
+let testMapSetMapIndexer () : int = (Map.ofList [ "a", 1; "b", 2 ]).["b"]
+let testMapSetMapContainsKeyMember () : int = if (Map.ofList [ "a", 1 ]).ContainsKey "a" then 1 else 0
+let testMapSetMapAddMember () : int = ((Map.ofList [ "a", 1 ]).Add("b", 5)).["b"]
+let testMapSetMapRemoveMember () : int = ((Map.ofList [ "a", 1; "b", 2 ]).Remove "a").Count
+let testMapSetMapTryFindMember () : int = match (Map.ofList [ "a", 1 ]).TryFind "a" with Some v -> v | None -> -1
+let testMapSetSetInstance () : int = let s = Set.ofList [ 3; 1; 2 ] in (if s.Contains 2 then 10 else 0) + (if s.IsEmpty then 1 else 0)
+let testMapSetSetMembers () : int = let s = Set.ofList [ "b"; "a" ] in s.Count + (s.Add "c").Count * 10 + (s.Remove "a").Count * 100
+let testMapSetForInSet () : int = let mutable t = 0 in (for x in Set.ofList [ 1; 2; 3 ] do t <- t + x); t
+let testMapSetForInSetStrings () : int = let mutable t = 0 in (for x in Set.ofList [ "aa"; "b"; "cc" ] do t <- t + x.Length); t
+let testMapSetForInMap () : int = let mutable t = 0 in (for KeyValue(k, v) in Map.ofList [ "a", 1; "b", 2 ] do t <- t + v + k.Length); t
+let testMapSetForInMapPair () : int = let mutable t = 0 in (for kv in Map.ofList [ "a", 1; "b", 2 ] do t <- t + kv.Value); t
+let msTake (m: Map<string, int>) : int = Map.count m
+let testMapSetCallTake () : int = msTake (Map.ofList [ "p", 1 ])
+let testMapSetRecord () : int = let r = { M = Map.ofList [ "q", 5 ]; S = Set.ofList [ "z" ] } in Map.find "q" r.M + Set.count r.S
+let testMapSetMapFoldAdd () : int = Map.empty |> Map.add "a" 1 |> Map.add "b" 2 |> Map.fold (fun acc _ v -> acc + v) 0
+let testMapSetMapKeysCount () : int = Map.ofList [ "a", 1; "b", 2 ] |> Map.toList |> List.length
+let testMapSetMapToListOrder () : int = Map.ofList [ "b", 2; "a", 1; "c", 3 ] |> Map.toList |> List.map (fun (k, v) -> k.Length * 10 + v) |> List.sum
+let testMapSetMapToListFirst () : int = match Map.ofList [ "b", 2; "a", 1 ] |> Map.toList with (k, v) :: _ -> v | [] -> -1
+let testMapSetMapSortedMany () : int =
+    let mutable m = Map.empty
+    for i in 0 .. 19999 do m <- Map.add i (i * 2) m
+    Map.count m + Map.find 19999 m + (if Map.containsKey 20000 m then 1 else 0)
+let testMapSetMapStringMany () : int =
+    let mutable m = Map.empty
+    for i in 0 .. 4999 do m <- Map.add ("k" + string i) i m
+    Map.count m + Map.find "k4999" m + (Map.tryFind "k17" m |> Option.defaultValue 0)
+let testMapSetMapRemoveMany () : int =
+    let mutable m = Map.ofList [ for i in 0 .. 999 -> i, i ]
+    for i in 0 .. 2 .. 999 do m <- Map.remove i m
+    Map.count m + (if Map.containsKey 500 m then 1000 else 0) + (if Map.containsKey 501 m then 10000 else 0)
+let testMapSetMapFilter () : int = Map.ofList [ "a", 1; "b", 2; "c", 3 ] |> Map.filter (fun _ v -> v > 1) |> Map.count
+let testMapSetMapPartition () : int = let a, b = Map.ofList [ "a", 1; "b", 2; "c", 3 ] |> Map.partition (fun _ v -> v > 1) in Map.count a * 10 + Map.count b
+let testMapSetMapMap () : int = Map.ofList [ "a", 1; "b", 2 ] |> Map.map (fun _ v -> v * 10) |> Map.fold (fun acc _ v -> acc + v) 0
+let testMapSetMapMapKeyUse () : int = Map.ofList [ "aa", 1; "b", 2 ] |> Map.map (fun k v -> k.Length + v) |> Map.find "aa"
+let testMapSetMapExists () : int = (if Map.exists (fun k v -> v = 2) (Map.ofList [ "a", 1; "b", 2 ]) then 1 else 0) + (if Map.forall (fun _ v -> v > 1) (Map.ofList [ "a", 1; "b", 2 ]) then 10 else 0)
+let testMapSetMapIter () : int = let t = ref 0 in (Map.ofList [ "a", 1; "bb", 2 ] |> Map.iter (fun k v -> t.Value <- t.Value + v + k.Length)); t.Value
+let testMapSetMapIsEmpty () : int = (if Map.isEmpty (Map.empty<string, int>) then 1 else 0) + (if Map.isEmpty (Map.ofList [ "a", 1 ]) then 10 else 0)
+let testMapSetMapOfSeq () : int = Map.ofSeq (Seq.ofList [ "a", 1; "b", 2 ]) |> Map.count
+let testMapSetMapOfArray () : int = Map.ofArray [| "a", 1; "b", 2; "a", 3 |] |> Map.find "a"
+let testMapSetMapToSeqLength () : int = Map.ofList [ "a", 1; "b", 2 ] |> Map.toSeq |> Seq.length
+let testMapSetMapToArrayLen () : int = Map.ofList [ "a", 1; "b", 2 ] |> Map.toArray |> Array.length
+let testMapSetMapFoldBack () : int = Map.ofList [ "a", 1; "b", 2; "c", 3 ] |> Map.foldBack (fun _ v acc -> acc * 10 + v) <| 0
+let testMapSetMapTupleKeys () : int = let m = Map.ofList [ (1, 2), "x"; (0, 5), "yy" ] in (Map.find (1, 2) m).Length + (Map.find (0, 5) m).Length * 10
+let testMapSetMapFloatKeys () : int = let m = Map.ofList [ 1.5, 1; 0.5, 2 ] in Map.find 0.5 m + Map.find 1.5 m * 10
+let testMapSetMapRecordValues () : int = let m = Map.ofList [ "p", { Name = "pp"; N = 3 } ] in (Map.find "p" m).N + (Map.find "p" m).Name.Length
+let testMapSetMapNested () : int = let m = Map.ofList [ "x", Map.ofList [ "y", 42 ] ] in Map.find "y" (Map.find "x" m)
+let testMapSetMapChange () : int = let m = Map.ofList [ "a", 1 ] in (m |> Map.change "a" (Option.map (fun v -> v + 1)) |> Map.find "a") + (m |> Map.change "b" (fun _ -> Some 9) |> Map.count) * 10
+let testMapSetMapKeyOfBool () : int = let m = Map.ofList [ true, 1; false, 2 ] in Map.find true m * 10 + Map.find false m
+let testMapSetMapCharKeys () : int = let m = Map.ofList [ 'a', 1; 'b', 2 ] in Map.find 'b' m
+let testMapSetMapInt64Keys () : int = let m = Map.ofList [ 5L, 1; 9000000000L, 2 ] in Map.find 9000000000L m
+let testMapSetSetUnion () : int = Set.union (Set.ofList [ "a"; "b" ]) (Set.ofList [ "b"; "c" ]) |> Set.count
+let testMapSetSetInter () : int = Set.intersect (Set.ofList [ "a"; "b" ]) (Set.ofList [ "b"; "c" ]) |> Set.count
+let testMapSetSetDiff () : int = Set.difference (Set.ofList [ "a"; "b" ]) (Set.ofList [ "b"; "c" ]) |> Set.count
+let testMapSetSetOps () : int = (Set.ofList [ "a"; "b" ] + Set.ofList [ "c" ]).Count * 10 + (Set.ofList [ "a"; "b" ] - Set.ofList [ "a" ]).Count
+let testMapSetSetMap () : int = Set.map (fun (x: string) -> x.Length) (Set.ofList [ "a"; "bb"; "cc" ]) |> Set.count
+let testMapSetSetFilter () : int = Set.ofList [ 1; 2; 3; 4 ] |> Set.filter (fun x -> x % 2 = 0) |> Set.count
+let testMapSetSetToListOrder () : int = Set.ofList [ "b"; "c"; "a" ] |> Set.toList |> List.mapi (fun i x -> (i + 1) * x.Length) |> List.sum
+let testMapSetSetFold () : int = Set.ofList [ 1; 2; 3 ] |> Set.fold (fun acc x -> acc * 10 + x) 0
+let testMapSetSetMinMax () : int = let s = Set.ofList [ 5; 2; 9 ] in Set.minElement s * 100 + Set.maxElement s
+let testMapSetSetSubset () : int = (if Set.isSubset (Set.ofList [ "a" ]) (Set.ofList [ "a"; "b" ]) then 1 else 0) + (if Set.isSubset (Set.ofList [ "z" ]) (Set.ofList [ "a" ]) then 10 else 0)
+let testMapSetSetExists () : int = (if Set.exists (fun x -> x > 2) (Set.ofList [ 1; 3 ]) then 1 else 0) + (if Set.forall (fun x -> x > 2) (Set.ofList [ 1; 3 ]) then 10 else 0)
+let testMapSetSetAddRemove () : int = Set.empty |> Set.add "q" |> Set.add "r" |> Set.remove "q" |> Set.count
+let testMapSetSetOfArray () : int = Set.ofArray [| "a"; "b"; "a" |] |> Set.count
+let testMapSetSetOfSeq () : int = Set.ofSeq (Seq.ofList [ "a"; "b"; "a" ]) |> Set.count
+let testMapSetSetToSeqLen () : int = Set.ofList [ "a"; "b" ] |> Set.toSeq |> Seq.length
+let testMapSetSetIter () : int = let t = ref 0 in (Set.ofList [ 1; 2; 3 ] |> Set.iter (fun x -> t.Value <- t.Value + x)); t.Value
+let testMapSetSetOfTuples () : int = let s = Set.ofList [ (1, 2); (1, 2); (2, 1) ] in Set.count s + (if Set.contains (2, 1) s then 10 else 0)
+let testMapSetSetManyStrings () : int =
+    let mutable s = Set.empty
+    for i in 0 .. 4999 do s <- Set.add ("k" + string (i % 3000)) s
+    Set.count s + (if Set.contains "k2999" s then 10000 else 0)
+let testMapSetSetSortedMany () : int =
+    let mutable s = Set.empty
+    for i in 0 .. 19999 do s <- Set.add i s
+    Set.count s + Set.maxElement s
+let testMapSetSeqOverSet () : int = Set.ofList [ 1; 2; 3 ] |> Seq.sum
+let testMapSetSeqOverMap () : int = Map.ofList [ "a", 1; "b", 2 ] |> Seq.sumBy (fun kv -> kv.Value)
+let testMapSetListOfSet () : int = Set.ofList [ 3; 1; 2 ] |> List.ofSeq |> List.head
+let testMapSetMapEquality () : int = (if Map.ofList [ "a", 1; "b", 2 ] = Map.ofList [ "b", 2; "a", 1 ] then 1 else 0) + (if Map.ofList [ "a", 1 ] = Map.ofList [ "a", 2 ] then 10 else 0)
+let testMapSetSetEquality () : int = (if Set.ofList [ "a"; "b" ] = Set.ofList [ "b"; "a" ] then 1 else 0) + (if Set.ofList [ "a" ] = Set.ofList [ "b" ] then 10 else 0)
+
+// A parameter of a specialised function is no cell because the caller has a captured local of the same name: `m` is boxed in the loop below
+// (a stepped range is a closure here), and `passThrough` takes an `m` of its own.
+let private passThrough (m: 'T) (k: int) : 'T = m
+let testBoxedLocalNameLeak () : int =
+    let mutable m = 1
+    for i in 0 .. 2 .. 9 do m <- m + passThrough i i
+    m + (passThrough "xy" 0).Length + passThrough 100 0
+
+// `compare` and `hash` of a Set or a Map are those of their bindings in key order (not of the shape of the tree), so a Set is a key of a Map; and the rest of the surface
+let testMapSetSetCompare () : int = compare (Set.ofList [ 1 ]) (Set.ofList [ 2 ])
+let testMapSetSetHash () : int = if hash (Set.ofList [ 1; 2 ]) = hash (Set.ofList [ 2; 1 ]) then 1 else 0
+let testMapSetMapOfMapKey () : int = Map.find (Set.ofList [ 1; 2 ]) (Map.ofList [ Set.ofList [ 2; 1 ], 7 ]) 
+let testMapSetMapMinKeyValue () : int = fst (Map.ofList [ 3, "c"; 1, "a" ] |> Map.minKeyValue)
+let testMapSetMapValuesSeq () : int = (Map.ofList [ "a", 1 ] :> seq<_>) |> Seq.length
+let testMapSetSetUnionOfSeq () : int = Set.ofList [ 1; 2 ] |> Set.union (Set.ofSeq [ 3 ]) |> Set.count
+let testMapSetMapSeqMapSnd () : int = Map.ofList [ "a", 1; "b", 2 ] |> Seq.map (fun kv -> kv.Value) |> Seq.sum
+let testMapSetMapKeyTuple () : int = (Map.ofList [ "a", 1 ] |> Map.toSeq |> Seq.map fst |> Seq.head).Length
+let testMapSetMapPick () : int = Map.ofList [ "a", 1; "b", 2 ] |> Map.pick (fun k v -> if v = 2 then Some k.Length else None)
+let testMapSetMapTryPick () : int = Map.ofList [ "a", 1; "b", 2 ] |> Map.tryPick (fun k v -> if v = 3 then Some 1 else None) |> Option.defaultValue 0
+
+// `hash` of a list asks for the hash of every list type the module has, and some of them are lists of things this file has too: a `unit option` (a struct with a field of no type)
+// and a `byte[]` (an array of packed i8 elements, bound to a local of that type): the module was invalid, and only a large module has them.
+let testHashOfAListInALargeModule () : int = if hash [ 1; 2 ] = hash [ 1; 2 ] && hash [ 1; 2 ] <> hash [ 2; 1 ] then 1 else 0
+
+// `=`, `compare` and `hash` of a Set or a Map where no F# type says so: a field of a record (also an option of a Map), a tuple, a Map inside a Map, and generic code (`a = b` with `'T` a Map).
+type MsModel = { Items: Map<string, int>; Tags: Set<string>; Pick: Map<string, int> option }
+let msEqGeneric (a: 'T) (b: 'T) : bool = a = b
+let msCmpGeneric (a: 'T) (b: 'T) : int = compare a b
+let msHashGeneric (a: 'T) : int = hash a
+
+let testMapSetEqRecEqual () : int =
+    let a = { Items = Map.ofList [ "a", 1; "b", 2 ]; Tags = Set.ofList [ "x"; "y" ]; Pick = None }
+    let b = { Items = Map.ofList [ "b", 2; "a", 1 ]; Tags = Set.ofList [ "y"; "x" ]; Pick = None }
+    if a = b then 1 else 0
+let testMapSetEqRecDiffers () : int =
+    let a = { Items = Map.ofList [ "a", 1 ]; Tags = Set.ofList [ "x" ]; Pick = None }
+    (if a = { a with Tags = Set.ofList [ "z" ] } then 1 else 0) + (if a = { a with Items = Map.ofList [ "a", 2 ] } then 10 else 0) + (if a <> { a with Items = Map.empty } then 100 else 0)
+let testMapSetEqRecOptional () : int =
+    let a = { Items = Map.empty; Tags = Set.empty; Pick = Some (Map.ofList [ "k", 1; "j", 2 ]) }
+    let b = { Items = Map.empty; Tags = Set.empty; Pick = Some (Map.ofList [ "j", 2; "k", 1 ]) }
+    (if a = b then 1 else 0) + (if a = { b with Pick = None } then 10 else 0)
+let testMapSetEqGenericEqual () : int =
+    (if msEqGeneric (Map.ofList [ "a", 1; "b", 2 ]) (Map.ofList [ "b", 2; "a", 1 ]) then 1 else 0)
+    + (if msEqGeneric (Set.ofList [ 1; 2 ]) (Set.ofList [ 2; 1 ]) then 10 else 0)
+    + (if msEqGeneric (Set.ofList [ 1 ]) (Set.ofList [ 2 ]) then 100 else 0)
+let testMapSetEqTupleEqual () : int = if (Set.ofList [ 1; 2 ], 5) = (Set.ofList [ 2; 1 ], 5) then 1 else 0
+let testMapSetEqNestedEqual () : int = if Map.ofList [ "k", Set.ofList [ 1; 2 ] ] = Map.ofList [ "k", Set.ofList [ 2; 1 ] ] then 1 else 0
+let testMapSetEqListContains () : int = if List.contains (Map.ofList [ "a", 1 ]) [ Map.ofList [ "b", 2 ]; Map.ofList [ "a", 1 ] ] then 1 else 0
+let testMapSetEqGenericCompare () : int = msCmpGeneric (Set.ofList [ 1; 2 ]) (Set.ofList [ 1; 3 ])
+let testMapSetEqGenericHash () : int = if msHashGeneric (Set.ofList [ "a"; "b" ]) = msHashGeneric (Set.ofList [ "b"; "a" ]) then 1 else 0
+let testMapSetEqRecHash () : int =
+    let a = { Items = Map.ofList [ "a", 1; "b", 2 ]; Tags = Set.empty; Pick = None }
+    let b = { Items = Map.ofList [ "b", 2; "a", 1 ]; Tags = Set.empty; Pick = None }
+    if hash a = hash b then 1 else 0
+let testMapSetEqRecCompare () : int =
+    let a = { Items = Map.ofList [ "a", 1 ]; Tags = Set.ofList [ "x" ]; Pick = None }
+    compare a { a with Items = Map.ofList [ "a", 2 ] }
+let testMapSetEqSetOfSets () : int = Set.ofList [ Set.ofList [ 1; 2 ]; Set.ofList [ 2; 1 ]; Set.ofList [ 3 ] ] |> Set.count
+let testMapSetEqDistinctMaps () : int = [ Map.ofList [ "a", 1 ]; Map.ofList [ "a", 1 ]; Map.ofList [ "b", 1 ] ] |> List.distinct |> List.length
+
+// The functions of `List` and `Array` that have no inline form (`List.mapi2`, `zip3`, `foldBack2`, `transpose`, `allPairs`, `except`, `mapFold`, `scanBack`, `compareWith`; `Array.allPairs`,
+// `compareWith`, `foldBack2`, `mapFold`, `mapFoldBack`, `scanBack`) are the base library's (Collections/List.fs, Array.fs, Seq2.fs), called as any generic function; each result is what .NET gives.
+let testLibFnMapi2 () : int = List.mapi2 (fun i a b -> i * 100 + a * 10 + b) [ 1; 2 ] [ 3; 4 ] |> List.sum
+let testLibFnZip3 () : int = List.zip3 [ 1; 2 ] [ "a"; "bb" ] [ 3.0; 4.0 ] |> List.sumBy (fun (a, b, c) -> a + b.Length + int c)
+let testLibFnFoldBack2 () : int = List.foldBack2 (fun a b acc -> acc * 10 + a + b) [ 1; 2; 3 ] [ 10; 20; 30 ] 0
+let testLibFnTranspose () : int = List.transpose [ [ 1; 2; 3 ]; [ 4; 5; 6 ] ] |> List.mapi (fun i row -> (i + 1) * List.sum row) |> List.sum
+let testLibFnTransposeEmpty () : int = List.transpose ([] : int list list) |> List.length
+let testLibFnAllPairs () : int = List.allPairs [ 1; 2 ] [ "a"; "bb"; "c" ] |> List.mapi (fun i (a, b) -> (i + 1) * (a + b.Length)) |> List.sum
+let testLibFnExcept () : int = List.except [ 2; 4 ] [ 1; 2; 3; 3; 4; 5; 1 ] |> List.fold (fun acc x -> acc * 10 + x) 0
+let testLibFnExceptStrings () : int = List.except [ "b" ] [ "a"; "b"; "c"; "a" ] |> List.length
+let testLibFnMapFold () : int = let ys, s = List.mapFold (fun acc x -> x * 2, acc + x) 100 [ 1; 2; 3 ] in List.sum ys * 1000 + s
+let testLibFnScanBack () : int = List.scanBack (fun x acc -> x + acc * 2) [ 1; 2; 3 ] 0 |> List.fold (fun acc x -> acc * 10 + x) 0
+let testLibFnCompareWith () : int = List.compareWith (fun a b -> compare a b) [ 1; 2; 3 ] [ 1; 2; 4 ]
+let testLibFnCompareWithShort () : int = List.compareWith (fun a b -> compare a b) [ 1; 2 ] [ 1; 2; 4 ]
+let testLibFnCompareWithEqual () : int = List.compareWith (fun a b -> compare a b) [ 1; 2 ] [ 1; 2 ]
+let testLibFnAAllPairs () : int = Array.allPairs [| 1; 2 |] [| 10; 20; 30 |] |> Array.mapi (fun i (a, b) -> (i + 1) * (a + b)) |> Array.sum
+let testLibFnACompareWith () : int = Array.compareWith (fun a b -> compare a b) [| 1; 5 |] [| 1; 2; 3 |]
+let testLibFnAFoldBack2 () : int = Array.foldBack2 (fun a b acc -> acc * 10 + a + b) [| 1; 2; 3 |] [| 10; 20; 30 |] 0
+let testLibFnAMapFold () : int = let ys, s = Array.mapFold (fun acc x -> x * 2, acc + x) 100 [| 1; 2; 3 |] in Array.sum ys * 1000 + s
+let testLibFnAMapFoldBack () : int = let ys, s = Array.mapFoldBack (fun x acc -> x * 2 + acc, acc + x) [| 1; 2; 3 |] 100 in Array.sum ys * 1000 + s
+let testLibFnAScanBack () : int = Array.scanBack (fun x acc -> x + acc * 2) [| 1; 2; 3 |] 0 |> Array.fold (fun acc x -> acc * 10 + x) 0
+
+// the rest of the Set and Map functions the documentation lists (Set.singleton, foldBack, partition, isSuperset, isProperSubset, toArray; Map.tryFindKey, findKey, maxKeyValue)
+let testMapSetMoreSetSingleton () : int = Set.singleton "q" |> Set.count
+let testMapSetMoreSetFoldBack () : int = Set.foldBack (fun x acc -> acc * 10 + x) (Set.ofList [ 1; 2; 3 ]) 0
+let testMapSetMoreSetPartition () : int = let a, b = Set.ofList [ 1; 2; 3; 4; 5 ] |> Set.partition (fun x -> x > 3) in Set.count a * 10 + Set.count b
+let testMapSetMoreSetIsSuperset () : int = (if Set.isSuperset (Set.ofList [ 1; 2; 3 ]) (Set.ofList [ 2 ]) then 1 else 0) + (if Set.isSuperset (Set.ofList [ 1 ]) (Set.ofList [ 2 ]) then 10 else 0)
+let testMapSetMoreSetToArray () : int = Set.ofList [ 3; 1; 2 ] |> Set.toArray |> Array.fold (fun acc x -> acc * 10 + x) 0
+let testMapSetMoreSetIsProperSubset () : int = (if Set.isProperSubset (Set.ofList [ 1 ]) (Set.ofList [ 1; 2 ]) then 1 else 0) + (if Set.isProperSubset (Set.ofList [ 1 ]) (Set.ofList [ 1 ]) then 10 else 0)
+let testMapSetMoreMapTryFindKey () : int = Map.ofList [ "a", 1; "b", 2; "c", 2 ] |> Map.tryFindKey (fun _ v -> v = 2) |> Option.map (fun k -> k.Length + 10) |> Option.defaultValue 0
+let testMapSetMoreMapFindKey () : int = (Map.ofList [ "a", 1; "bb", 2 ] |> Map.findKey (fun _ v -> v = 2)).Length
+let testMapSetMoreMapMaxKeyValue () : int = snd (Map.ofList [ 3, 30; 1, 10; 2, 20 ] |> Map.maxKeyValue)
+let testMapSetMoreMapMinKeyValueKey () : int = fst (Map.ofList [ 3, 30; 1, 10; 2, 20 ] |> Map.minKeyValue)
+let testMapSetMoreSetIsEmptyModule () : int = (if Set.isEmpty (Set.empty<int>) then 1 else 0) + (if Set.isEmpty (Set.ofList [ 1 ]) then 10 else 0)
+let testMapSetMoreSetEmptyAdd () : int = (Set.empty<string> |> Set.add "a" |> Set.add "b" |> Set.add "a").Count
+
+// An exception with a payload is caught by its type, and the payload is read (a tuple payload too): this was listed as a gap and is not one (measured 2026-12-22).  `() = ()` and `compare () ()` (the one value of unit).
+exception MsErr of string
+exception MsCoded of int * string
+
+let testExnCatchPayload () : int =
+    try
+        raise (MsErr "boom")
+    with
+    | MsErr m -> m.Length
+
+let testExnCatchTuple () : int =
+    try
+        raise (MsCoded(7, "x"))
+    with
+    | MsCoded(c, s) -> c * 10 + s.Length
+
+let testExnCatchOther () : int =
+    try
+        raise (MsErr "a")
+    with
+    | MsCoded(c, _) -> c
+    | MsErr m -> 100 + m.Length
+
+let testExnCatchFailwith () : int =
+    try
+        failwith "oops"
+    with
+    | MsErr _ -> 1
+    | e -> e.Message.Length
+
+
+let testUnitUnitEq () : int = if () = () then 1 else 0
+let testUnitUnitNe () : int = if () <> () then 1 else 0
+let testUnitUnitCompare () : int = compare () ()
+
+// `string` of a list ("[1; 2; 3]", each element as `string` gives it: strings, bools, chars, floats, the cases of a union), as .NET prints it
+type MsColor = MsRed | MsGreen | MsBlue
+
+let testStringOfListInts () : int = (string [ 1; 2; 3 ]).Length
+let testStringOfListEmpty () : int = (string ([] : int list)).Length
+let testStringOfListStrings () : int = (string [ "ab"; "c" ]).Length
+let testStringOfListBools () : int = (string [ true; false ]).Length
+let testStringOfListChars () : int = (string [ 'a'; 'b' ]).Length
+let testStringOfListFloats () : int = (string [ 1.5; 2.0 ]).Length
+let testStringOfListUnions () : int = (string [ MsRed; MsBlue ]).Length
+let testStringOfListInterp () : int = (sprintf "<%s>" (string [ 10; 200 ])).Length
+let testStringOfListConcat () : int = ("xs: " + string [ 1 ]).Length
+
+// A generic function whose Error branch raises and then gives `Unchecked.defaultof<'a>`, and whose Ok branch gives a record (a non-null reference): the default after the throw was a nullable
+// null, and the block did not validate (`Expect.wantOk` of the test framework with a list as the error: the CI of fsharp-wasm-medical).
+type MsBox = { N: int }
+exception MsFail of string
+let private failNow (msg: string) : unit = raise (MsFail msg)
+let private wantOkOf (r: Result<'a, 'e list>) (msg: string) : 'a =
+    match r with
+    | Ok v -> v
+    | Error e ->
+        failNow (msg + ": " + string e)
+        Unchecked.defaultof<'a>
+let testFailwithInANonNullBranch () : int =
+    let ok = wantOkOf (Ok { N = 5 } : Result<MsBox, string list>) "x"
+    let caught = try (wantOkOf (Error [ "bad" ]) "y" : MsBox).N with MsFail m -> m.Length
+    ok.N + caught
+
+// Types that override Equals, GetHashCode and ToString (a class, a record with [<CustomEquality>]): they compile with one, two or three of them (the vtable of System.Object has its three slots,
+// the others default), and `=`, `hash`, `string`, a Dictionary key, a HashSet, `List.contains` and `List.distinct` use the override.  Each result is what .NET gives.
+type EqPt(x: int, y: int) =
+    member _.X = x
+    member _.Y = y
+    override p.Equals(o: obj) = match o with :? EqPt as q -> q.X = p.X && q.Y = p.Y | _ -> false
+    override p.GetHashCode() = p.X * 31 + p.Y
+    override p.ToString() = sprintf "(%d,%d)" p.X p.Y
+
+type EqOnly(v: int) =
+    member _.V = v
+    override o.Equals(x: obj) = match x with :? EqOnly as q -> q.V % 10 = o.V % 10 | _ -> false
+    override o.GetHashCode() = o.V % 10
+
+[<CustomEquality; NoComparison>]
+type EqKey = { A: int; B: string }
+    with
+        override x.Equals(o: obj) = match o with :? EqKey as k -> k.A = x.A | _ -> false
+        override x.GetHashCode() = x.A
+
+let testEqOverridePtEquals () : int = if EqPt(1, 2).Equals(EqPt(1, 2) :> obj) then 1 else 0
+let testEqOverridePtEqOp () : int = if EqPt(1, 2) = EqPt(1, 2) then 1 else 0
+let testEqOverridePtNe () : int = if EqPt(1, 2) <> EqPt(1, 3) then 1 else 0
+let testEqOverridePtHash () : int = (EqPt(1, 2)).GetHashCode()
+let testEqOverridePtHashOp () : int = hash (EqPt(1, 2))
+let testEqOverridePtToString () : int = (EqPt(12, 3).ToString()).Length
+let testEqOverridePtString () : int = (string (EqPt(12, 3))).Length
+let testEqOverridePtDict () : int = let d = System.Collections.Generic.Dictionary<EqPt, int>() in d.[EqPt(1, 2)] <- 5; d.[EqPt(1, 2)] <- 7; d.Count * 100 + d.[EqPt(1, 2)]
+let testEqOverridePtHashSet () : int = let s = System.Collections.Generic.HashSet<EqPt>() in s.Add(EqPt(1, 2)) |> ignore; s.Add(EqPt(1, 2)) |> ignore; s.Add(EqPt(2, 1)) |> ignore; s.Count
+let testEqOverridePtListContains () : int = if List.contains (EqPt(1, 2)) [ EqPt(3, 4); EqPt(1, 2) ] then 1 else 0
+let testEqOverridePtDistinct () : int = [ EqPt(1, 2); EqPt(1, 2); EqPt(3, 4) ] |> List.distinct |> List.length
+let testEqOverrideOnlyEq () : int = (if EqOnly(3) = EqOnly(13) then 1 else 0) + (if EqOnly(3) = EqOnly(4) then 10 else 0)
+let testEqOverrideKeyEq () : int = (if { A = 1; B = "x" } = { A = 1; B = "y" } then 1 else 0) + (if { A = 1; B = "x" } = { A = 2; B = "x" } then 10 else 0)
+let testEqOverrideKeyHash () : int = hash { A = 7; B = "q" }
+let testEqOverrideKeyDict () : int = let d = System.Collections.Generic.Dictionary<EqKey, int>() in d.[{ A = 1; B = "x" }] <- 1; d.[{ A = 1; B = "other" }] <- 2; d.Count

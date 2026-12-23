@@ -81,7 +81,7 @@ let rec unify (declared: Type) (actual: Type) (acc: Map<string, Type>) : Map<str
     | Type.LambdaType(d1, d2), Type.LambdaType(a1, a2) -> unify d2 a2 (unify d1 a1 acc)
     | Type.DelegateType(ds, dr), Type.DelegateType(xs, ar) when ds.Length = xs.Length ->
         unify dr ar (List.fold2 (fun m d a -> unify d a m) acc ds xs)
-    | Type.DeclaredType(de, dargs), Type.DeclaredType(ae, aargs) when de.FullName = ae.FullName && dargs.Length = aargs.Length ->
+    | Type.DeclaredType(de, dargs), Type.DeclaredType(ae, aargs) when libraryTypeName de.FullName = libraryTypeName ae.FullName && dargs.Length = aargs.Length ->
         List.fold2 (fun m d a -> unify d a m) acc dargs aargs
     | _ -> acc
 
@@ -128,20 +128,21 @@ let private inferTypeArgs (memberDecl: MemberDecl) (info: CallInfo) (resultFable
 /// Try to specialize a call to a generic function (or a member / constructor of a generic class).
 /// Returns Some(WExpr.Call to the specialized version) or None if not applicable.
 /// None means: fall through to the regular (unspecialized) call handling.
-let trySpecializeCall
+let private specializeCore
     (ctx: Ctx)
     (eval: Ctx -> Expr -> WExpr)
     (funcName: string)
     (declFile: string option)
     (info: CallInfo)
     (resultFableType: Type)
+    (explicit: ((string * WType) list * WExpr list) option)
     : WExpr option =
 
     // 1. Is this function body registered (i.e., defined in-module)?
     // The plain name is not unique (a private `show` in two files): where the call says which file declares the function, that file's declaration is the one.
     let byFile =
         match declFile with
-        | Some f -> (match ctx.GenericDeclsByFile.TryGetValue((f, funcName)) with | true, e -> Some e | _ -> None)
+        | Some f -> (match ctx.GenericDeclsByFile.TryGetValue((FileKeys.keyOf ctx f, funcName)) with | true, e -> Some e | _ -> None)
         | None -> None
     let isCtor, registered =
         match ctx.GenericCtors.TryGetValue funcName with
@@ -172,7 +173,8 @@ let trySpecializeCall
         // 2. The type arguments: stated by the call, or read off its types.
         //    A generic class's constructor takes them from the instance type it returns.
         let stated : (string * WType) list option =
-            if info.GenericArgs.IsEmpty then None
+            if explicit.IsSome then explicit |> Option.map fst     // the caller has the types already (`specializeNamed`)
+            elif info.GenericArgs.IsEmpty then None
             else
                 // 3. The call states them: names in declaration order via the declaring compiler.
                 match memberDecl.MemberRef with
@@ -228,6 +230,9 @@ let trySpecializeCall
         let isOptional (a: Ident) = match a.Type with Type.Option _ -> true | _ -> false
         let omittedOptional (given: int) = memberDecl.Args |> List.skip (min given memberDecl.Args.Length) |> List.forall isOptional
         let wArgs =
+            match explicit with
+            | Some(_, given) -> given
+            | None ->
             let receiver =
                 match info.ThisArg with
                 | Some t when memberDecl.Args.Length = info.Args.Length + 1
@@ -254,7 +259,9 @@ let trySpecializeCall
             if not missing.IsEmpty && missing |> List.forall isOptional then
                 given @ (missing |> List.map (fun a -> WExpr.Const(WConst.Null(mapTypeKnown substCtx a.Type))))
             else given
-        let retTy = mapTypeKnown ctx resultFableType
+        let retTy =
+            if explicit.IsSome then mapResultTypeKnown { ctx with TypeSubst = List.zip paramNames wTypeArgs |> Map.ofList } memberDecl.Body.Type
+            else mapTypeKnown ctx resultFableType
 
         // 6. Already emitted? Just emit a call — body is already in ctx.Functions.
         if ctx.MonoCache.ContainsKey(mangledName) then
@@ -274,7 +281,8 @@ let trySpecializeCall
                 match byFile with
                 | Some (_, _, a) -> a
                 | None -> (match ctx.GenericFuncAliases.TryGetValue funcName with | true, a -> a | _ -> ctx.FuncNameAlias)
-            let ctx' = { ctx with TypeSubst = subst; CurrentFunc = Some mangledName; Compiler = declCom; FuncNameAlias = declAlias }
+            // The caller's boxed locals are names of the caller's scope: a parameter of the specialised function that is called `m` is no cell because the caller has a captured `m`.
+            let ctx' = { ctx with TypeSubst = subst; CurrentFunc = Some mangledName; Compiler = declCom; FuncNameAlias = declAlias; BoxedLocals = Map.empty }
             let ctx' =
                 (ctx', memberDecl.Args)
                 ||> List.fold (fun c a -> c.WithLocal(a.Name, mapTypeKnown c a.Type))
@@ -314,6 +322,15 @@ let trySpecializeCall
                     Exported = false }
             ctx.Functions.Add(func |> resolveLocals)
             Some(WExpr.Call(mangledName, wArgs, retTy'))
+
+/// Try to specialize a call to a generic function (or a member / constructor of a generic class): the type arguments are the call's, or read off the types of its arguments.
+let trySpecializeCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (funcName: string) (declFile: string option) (info: CallInfo) (resultFableType: Type) : WExpr option =
+    specializeCore ctx eval funcName declFile info resultFableType None
+
+/// The same for a call whose arguments are compiled already and whose type arguments are known as WebAssembly types (what a Set or a Map of a given instantiation is):
+/// `specializeNamed ctx eval "toList" file [ "K", string; "V", int ] [ map ]`.
+let specializeNamed (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (funcName: string) (declFile: string option) (named: (string * WType) list) (wArgs: WExpr list) : WExpr option =
+    specializeCore ctx eval funcName declFile (CallInfo.Create()) Type.Unit (Some(named, wArgs))
 
 /// `String.Join(sep, xs)` with non-string elements: each element is converted first (`string x`).
 let private stringifyItems (ctx: Ctx) (itemsType: Fable.Type) (items: WExpr) : WExpr =
@@ -431,6 +448,50 @@ let private stringComparisonArg (args: Fable.Expr list) : int option =
         | Fable.Type.Number(_, NumberInfo.IsEnum e) -> e.FullName = "System.StringComparison"
         | _ -> false)
 
+/// The bindings of a `Set` or a `Map` in key order, as a list (the library's `toList`, instantiated for the type of the collection); `None` for any other value.  The type is read off
+/// the WebAssembly type of `collection` (`CollectionTypes`, which `mapTypeKnown` fills), so this works where the F# type is a type parameter (`Expect.equal a b` of two Maps) and where the
+/// collection is a field of a record that is compared.  A seq is a list for this target, and two collections are equal when their bindings are.
+let collectionBindings (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (collection: WExpr) : WExpr option =
+    match exprWType collection with
+    | WType.Ref(idx, _) ->
+        match ctx.CollectionTypes.TryGetValue idx with
+        | true, (libName, args) ->
+            let declaredIn =
+                match ctx.DeclaredTypes.TryGetValue libName with
+                | true, { Path = SourcePath file } -> Some file
+                | _ -> None
+            let names = if libName = libraryTypeName "Microsoft.FSharp.Collections.FSharpMap" then [ "K"; "V" ] else [ "T" ]
+            specializeNamed ctx eval "toList" declaredIn (List.zip names args) [ collection ]
+        | _ -> None
+    | _ -> None
+
+/// The functions that the base library defines for a module of F# (FSharp.Wasm.Core/Collections: Map.fs, Set.fs, List.fs, Array.fs, and Seq2.fs, where the front end keeps `except`): a call of `Map.find`, `Set.contains`, `List.zip3`, a member of
+/// `Map<_,_>` or `Set<_>` (`m.Count`, `m.[k]`, `s.Contains x`, `s1 + s2`) is a call of the library's function, instantiated for the types of the call as any generic function.  The file a call's
+/// import names is the file that defines the function: a function the library does not declare is none of this one's business (the inline handlers after it, or an error).  Fable appends the
+/// comparison to the calls that make a collection (`ofList`, `empty`, `singleton`) and the library takes it first; two names of the Map differ (`Map.map` is `mapValues` there, `iterate` is `iter`).
+let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) : WExpr option =
+    let stem = FileKeys.keyOfImport ctx importInfo.Path
+    // "./Set.fs" and "./Map.fs" are the paths of the calls the normalisation makes itself (a `for x in set`), which name the library by its file
+    let isLibrary = isCoreLibraryPath ctx importInfo.Path || importInfo.Path = "./Set.fs" || importInfo.Path = "./Map.fs"
+    // only these files: the others (the portable System.Collections.Generic classes among them) are instantiated by the rules of their own
+    if not isLibrary || not (List.contains stem [ "Map"; "Set"; "List"; "Array"; "Seq2" ]) then None
+    else
+        let name, args =
+            match stem, importInfo.Selector, info.Args with
+            | ("Map" | "Set"), ("ofList" | "ofArray" | "ofSeq" | "singleton" as sel), [ x; comparer ] -> sel, [ comparer; x ]
+            | ("Map" | "Set"), "empty", [ comparer ] -> "empty", [ comparer ]
+            | "Map", "map", _ -> "mapValues", info.Args
+            | ("Map" | "Set"), "iterate", _ -> "iter", info.Args
+            // `except` is handed the equality of its element type as a third argument: the library's uses `=`, which is the structural one
+            | _, ("List_except" | "Array_except" as sel), [ excluded; xs; _equality ] -> sel, [ excluded; xs ]
+            | _, sel, _ -> sel, info.Args
+        if not (ctx.GenericDeclsByFile.ContainsKey((stem, name))) then None
+        else
+            // the call of a getter or a method without arguments (`m.Count`, `s.IsEmpty`) carries a `()`, which the library's function does not declare
+            let args = if info.ThisArg.IsSome then args |> List.filter (fun a -> match a with Value(UnitConstant, _) -> false | _ -> true) else args
+            // the type arguments the call states are those of F#'s own function (`Map.fold<'Key,'T,'State>`), in its order: the library's say theirs by the types of the arguments instead
+            trySpecializeCall ctx eval name (Some(resolveImportPath ctx importInfo.Path)) { info with Args = args; GenericArgs = [] } typ
+
 let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) (wArgs: WExpr list) : WExpr =
     if isRecordConstructorCall ctx importInfo.Selector info typ then recordDefault ctx typ wArgs else
     let ty = mapTypeKnown ctx typ
@@ -456,8 +517,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             fun () -> ResizeArrayOps.tryImport   eval ctx importStem sel info.Args typ
             fun () -> Array2DOps.tryImport       eval ctx sel info.Args typ
             fun () -> ParseOps.tryImport         ctx importStem sel info.Args wArgs
-            fun () -> tryMapInline               ctx importStem sel wArgs
-            fun () -> trySetInline               ctx importStem sel wArgs
+            fun () -> tryLibraryCall             ctx eval importInfo info typ
             // ── List combinators ────────────────────────────────────────────────────
             fun () -> tryListFoldInline           eval ctx sel info.Args
             fun () -> tryListFoldBackInline       eval ctx sel info.Args typ
@@ -492,11 +552,24 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     match r with
     | Some result -> result
     | None ->
+    // `=`, `compare` and `hash` of a Set or a Map are those of their bindings in key order: the tree has a shape of its own, which two equal collections need not share
+    let wArgs =
+        match sel with
+        | "equals" | "op_Equality" | "equalArrays" | "equalsWith" | "compare" | "compareArrays" | "numberHash" | "safeHash" | "structuralHash" | "arrayHash" | "fastStructuralHash" ->
+            wArgs |> List.map (fun w -> collectionBindings ctx eval w |> Option.defaultValue w)
+        | _ -> wArgs
     match sel, wArgs, ty with
+    // ── `string` of a list (or an array, which Fable hands the same call): "[1; 2; 3]", each element as `string` gives it ──
+    | "seqToString", [ items ], WType.Ref(si, _) when si = StringTypeIdx && not info.Args.IsEmpty ->
+        let strRef = WType.Ref(StringTypeIdx, false)
+        let lit (text: string) = WExpr.ArrayNewFixed(StringTypeIdx, text |> Seq.map (fun c -> WExpr.Const(WConst.I32(int c))) |> Seq.toList, strRef)
+        let concat a b = WExpr.Call(ctx.UseHelper "$strConcat", [ a; b ], strRef)
+        concat (concat (lit "[") (strJoin ctx (lit "; ") (stringifyItems ctx (List.last info.Args).Type items))) (lit "]")
     // ── Structural equality: Fable compiles record/DU/tuple `=` as Util.equals/equalArrays ──
     // `a = b` of two objects of a class: the same object (a record, a union or a tuple is compared by its content)
     | ("equals" | "op_Equality" | "equalArrays"), [a; b], WType.I32
-        when (match info.Args with x :: _ -> isClassInstance ctx x | [] -> false) ->
+        when (match info.Args with x :: _ -> isClassInstance ctx x | [] -> false)
+             && (match exprWType a with WType.Ref(idx, _) -> not (ctx.EqualityOverrides.ContainsKey idx) | _ -> true) ->
         WExpr.Compare(WCompareOp.RefEq, a, b)
     | ("equals" | "op_Equality" | "equalArrays"), [a; b], WType.I32
     | "equalsWith", [_; a; b], WType.I32 ->
@@ -909,14 +982,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         let refTypeIdx = getOrAddRefCellType ctx innerWType
         WExpr.StructNew(refTypeIdx, [initVal], WType.Ref(refTypeIdx, false))
     // ── Unchecked.defaultof<'T> — zero-like value for type T ──────────────────────
-    | "defaultOf", [], _ ->
-        match ty with
-        | WType.Ref(_, _) -> WExpr.Const(WConst.Null ty)
-        | WType.I32 -> i32Zero
-        | WType.I64 -> i64Const 0L
-        | WType.F32 -> f32Const 0.0f
-        | WType.F64 -> f64Const 0.0
-        | _ -> WExpr.Nop
+    | "defaultOf", [], _ -> FSharpCoreReplacements.tryHandleDefaultOf ctx [] ty |> Option.defaultValue WExpr.Nop
     // ── IDisposable.Dispose: `use`, an explicit `x.Dispose()`, a builder's `Using` — Fable calls them all `disposeSafe` ─────
     | "disposeSafe", [wObj], _ ->
         disposeCall ctx wObj
@@ -1223,6 +1289,22 @@ let private transformCallCore
                             | WType.Ref(si, _) -> si = StringTypeIdx
                             | _ -> false) ->
                 WExpr.Call("consolePrint", [ str ], WType.Void)
+            | _ -> indirectCall ctx eval callee info wArgs ty
+        // ── `x.Equals y`, `x.GetHashCode()`, `x.ToString()` of a type that overrides it: the override ───────────
+        | Fable.Expr.Get(recv, GetKind.FieldGet fi, _, _)
+            when (fi.Name = "Equals" || fi.Name = "GetHashCode" || fi.Name = "ToString")
+                 && (match recv.Type with
+                     | Fable.Type.DeclaredType(e, _) -> ctx.Functions.Exists(fun f -> f.Name = e.FullName + "_" + fi.Name)
+                     | _ -> false) ->
+            let (Fable.Type.DeclaredType(e, _)) = recv.Type
+            let fn = ctx.Functions |> Seq.findBack (fun f -> f.Name = e.FullName + "_" + fi.Name)
+            WExpr.Call(fn.Name, eval ctx recv :: wArgs, fn.Result)
+        // ── `a.Equals b` of two Sets or two Maps (what `=` is for them): their bindings are equal ───────────────
+        | Fable.Expr.Get(a, GetKind.FieldGet fi, _, _)
+            when fi.Name = "Equals" && info.Args.Length = 1
+                 && (match a.Type with Type.DeclaredType(e, _) -> libraryTypeName e.FullName <> e.FullName | _ -> false) ->
+            match collectionBindings ctx eval (eval ctx a), collectionBindings ctx eval (eval ctx info.Args.Head) with
+            | Some left, Some right -> structuralEquals ctx left right
             | _ -> indirectCall ctx eval callee info wArgs ty
         // ── StringBuilder.ToString() ─────────────────────────────────────────────
         // Fable's generic Object.ToString replacement yields `sb.toString()` (a FieldGet callee on

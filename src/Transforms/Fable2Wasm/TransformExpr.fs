@@ -877,6 +877,9 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
             match trySpecializeCall ctx transformExpr selector None (Fable.CallInfo.Create(thisArg = innerExpr, args = [ Fable.Expr.Value(Fable.ValueKind.UnitConstant, None) ])) targetTy with
             | Some call -> call
             | None -> w
+        // `s :> seq<_>` of a `Set` or a `Map`: the list of its bindings; a seq is a list here
+        | Fable.Type.DeclaredType(e, _), target when isSeqType target && libraryTypeName e.FullName <> e.FullName ->
+            collectionBindings ctx transformExpr w |> Option.defaultValue w
         | _, target when isSeqType target -> w
         | _ -> buildTypeCast ctx w targetTy
 
