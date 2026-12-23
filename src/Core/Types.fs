@@ -232,6 +232,10 @@ type Ctx =
         /// and `hash` need to turn such a value into its bindings, where no F# type is at hand (a field of a record, an `'a` that is a Map).
         CollectionTypes: System.Collections.Generic.Dictionary<int, string * WType list>
 
+        /// The types that override `Equals` and `GetHashCode`, by the index of their struct: the compiled functions (`Equals(self, other: eqref)`, `GetHashCode(self)`).  `=`, `hash`, a Dictionary key,
+        /// `List.contains` and the fields of a record that is compared use them in place of the structure of the type.
+        EqualityOverrides: System.Collections.Generic.Dictionary<int, string option * string option>
+
         /// Host callbacks (function-typed arguments of JS imports): signature key → index into `CallbackTramps`.
         CallbackSigs: System.Collections.Generic.Dictionary<string, int>
         /// Per callback signature: (trampoline function name, number of boxed JS arguments it takes).
@@ -341,6 +345,7 @@ type Ctx =
             GenericCtors = System.Collections.Generic.Dictionary<string, ICompilerCore * Fable.ClassDecl>()
             DeclaredTypes = System.Collections.Generic.Dictionary<string, Fable.EntityRef>()
             CollectionTypes = System.Collections.Generic.Dictionary<int, string * WType list>()
+            EqualityOverrides = System.Collections.Generic.Dictionary<int, string option * string option>()
             CallbackSigs = System.Collections.Generic.Dictionary<string, int>()
             CallbackTramps = new ResizeArray<string * int>()
             ResizeArrayRegistry = System.Collections.Generic.Dictionary<string, int * int>()

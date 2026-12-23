@@ -148,6 +148,9 @@ let primitiveToString (ctx: Ctx) (fableType: Fable.AST.Fable.Type) (wv: WExpr) :
         WExpr.ArrayNewFixed(StringTypeIdx, s |> Seq.map (fun c -> WExpr.Const(WConst.I32(int c))) |> Seq.toList, strRef)
     match fableType, exprWType wv with
     | Fable.AST.Fable.Type.Char, _ -> charToString wv
+    // a type that overrides `ToString` (a class, a record, a union): `string x` is that
+    | Fable.AST.Fable.Type.DeclaredType(entRef, _), WType.Ref _ when ctx.Functions.Exists(fun f -> f.Name = entRef.FullName + "_ToString") ->
+        WExpr.Call(entRef.FullName + "_ToString", [ wv ], strRef)
     | Fable.AST.Fable.Type.DeclaredType(entRef, _), _ when (match ctx.Compiler.TryGetEntity entRef with Some e -> e.IsFSharpUnion | None -> false) ->
         unionToString ctx (ctx.Compiler.TryGetEntity entRef).Value wv
     | Fable.AST.Fable.Type.Boolean, _ -> WExpr.If(wv, lit "True", lit "False", strRef)

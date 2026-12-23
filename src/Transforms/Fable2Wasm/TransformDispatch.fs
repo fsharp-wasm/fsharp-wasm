@@ -568,7 +568,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // ── Structural equality: Fable compiles record/DU/tuple `=` as Util.equals/equalArrays ──
     // `a = b` of two objects of a class: the same object (a record, a union or a tuple is compared by its content)
     | ("equals" | "op_Equality" | "equalArrays"), [a; b], WType.I32
-        when (match info.Args with x :: _ -> isClassInstance ctx x | [] -> false) ->
+        when (match info.Args with x :: _ -> isClassInstance ctx x | [] -> false)
+             && (match exprWType a with WType.Ref(idx, _) -> not (ctx.EqualityOverrides.ContainsKey idx) | _ -> true) ->
         WExpr.Compare(WCompareOp.RefEq, a, b)
     | ("equals" | "op_Equality" | "equalArrays"), [a; b], WType.I32
     | "equalsWith", [_; a; b], WType.I32 ->
@@ -1296,6 +1297,15 @@ let private transformCallCore
                             | _ -> false) ->
                 WExpr.Call("consolePrint", [ str ], WType.Void)
             | _ -> indirectCall ctx eval callee info wArgs ty
+        // ── `x.Equals y`, `x.GetHashCode()`, `x.ToString()` of a type that overrides it: the override ───────────
+        | Fable.Expr.Get(recv, GetKind.FieldGet fi, _, _)
+            when (fi.Name = "Equals" || fi.Name = "GetHashCode" || fi.Name = "ToString")
+                 && (match recv.Type with
+                     | Fable.Type.DeclaredType(e, _) -> ctx.Functions.Exists(fun f -> f.Name = e.FullName + "_" + fi.Name)
+                     | _ -> false) ->
+            let (Fable.Type.DeclaredType(e, _)) = recv.Type
+            let fn = ctx.Functions |> Seq.findBack (fun f -> f.Name = e.FullName + "_" + fi.Name)
+            WExpr.Call(fn.Name, eval ctx recv :: wArgs, fn.Result)
         // ── `a.Equals b` of two Sets or two Maps (what `=` is for them): their bindings are equal ───────────────
         | Fable.Expr.Get(a, GetKind.FieldGet fi, _, _)
             when fi.Name = "Equals" && info.Args.Length = 1

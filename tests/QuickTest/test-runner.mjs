@@ -1249,6 +1249,22 @@ check("string of a list: strConcat", 7, exp.testStringOfListConcat());
 
 check("a failwith in a branch of a generic function whose other branch gives a record: valid, and the failure is caught", 13, exp.testFailwithInANonNullBranch());
 
+check("overrides of Equals, GetHashCode and ToString: ptEquals", 1, exp.testEqOverridePtEquals());
+check("overrides of Equals, GetHashCode and ToString: ptEqOp", 1, exp.testEqOverridePtEqOp());
+check("overrides of Equals, GetHashCode and ToString: ptNe", 1, exp.testEqOverridePtNe());
+check("overrides of Equals, GetHashCode and ToString: ptHash", 33, exp.testEqOverridePtHash());
+check("overrides of Equals, GetHashCode and ToString: ptHashOp", 33, exp.testEqOverridePtHashOp());
+check("overrides of Equals, GetHashCode and ToString: ptToString", 6, exp.testEqOverridePtToString());
+check("overrides of Equals, GetHashCode and ToString: ptString", 6, exp.testEqOverridePtString());
+check("overrides of Equals, GetHashCode and ToString: ptDict", 107, exp.testEqOverridePtDict());
+check("overrides of Equals, GetHashCode and ToString: ptHashSet", 2, exp.testEqOverridePtHashSet());
+check("overrides of Equals, GetHashCode and ToString: ptListContains", 1, exp.testEqOverridePtListContains());
+check("overrides of Equals, GetHashCode and ToString: ptDistinct", 2, exp.testEqOverridePtDistinct());
+check("overrides of Equals, GetHashCode and ToString: onlyEq", 1, exp.testEqOverrideOnlyEq());
+check("overrides of Equals, GetHashCode and ToString: keyEq", 1, exp.testEqOverrideKeyEq());
+check("overrides of Equals, GetHashCode and ToString: keyHash", 7, exp.testEqOverrideKeyHash());
+check("overrides of Equals, GetHashCode and ToString: keyDict", 1, exp.testEqOverrideKeyDict());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

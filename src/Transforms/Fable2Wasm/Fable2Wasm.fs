@@ -89,7 +89,35 @@ let private wireInterfaces (ctx: Ctx) (classDecl: Fable.ClassDecl) (typeIdx: int
                     let ps = List.map snd func.Params
                     keyFor ifaceEntityRef ifaceMemberInfo.CompiledName ps func.Result, ifaceMemberInfo.CompiledName, qualName, ps, func.Result)
             | _ -> None)
-    VT.wireImplementation ctx classDecl.Entity.FullName typeIdx members
+    // A type that overrides Equals and GetHashCode is compared and hashed by them (`=`, `hash`, a Dictionary key, `List.contains`, the field of a record that is compared).
+    let entityName = classDecl.Entity.FullName
+    let compiled (name: string) = ctx.Functions |> Seq.tryFindBack (fun f -> f.Name = $"{entityName}_{name}")
+    let equalsFn = compiled "Equals" |> Option.filter (fun f -> f.Params.Length = 2 && snd f.Params.[1] = WType.EqRef && f.Result = WType.I32) |> Option.map (fun f -> f.Name)
+    let hashFn = compiled "GetHashCode" |> Option.filter (fun f -> f.Params.Length = 1 && f.Result = WType.I32) |> Option.map (fun f -> f.Name)
+    if equalsFn.IsSome || hashFn.IsSome then ctx.EqualityOverrides.[typeIdx] <- (equalsFn, hashFn)
+    // The vtable of `System.Object` has its three slots (Equals, GetHashCode, ToString) for every type that overrides one of them: the others are the defaults of the object (the same
+    // object, the hash of the structure, the name of the type).
+    let members =
+        if not (members |> List.exists (fun (iface, _, _, _, _) -> iface = "System.Object")) then members
+        else
+            let self = WType.Ref(typeIdx, false)
+            let strRef = WType.Ref(StringTypeIdx, false)
+            let has (m: string) = members |> List.exists (fun (iface, name, _, _, _) -> iface = "System.Object" && name = m)
+            let add (m: string) (ps: (string * WType) list) (ret: WType) (body: WExpr) =
+                let fname = $"{entityName}$default_{m}"
+                ctx.Functions.Add { Name = fname; Params = ps; Result = ret; Locals = []; Body = body; Exported = false }
+                ("System.Object", m, fname, ps |> List.map snd, ret)
+            let me = WExpr.LocalGet("self", self)
+            members
+            @ [ if not (has "Equals") then
+                    add "Equals" [ "self", self; "other", WType.EqRef ] WType.I32 (WExpr.Compare(WCompareOp.RefEq, me, WExpr.LocalGet("other", WType.EqRef)))
+                if not (has "GetHashCode") then
+                    // a record or a union is hashed by its structure; any other object has no address to read here, so its hash is the same for all (correct, only slow: `identityHash`)
+                    let structural = (match ctx.Compiler.TryGetEntity classDecl.Entity with Some e -> e.IsFSharpRecord || e.IsFSharpUnion | None -> false)
+                    add "GetHashCode" [ "self", self ] WType.I32 (if structural then WasmGc.Runtime.Equality.structuralHash ctx me else WExpr.Const(WConst.I32 0))
+                if not (has "ToString") then
+                    add "ToString" [ "self", self ] strRef (WExpr.ArrayNewFixed(StringTypeIdx, entityName |> Seq.map (fun c -> WExpr.Const(WConst.I32(int c))) |> Seq.toList, strRef)) ]
+    VT.wireImplementation ctx entityName typeIdx members
 
 /// A module-level value whose initialiser is not a scalar literal: it is computed once and kept, not recomputed (a
 /// literal is as cheap to repeat as to read).
