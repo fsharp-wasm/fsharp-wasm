@@ -237,7 +237,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: fsharp-wasm/fsharp-wasm-core
-          ref: a11f48d36ff618f65d357086b9b26fbd867ff18c
+          ref: f7680de4b04a7485da3c66ae50487e6c15e79e92
           path: .deps/fsharp-wasm-core
           submodules: true
 

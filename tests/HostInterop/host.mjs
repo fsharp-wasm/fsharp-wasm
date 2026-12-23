@@ -18,6 +18,9 @@ export const hostImports = (getInstance, onCallback = () => {}) => {
       arrLen: (a) => a.length,
       arrGet: (a, i) => a[i],
     },
+    // the module "global": what a program names itself is looked up in the host (runtime/global.js of fsharp-wasm-runtime does it for any name); the compiler itself asks for one, the
+    // sameness of two objects of the host, where a structural equality meets a JsObj
+    global: { "Object.is": Object.is },
   };
 };
 export const compileOptions = { builtins: ["js-string"] };
