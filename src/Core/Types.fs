@@ -13,6 +13,13 @@ open WasmGc.Core.AST
 // Constants — pre-registered type indices (always the same)
 // ─────────────────────────────────────────────────────────────────
 
+/// Type index 0 is always $AnyFn — the universal base struct for all closures.
+[<Literal>]
+let AnyFnTypeIdx = 0
+
+/// Type index 1 is always $WasmStr — an (array i32) holding UTF-16 code units.
+[<Literal>]
+let StringTypeIdx = 1
 
 /// Type index 2 is always $ListBase — the common supertype of all per-element list cons structs.
 [<Literal>]
@@ -976,6 +983,74 @@ let mapResultTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
     match t with
     | Fable.Type.Unit -> WType.Void
     | _ -> mapTypeKnown ctx t
+
+// ─────────────────────────────────────────────────────────────────
+// exprWType — get the WType of a WExpr
+// ─────────────────────────────────────────────────────────────────
+
+/// Lightweight helper — get the WType of a WExpr without going through the emitter.
+let rec exprWType (expr: WExpr) : WType =
+    match expr with
+    | WExpr.Const(WConst.I32 _)               -> WType.I32
+    | WExpr.Const(WConst.I64 _)               -> WType.I64
+    | WExpr.Const(WConst.F32 _)               -> WType.F32
+    | WExpr.Const(WConst.F64 _)               -> WType.F64
+    | WExpr.Const(WConst.String _)            -> WType.Ref(StringTypeIdx, false)
+    | WExpr.Const(WConst.Null ty)             -> ty
+    | WExpr.Const(WConst.Unit)                -> WType.Void
+    | WExpr.LocalGet(_, ty)                   -> ty
+    | WExpr.GlobalGet(_, ty)                  -> ty
+    | WExpr.Let(_, _, body)                   -> exprWType body
+    | WExpr.LetMut(_, _, body)                -> exprWType body
+    | WExpr.Assign _                          -> WType.Void
+    | WExpr.GlobalSet _                       -> WType.Void
+    | WExpr.Call(_, _, ty)                    -> ty
+    | WExpr.CallIndirect(_, _, ty)            -> ty
+    | WExpr.CallVirtual(_, _, _, _, _, _, ty) -> ty
+    | WExpr.FuncRef _                         -> WType.Ref(AnyFnTypeIdx, false)
+    | WExpr.StructNew(_, _, ty)               -> ty
+    | WExpr.StructGet(_, _, ty)               -> ty
+    | WExpr.StructSet _                       -> WType.Void
+    | WExpr.ArrayNew(_, _, _, ty)             -> ty
+    | WExpr.ArrayNewFixed(_, _, ty)           -> ty
+    | WExpr.ArrayGet(_, _, ty)                -> ty
+    | WExpr.ArraySet _                        -> WType.Void
+    | WExpr.ArrayLen _                        -> WType.I32
+    | WExpr.ArrayCopy _                       -> WType.Void
+    | WExpr.If(_, _, _, ty)                   -> ty
+    | WExpr.Loop(_, _, ty)                    -> ty
+    | WExpr.Block(_, _, ty)                   -> ty
+    | WExpr.Break _                           -> WType.Void
+    | WExpr.Continue _                        -> WType.Void
+    | WExpr.Return _                          -> WType.Void
+    | WExpr.Sequence []                       -> WType.Void
+    | WExpr.Sequence xs                       -> exprWType (List.last xs)
+    | WExpr.Nop                               -> WType.Void
+    | WExpr.JoinPoint(_, _, _, _, ty)         -> ty
+    | WExpr.JoinApply(_, _, ty)               -> ty
+    | WExpr.SwitchInt(_, _, _, ty)            -> ty
+    | WExpr.TagOf _                           -> WType.I32
+    | WExpr.Cast(_, ty)                       -> ty
+    | WExpr.RefIsNull _                       -> WType.I32
+    | WExpr.RefTest _                         -> WType.I32
+    | WExpr.Closure(_, _, ty)                 -> ty
+    | WExpr.ClosureApply(_, _, _, _, _, ty)   -> ty
+    | WExpr.Unary(_, _, ty)                   -> ty
+    | WExpr.Binary(_, _, _, ty)               -> ty
+    | WExpr.Compare _                         -> WType.I32
+    | WExpr.TailCall(_, _, ty)                -> ty
+    | WExpr.TailCallRef(_, _, _, _, _, ty)    -> ty
+    | WExpr.CallRef(_, _, _, ty)              -> ty
+    | WExpr.ReturnCallRef(_, _, _, ty)        -> ty
+    | WExpr.TryCatch(_, _, _, ty)             -> ty
+    | WExpr.Throw _                           -> WType.Void
+    | WExpr.MemLoad(WMemKind.I64, _, _)       -> WType.I64
+    | WExpr.MemLoad(WMemKind.F32, _, _)       -> WType.F32
+    | WExpr.MemLoad(WMemKind.F64, _, _)       -> WType.F64
+    | WExpr.MemLoad _                         -> WType.I32
+    | WExpr.MemStore _                        -> WType.Void
+    | WExpr.MemorySize                        -> WType.I32
+    | WExpr.MemoryGrow _                      -> WType.I32
 
 /// Function type alias used to pass `transformExpr` into replacement modules.
 /// Breaking the mutual recursion via higher-order parameter.

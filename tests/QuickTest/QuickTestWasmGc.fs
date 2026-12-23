@@ -5925,25 +5925,3 @@ let testFailwithInANonNullBranch () : int =
     let ok = wantOkOf (Ok { N = 5 } : Result<MsBox, string list>) "x"
     let caught = try (wantOkOf (Error [ "bad" ]) "y" : MsBox).N with MsFail m -> m.Length
     ok.N + caught
-
-// two exceptions of the same shape are one struct type to WebAssembly GC unless a `rec` group holds both
-exception TwinMissing of string
-exception TwinDenied of string
-
-let testTwinExceptions () =
-    let caught (deny: bool) =
-        try
-            if deny then raise (TwinDenied "b") else raise (TwinMissing "a")
-        with
-        | TwinMissing _ -> 1
-        | TwinDenied _ -> 2
-        | _ -> 3
-
-    caught false * 10 + caught true
-
-/// `BitOperations` of 64 bit numbers: `i64.popcnt`, `i64.ctz` and `i64.clz`, not the 32 bit instructions
-let testBitCounts64 () =
-    let ones = System.Numerics.BitOperations.PopCount 0xFFFFFFFFFFUL
-    let trailing = System.Numerics.BitOperations.TrailingZeroCount(1L <<< 40)
-    let leading = System.Numerics.BitOperations.LeadingZeroCount 1UL
-    ones * 10000 + trailing * 100 + leading

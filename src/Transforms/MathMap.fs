@@ -16,12 +16,6 @@ open WasmGc.Runtime.Runtime
 // Math dispatch
 // ─────────────────────────────────────────────────────────────────
 
-/// `clz`, `ctz` and `popcnt` of an int32 or an int64: the .NET methods return an int32 for both
-let bitCount (op: WUnaryOp) (arg: WExpr) : WExpr =
-    match exprWType arg with
-    | WType.I64 -> WExpr.Unary(WUnaryOp.WrapI64, WExpr.Unary(op, arg, WType.I64), WType.I32)
-    | _ -> WExpr.Unary(op, arg, WType.I32)
-
 let dispatchMathCall (name: string) (wArgs: WExpr list) (ty: WType) (unsigned: bool) : WExpr =
     match name, wArgs, ty with
     // abs

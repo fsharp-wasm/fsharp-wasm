@@ -7,6 +7,7 @@ module WasmGc.Runtime.Locals
 
 open WasmGc.Core.AST
 open WasmGc.Core.Traverse
+open WasmGc.Runtime.Types
 
 // ─────────────────────────────────────────────────────────────────
 // Emitter-internal temporaries — excluded from .Locals

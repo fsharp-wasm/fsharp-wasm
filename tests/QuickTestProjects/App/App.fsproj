@@ -13,6 +13,5 @@
   <ItemGroup>
     <Compile Include="Look.fs" />
     <Compile Include="Program.fs" />
-    <Compile Include="../Shared/Linked.fs" />
   </ItemGroup>
 </Project>

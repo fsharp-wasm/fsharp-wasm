@@ -163,35 +163,6 @@ let typeDefRefsGrouped (defs: WTypeDef[]) : int list[] =
             if last > i then refs.[i] <- refs.[i] @ [ last ]
     refs
 
-/// The struct types a `ref.test` asks for.
-let testedTypes (bodies: WExpr seq) : Set<int> =
-    (Set.empty, bodies)
-    ||> Seq.fold (fold (fun tested e ->
-        match e with
-        | WExpr.RefTest(_, WType.Ref(i, _)) -> Set.add i tested
-        | _ -> tested))
-
-/// Two structs of the same field types and supertype are one type to `ref.test` unless one `rec` group holds both
-/// (two exceptions with the same fields would catch each other's values): of those that are tested for, the first
-/// gets a forward reference to the last, which groups them.
-let separateTested (defs: WTypeDef[]) (tested: Set<int>) (refs: int list[]) : int list[] =
-    let shape i =
-        match defs.[i] with
-        | WTypeDef.Struct(fields, super) -> Some([ for f in fields -> f.Type, f.Mutable ], super)
-        | _ -> None
-
-    tested
-    |> Seq.filter (fun i -> i < defs.Length && (shape i).IsSome)
-    |> Seq.groupBy shape
-    |> Seq.iter (fun (_, twins) ->
-        let twins = Seq.toList twins
-
-        match twins with
-        | first :: _ :: _ -> refs.[first] <- List.last twins :: refs.[first]
-        | _ -> ())
-
-    refs
-
 /// Contiguous recursion groups `(first, last)` covering indices 0..n-1.
 ///
 /// WasmGC only allows a type to refer to an EARLIER type, or to types of its own `rec` group.

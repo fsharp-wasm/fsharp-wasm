@@ -296,9 +296,9 @@ let private foldConstants (expr: WExpr) : WExpr =
         // `!!x` is `x <> 0`, which equals `x` only when x is already 0/1.  (`!!popcnt(-1)` is 1, not 32;
         // the old unconditional `→ x` rewrite changed the result of every non-boolean operand.)
         | WExpr.Unary(WUnaryOp.Eqz, WExpr.Unary(WUnaryOp.Eqz, x, _), _) when isBool x -> Some x
-        | WExpr.Unary(WUnaryOp.Eqz, WExpr.Unary(WUnaryOp.Eqz, x, _), _) when exprWType x = WType.I32 ->
+        | WExpr.Unary(WUnaryOp.Eqz, WExpr.Unary(WUnaryOp.Eqz, x, _), _) when WasmGc.Runtime.Types.exprWType x = WType.I32 ->
             Some(WExpr.Compare(WCompareOp.Ne, x, WExpr.Const(WConst.I32 0)))
-        | WExpr.Unary(WUnaryOp.Eqz, WExpr.Unary(WUnaryOp.Eqz, x, _), _) when exprWType x = WType.I64 ->
+        | WExpr.Unary(WUnaryOp.Eqz, WExpr.Unary(WUnaryOp.Eqz, x, _), _) when WasmGc.Runtime.Types.exprWType x = WType.I64 ->
             Some(WExpr.Compare(WCompareOp.Ne, x, WExpr.Const(WConst.I64 0L)))
         // ── refIsNull(null) → 1, refIsNull(non-null struct) → 0 ─────────
         | IsNull(WExpr.Const(WConst.Null _)) -> Some(WExpr.Const(WConst.I32 1))

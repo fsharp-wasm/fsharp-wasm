@@ -142,21 +142,20 @@ let compileFile (com: Compiler) (projectFile: string) (isSilent: bool) (outPath:
         // A package's sources are not the program's even when they lie under its folder: `--outDir out` puts them in
         // `out/fable_modules/`, inside the project, and as "entry" files they kept their names and were never found by the
         // calls of the program (`Unhandled import call 'isFinite$'`).
-        // The last file of a build is the entry project's own wherever it lies: a project may link a source from outside
-        // its folder (`<Compile Include="../Shared.fs" />`), and the module of such a program exported nothing.
-        let isSource (f: string) = f.EndsWith(".fs") || f.EndsWith(".fsx")
         let isEntryFile =
             not isLibraryFile
             && (let dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath projectFile)
                 let file = System.IO.Path.GetFullPath currentFile
-                file.StartsWith(dir.TrimEnd(System.IO.Path.DirectorySeparatorChar) + string System.IO.Path.DirectorySeparatorChar, System.StringComparison.Ordinal)
-                || (com.SourceFiles |> Array.tryFindBack isSource |> Option.map System.IO.Path.GetFullPath) = Some file)
+                file.StartsWith(dir.TrimEnd(System.IO.Path.DirectorySeparatorChar) + string System.IO.Path.DirectorySeparatorChar, System.StringComparison.Ordinal))
 
         // The Fable host hands the files over in parallel and in ANY order, but lowering is order-dependent: a type must
         // be declared before the code that uses it, a function before its callers.  So each file is parked here after
         // its (thread-safe, parallel) F# → Fable step; whoever completes the set lowers all of them, in project order,
         // on one thread.
-        let totalFiles = com.SourceFiles |> Array.filter isSource |> Array.length
+        let totalFiles =
+            com.SourceFiles
+            |> Array.filter (fun f -> f.EndsWith(".fs") || f.EndsWith(".fsx"))
+            |> Array.length
         let compilationMutex = compilationLocks.GetOrAdd(projectFile, fun _ -> obj())
         let completed : PendingFile list option =
             lock compilationMutex (fun () ->

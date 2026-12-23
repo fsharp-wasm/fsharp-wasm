@@ -4,6 +4,7 @@
 module WasmGc.Emit.Emit
 
 open WasmGc.Core.AST
+open WasmGc.Runtime.Types
 
 // ─────────────────────────────────────────────────────────────────
 // Emitter Context — tracks index assignments
@@ -660,9 +661,6 @@ and emitUnaryOp (op: WUnaryOp) (ty: WType) : Instr =
     | WUnaryOp.Clz, WType.I32         -> Instr.I32Clz
     | WUnaryOp.Ctz, WType.I32         -> Instr.I32Ctz
     | WUnaryOp.Popcnt, WType.I32      -> Instr.I32Popcnt
-    | WUnaryOp.Clz, WType.I64         -> Instr.I64Clz
-    | WUnaryOp.Ctz, WType.I64         -> Instr.I64Ctz
-    | WUnaryOp.Popcnt, WType.I64      -> Instr.I64Popcnt
     | WUnaryOp.WrapI64, _             -> Instr.I32WrapI64
     | WUnaryOp.ExtendI32S, _          -> Instr.I64ExtendI32S
     | WUnaryOp.ExtendI32U, _          -> Instr.I64ExtendI32U
@@ -833,8 +831,6 @@ type WasmModule =
         StructTypes: WTypeDeclEntry list
         /// Type section entries — func types: (params, results)
         FuncTypes: (WType list * WType list) list
-        /// The struct types some `ref.test` asks for: twins among them must not be one type
-        TestedTypes: Set<int>
         /// Import entries
         Imports: WImport list
         /// Type-section index for each import (parallel to Imports list)
@@ -1095,7 +1091,6 @@ let emitModule (wmod: WModule) : WasmModule =
     {
         StructTypes = structTypes
         FuncTypes = funcTypes |> Seq.toList
-        TestedTypes = WasmGc.Core.Traverse.testedTypes (wmod.Functions |> Seq.map (fun f -> f.Body))
         Imports = wmod.Imports
         ImportTypeIndices = importTypeIndices
         FuncTypeIndices = funcTypeIndices
