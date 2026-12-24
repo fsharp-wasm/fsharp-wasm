@@ -1283,6 +1283,10 @@ check("a local bound to a value with an unresolved type argument: returned", 5, 
 check("a local bound to a value with an unresolved type argument: in a list", 75 + 85 + 4, exp.testGeneralisedLocalList());
 check("a local bound to a value with an unresolved type argument: an option", 103, exp.testGeneralisedLocalOption());
 
+check("choose of a partial application: an int option and a string option", 37087, exp.testChooseOfFunctionValue());
+
+check("a list of unit, built, walked, reversed, appended, mapped and compared", 603366, exp.testUnitList());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

@@ -367,29 +367,6 @@ let buildListSort
     }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// listChoose — filter-map (map that can filter out None values)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Filter-map over a GC linked list (like List.choose).
-/// The mapper returns an option type; only Some values are included in the result.
-let listChoose
-        (gen    : LabelGen)
-        (s      : ListShape)       // source shape
-        (rs     : ListShape)       // result shape (element type is unwrapped from option)
-        (list   : WExpr)
-        (mapper : WExpr -> WExpr)  // srcElem → option<resElem>
-        : WExpr =
-    let rev =
-        listFold gen s list rs.Nil rs.BaseTy
-            (fun acc elem ->
-                let optVar = gen.Next "opt"
-                WExpr.Let(optVar, mapper elem,
-                    wasmIf (refIsNotNull (localGet optVar (WType.Ref(-1, true))))
-                        (rs.Cons (structGet (cast (localGet optVar (WType.Ref(-1, true))) rs.BaseTy) 0 rs.ElemTy) acc)
-                        acc))
-    listRevInPlace gen rs rev
-
-// ─────────────────────────────────────────────────────────────────────────────
 // listCollect — flatMap (map to list, then flatten)
 // ─────────────────────────────────────────────────────────────────────────────
 

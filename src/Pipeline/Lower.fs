@@ -7,6 +7,7 @@
 ///   SwitchInt                   → Let($lo_sw_N, scrut, if-chain)        (no br_table nesting subtleties)
 ///   TryCatch(_, _, Some fin)    → try/catch + explicit finalizer paths  (Emit never saw `fin`)
 ///   TryCatch with a reference result → the value goes through a local (V8 12.4 mis-runs a `try_table` with a ref result)
+///   the cons cell of a `unit list`   → one field, the tail (a `unit` has no slot)
 ///
 /// Pipeline position: AFTER Phase 4 (Normalize), BEFORE Phase 5 (Locals).
 ///
@@ -17,6 +18,7 @@ module WasmGc.Pipeline.Lower
 
 open WasmGc.Core.AST
 open WasmGc.Core.Traverse
+open WasmGc.Runtime.Types
 
 // ─────────────────────────────────────────────────────────────────
 // Fresh name generation
@@ -110,7 +112,33 @@ let private lowerNode (e: WExpr) : WExpr option =
     | WExpr.TryCatch(body, catch, None, (WType.Ref _ as ty)) -> Some(mkTry body catch ty)
     | _ -> None
 
+// ── A list of `unit` ──────────────────────────────────────────────────────────
+
+/// A struct has no slot for a field of type `unit`.  Records, tuples, options and union cases leave such a field out where their struct is
+/// registered and count their indices accordingly; the cons cell of a `unit list` keeps head and tail in its definition, so that every list
+/// operation is written once.  These are those cells.
+let private unitCells (types: WTypeDeclEntry list) : Set<int> =
+    types
+    |> List.indexed
+    |> List.choose (fun (index, t) ->
+        match t.Def with
+        | WTypeDef.Struct([ head; _ ], Some parent) when parent = ListBaseTypeIdx && head.Type = WType.Void -> Some index
+        | _ -> None)
+    |> Set.ofList
+
+/// For such a cell the tail is field 0, the head is nothing (the cell is still evaluated) and a new cell is made of its tail alone.
+let private lowerUnitCell (cells: Set<int>) (e: WExpr) : WExpr option =
+    let isCell o = match exprWType o with WType.Ref(index, _) -> cells.Contains index | _ -> false
+    match e with
+    | WExpr.StructGet(o, 0, _) when isCell o -> Some(WExpr.Sequence [ o; WExpr.Nop ])
+    | WExpr.StructGet(o, 1, ty) when isCell o -> Some(WExpr.StructGet(o, 0, ty))
+    | WExpr.StructSet(o, 1, value) when isCell o -> Some(WExpr.StructSet(o, 0, value))
+    | WExpr.StructNew(index, [ head; tail ], ty) when cells.Contains index -> Some(WExpr.Sequence [ head; WExpr.StructNew(index, [ tail ], ty) ])
+    | _ -> None
+
 let lowerExpr (e: WExpr) : WExpr = rewrite lowerNode e
 
-let lowerFunc   (f: WFuncDecl) : WFuncDecl = { f with Body = lowerExpr f.Body }
-let lowerModule (wmod: WModule) : WModule   = { wmod with Functions = List.map lowerFunc wmod.Functions }
+let lowerModule (wmod: WModule) : WModule =
+    let cells = unitCells wmod.Types
+    let lower = lowerExpr >> if cells.IsEmpty then id else rewrite (lowerUnitCell cells)
+    { wmod with Functions = wmod.Functions |> List.map (fun f -> { f with Body = lower f.Body }) }

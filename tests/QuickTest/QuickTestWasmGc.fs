@@ -6180,3 +6180,36 @@ let testStringCharOverloads () : int =
     + text.IndexOf('b') * 1000 + "abab".LastIndexOf('a') * 100
     + "x,y,z".Split(',').Length * 10
     + "--v--".Trim('-').Length
+
+// ── `choose` with a function value ────────────────────────────────────────────
+
+/// List.choose and Seq.choose of a partial application, which is no lambda literal: an `int option` (a struct around the number) and a
+/// `string option` (the string itself): (7 + 30) * 1000 + (2 + 3) * 10 + (7 + 30)
+let private wheneverPositive (factor: int) (n: int) : int option = if n > 0 then Some(n * factor) else None
+let private nonEmpty (suffix: string) (s: string) : string option = if s = "" then None else Some(s + suffix)
+
+let testChooseOfFunctionValue () : int =
+    let numbers = [ 7; -1; 30 ]
+    let words = [ "a"; ""; "bc" ]
+    (numbers |> List.choose (wheneverPositive 1) |> List.sum) * 1000
+    + (words |> List.choose (nonEmpty "!") |> List.sumBy (fun s -> s.Length)) * 10
+    + (numbers |> Seq.choose (wheneverPositive 1) |> Seq.sum)
+
+// ── A list of `unit` ──────────────────────────────────────────────────────────
+
+/// A `unit list` has cells with nothing in them: built directly and by a generic function, walked, reversed, appended, mapped and compared
+let private eachThen (work: int -> ('b -> unit) -> unit) (items: int list) (finished: 'b list -> unit) =
+    let rec go (done': 'b list) (rest: int list) =
+        match rest with
+        | [] -> finished (List.rev done')
+        | x :: others -> work x (fun y -> go (y :: done') others)
+    go [] items
+
+let testUnitList () : int =
+    let mutable n = 0
+    eachThen (fun x next -> n <- n + x; next ()) [ 1; 2; 3 ] (fun (all: unit list) -> n <- n * 100 + all.Length)
+    let units = [ (); (); () ]
+    let mutable seen = 0
+    for () in List.rev units do seen <- seen + 1
+    let same = if units = [ (); (); () ] && units <> [ () ] then 0 else 1000000
+    n * 1000 + seen * 100 + (List.append units units).Length * 10 + (units |> List.map (fun () -> 2) |> List.sum) + same
