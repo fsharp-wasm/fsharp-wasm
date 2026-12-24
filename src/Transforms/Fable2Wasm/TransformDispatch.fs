@@ -432,34 +432,36 @@ let private charAsText (value: WExpr) : WExpr =
     | WType.I32 -> WExpr.ArrayNewFixed(StringTypeIdx, [ value ], WType.Ref(StringTypeIdx, false))
     | _ -> value
 
+/// What an index outside a string or a buffer throws.
+let private throwOutsideBounds (ctx: Ctx) : WExpr =
+    let message = "Index was outside the bounds of the array."
+    FSharpCoreReplacements.throwMessage ctx (WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false)))
+
 /// `s.IndexOf` / `LastIndexOf` (from an index, optionally), `StartsWith`, `EndsWith` of a text: one place for the arguments of every form, whether the frontend
 /// emitted them as an instance call on the string or as `String.indexOf` with a StringComparison.
 let private searchString (ctx: Ctx) (op: string) (wStr: WExpr) (needle: WExpr) (fromIdx: WExpr option) : WExpr option =
-    let strT = WType.Ref(StringTypeIdx, false)
-    let call helper (a: WExpr) (b: WExpr) = WExpr.Call(ctx.UseHelper helper, [ a; b ], WType.I32)
+    let call helper (args: WExpr list) = WExpr.Call(ctx.UseHelper helper, args, WType.I32)
+    // a search from an index: the index is within the string, as .NET has it
+    let searchFrom helper (from: WExpr) =
+        wasm {
+            let! s = wStr
+            let! n = needle
+            let! f = from
+            return WExpr.If(WExpr.Compare(WCompareOp.GtU, f, arrayLen s), throwOutsideBounds ctx, call helper [ s; n; f ], WType.I32)
+        }
     match op, fromIdx with
-    | "indexOf", None -> Some(call "$strIndexOf" wStr needle)
-    // from an index: search the rest, then add the index back to a hit
-    | "indexOf", Some from ->
-        let rest = WExpr.Call(ctx.UseHelper "$strSubstring", [ wStr; from; WExpr.Binary(WBinaryOp.Sub, arrayLen wStr, from, WType.I32) ], strT)
-        let found = "$iofi_tmp"
-        Some(WExpr.Let(found, call "$strIndexOf" rest needle,
-                WExpr.If(WExpr.Compare(WCompareOp.GeS, WExpr.LocalGet(found, WType.I32), i32Zero),
-                         WExpr.Binary(WBinaryOp.Add, WExpr.LocalGet(found, WType.I32), from, WType.I32), i32Const -1, WType.I32)))
-    | "lastIndexOf", None -> Some(call "$strLastIndexOf" wStr needle)
-    // from an index: search the prefix up to and including it
-    | "lastIndexOf", Some from ->
-        let prefix = WExpr.Call(ctx.UseHelper "$strSubstring", [ wStr; i32Zero; WExpr.Binary(WBinaryOp.Add, from, i32One, WType.I32) ], strT)
-        Some(call "$strLastIndexOf" prefix needle)
-    | "startsWith", None -> Some(WExpr.Compare(WCompareOp.Eq, call "$strIndexOf" wStr needle, i32Zero))
+    | "indexOf", None -> Some(call "$strIndexOf" [ wStr; needle ])
+    | "indexOf", Some from -> Some(searchFrom "$strIndexOfFrom" from)
+    | "lastIndexOf", None -> Some(call "$strLastIndexOf" [ wStr; needle ])
+    | "lastIndexOf", Some from -> Some(searchFrom "$strLastIndexOfUpTo" from)
+    | "startsWith", None -> Some(call "$strMatchesAt" [ wStr; needle; i32Zero ])
     | "endsWith", None ->
-        // pos >= 0 && (the suffix is empty || its LAST occurrence is at pos): the first one is not at the end when the suffix also occurs earlier
-        // ("6000".EndsWith "0" is true although "0" first occurs at 1)
-        let pos = WExpr.Binary(WBinaryOp.Sub, arrayLen wStr, arrayLen needle, WType.I32)
-        let posOk = WExpr.Compare(WCompareOp.GeS, pos, i32Zero)
-        let atEnd = WExpr.Compare(WCompareOp.Eq, call "$strLastIndexOf" wStr needle, pos)
-        let empty = WExpr.Compare(WCompareOp.Eq, arrayLen needle, i32Zero)
-        Some(WExpr.Binary(WBinaryOp.And, posOk, WExpr.Binary(WBinaryOp.Or, empty, atEnd, WType.I32), WType.I32))
+        Some(
+            wasm {
+                let! s = wStr
+                let! n = needle
+                return call "$strMatchesAt" [ s; n; WExpr.Binary(WBinaryOp.Sub, arrayLen s, arrayLen n, WType.I32) ]
+            })
     | _ -> None
 
 /// Whether an argument of a String call is a `StringComparison` (a constant, or whatever expression computes one): its position among the arguments.
@@ -776,13 +778,11 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             let! i = index
             let buffer = WExpr.StructGet(b, 0, WType.Ref(StringTypeIdx, false))
             let outside = WExpr.Compare(WCompareOp.GeU, i, WExpr.StructGet(b, 1, WType.I32))
-            let message = "Index was outside the bounds of the array."
-            let text = WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
             let access, result =
                 match value with
                 | [ v ] -> WExpr.ArraySet(buffer, i, v), WType.Void
                 | _ -> WExpr.ArrayGet(buffer, i, WType.I32), WType.I32
-            return WExpr.If(outside, FSharpCoreReplacements.throwMessage ctx text, access, result)
+            return WExpr.If(outside, throwOutsideBounds ctx, access, result)
         }
     // String char access: String.getCharAtIndex(str, idx) → array.get $WasmStr
     | "getCharAtIndex", [str; idx], _ ->

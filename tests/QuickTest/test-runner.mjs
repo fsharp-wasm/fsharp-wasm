@@ -936,6 +936,18 @@ check("Encoding.Unicode and an encoding kept in a value", 8111, exp.testUtf16And
 check("Stack and Queue of elements without equality", 21041, exp.testCollectionsWithoutEquality());
 check("char overloads of the string methods", 31112231, exp.testStringCharOverloads());
 check("StringBuilder indexer", 298205000, exp.testStringBuilderCharAt());
+check("Replace, Join, concat, replicate: the text", 1, exp.testStringAssembly());
+{
+  const started = performance.now();
+  check("Replace, Join, concat, replicate of 100 000 pieces", 499998, exp.testStringAssemblyIsLinear());
+  check("... in linear time (under 2 s)", true, performance.now() - started < 2000);
+}
+check("IndexOf, LastIndexOf, StartsWith, EndsWith, Split", 1, exp.testStringSearch());
+{
+  const started = performance.now();
+  check("... 100 000 hits of one long text", 300001, exp.testStringSearchIsLinear());
+  check("... in linear time (under 2 s)", true, performance.now() - started < 2000);
+}
 check("out argument of a reference type", 35, exp.testOutArgReference());
 check("module-level value is evaluated once and shared", 340, exp.testModuleValueIsShared());
 check("Stack(seq), TryPop and TryPeek", 320, exp.testStackTryPopAndSeqCtor());
