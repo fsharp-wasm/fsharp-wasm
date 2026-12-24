@@ -662,8 +662,9 @@ let tryListFindIndexInline
                     none)
         | None -> None
 
-    // tryPick f list: the first `Some` the callback returns (the callback runs once per element, so the result is kept, not recomputed)
-    | "tryPick", [UnaryLambda(farg, fbody); listArg] ->
+    // tryPick f list: the first `Some` the callback returns (the callback runs once per element, so the result is kept, not recomputed).
+    // pick: the payload of it; KeyNotFoundException when there is none.
+    | ("tryPick" | "pick"), [UnaryLambda(farg, fbody); listArg] ->
         match listInfo ctx listArg with
         | Some(elemT, consIdx) ->
             let s      = mkListShape elemT consIdx
@@ -671,21 +672,31 @@ let tryListFindIndexInline
             let wBody  = transform (ctx.WithLocal(farg.Name, elemT)) fbody
             let resTy  = exprWType wBody
             let wList  = transform ctx listArg
-            Some(wasm {
-                let! cur = mutTy s.BaseTy wList
-                return! Wasm.labeledBlock gen "exit" resTy (fun ctrl -> wasm {
-                    do! Wasm.labeledLoop gen "lp" (fun lp -> wasm {
-                        if (refIsNotNull cur.Val) then
-                            let! picked = WExpr.Let(farg.Name, s.Head cur.Val, wBody)
-                            if (refIsNotNull picked) then
-                                do! ctrl.BreakWith picked
-                            do! cur <== s.Tail cur.Val
-                        else
-                            do! lp.Break
+            let first =
+                wasm {
+                    let! cur = mutTy s.BaseTy wList
+                    return! Wasm.labeledBlock gen "exit" resTy (fun ctrl -> wasm {
+                        do! Wasm.labeledLoop gen "lp" (fun lp -> wasm {
+                            if (refIsNotNull cur.Val) then
+                                let! picked = WExpr.Let(farg.Name, s.Head cur.Val, wBody)
+                                if (refIsNotNull picked) then
+                                    do! ctrl.BreakWith picked
+                                do! cur <== s.Tail cur.Val
+                            else
+                                do! lp.Break
+                        })
+                        return WExpr.Const(WConst.Null resTy)
                     })
-                    return WExpr.Const(WConst.Null resTy)
+                }
+            match selector, resTy with
+            | "tryPick", _ -> Some first
+            | _, WType.Ref(optIdx, _) ->
+                Some(wasm {
+                    let! r = first
+                    do! wasmWhen (refIsNull r) (WExpr.Throw WExpr.Nop)
+                    return WasmGc.Transforms.OptionResultTransforms.unwrapSome r optIdx ty
                 })
-            })
+            | _ -> None
         | None -> None
 
     | ("findIndex" | "tryFindIndex"), [UnaryLambda(farg, fbody); listArg] ->
