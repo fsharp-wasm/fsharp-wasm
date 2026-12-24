@@ -786,7 +786,7 @@ let tryListCountByInline
         (fableArgs: Fable.Expr list)
         (resultFableType: Fable.Type) : WExpr option =
     match selector, fableArgs with
-    | "countBy", ((Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)) :: listArg :: _) ->
+    | ("countBy" | "List_countBy"), ((Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)) :: listArg :: _) ->
         match tryListTypeInfo ctx listArg with
         | None -> None
         | Some(elemWT, inConsIdx) ->

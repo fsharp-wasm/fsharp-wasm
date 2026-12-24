@@ -1160,6 +1160,15 @@ let testArrayCountBy () : int =
     let (_, nx) = names.[0]
     parity.Length * 100000 + k0 * 10000 + n0 * 1000 + k1 * 100 + n1 * 10 + nx + words.Length * 1000000 + none.Length
 
+/// Test: List.countBy counts by key, in the order the keys first appear (the same as Array.countBy)
+let testListCountBy () : int =
+    let parity = [ 1; 2; 3; 4; 5; 6; 7 ] |> List.countBy (fun x -> x % 2)      // [ (1, 4); (0, 3) ]
+    let words = [ "a"; "bb"; "a" ] |> List.countBy id                          // [ ("a", 2); ("bb", 1) ]
+    let none = ([] : int list) |> List.countBy id
+    match parity, words with
+    | [ (k0, n0); (k1, n1) ], (_, na) :: _ -> words.Length * 100000 + k0 * 10000 + n0 * 1000 + k1 * 100 + n1 * 10 + na + none.Length
+    | _ -> -1
+
 /// Test: a function that returns a `unit -> unit` closure, partially applied and handed on as a callback (`let send c = fun () -> …`; the closure's
 /// unit parameter has no slot, and its body once still named it: an unknown local `a0`)
 let testUnitClosureByPartialApplication () : int =
