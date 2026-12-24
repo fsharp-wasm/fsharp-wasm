@@ -120,6 +120,9 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$charIsLower",          CharHelpers.makeCharIsLowerHelper
         "$charIsWhitespace",     CharHelpers.makeCharIsWhitespaceHelper
         "$charIsControl",        CharHelpers.makeCharIsControlHelper
+        "$charIsSurrogate",      CharHelpers.makeCharIsSurrogateHelper
+        "$charIsHighSurrogate",  CharHelpers.makeCharIsHighSurrogateHelper
+        "$charIsLowSurrogate",   CharHelpers.makeCharIsLowSurrogateHelper
         "$charToLower",          CharHelpers.makeCharToLowerHelper
         "$charToUpper",          CharHelpers.makeCharToUpperHelper
         "$charIsLetterOrDigit",  CharHelpers.makeCharIsLetterOrDigitHelper

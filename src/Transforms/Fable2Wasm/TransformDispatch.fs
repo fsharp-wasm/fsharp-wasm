@@ -332,6 +332,22 @@ let trySpecializeCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (funcName: string)
 let specializeNamed (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (funcName: string) (declFile: string option) (named: (string * WType) list) (wArgs: WExpr list) : WExpr option =
     specializeCore ctx eval funcName declFile (CallInfo.Create()) Type.Unit (Some(named, wArgs))
 
+/// The runtime helper of a function of `Char` that takes the character.
+let private charFunctions =
+    dict [ "isDigit", "$charIsDigit"; "isLetter", "$charIsLetter"; "isLetterOrDigit", "$charIsLetterOrDigit"
+           "isUpper", "$charIsUpper"; "isLower", "$charIsLower"; "isWhiteSpace", "$charIsWhitespace"; "isControl", "$charIsControl"
+           "isSurrogate", "$charIsSurrogate"; "isHighSurrogate", "$charIsHighSurrogate"; "isLowSurrogate", "$charIsLowSurrogate"
+           "toLower", "$charToLower"; "toUpper", "$charToUpper" ]
+
+let private (|CharFunction|_|) (name: string) =
+    match charFunctions.TryGetValue name with
+    | true, helper -> Some helper
+    | _ -> None
+
+/// The same function called on a unit of a string (`Char.IsDigit(s, i)`): Fable names it with a 2.
+let private (|CharFunctionAt|_|) (name: string) =
+    if name.StartsWith "is" && name.EndsWith "2" then (|CharFunction|_|) (name.Substring(0, name.Length - 1)) else None
+
 /// `String.Join(sep, xs)` with non-string elements: each element is converted first (`string x`).
 let private stringifyItems (ctx: Ctx) (itemsType: Fable.Type) (items: WExpr) : WExpr =
     let isString (t: Fable.Type) = (t = Fable.Type.String)
@@ -772,15 +788,14 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         let len = WExpr.Binary(WBinaryOp.Sub, arrayLen str, start, WType.I32)
         WExpr.Call(ctx.UseHelper("$strSubstring"), [str; start; len], WType.Ref(StringTypeIdx, false))
     // ── Char predicates and conversions — delegated to Runtime helpers ──
-    | "isDigit",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsDigit"),        [c], WType.I32)
-    | "isLetter",        [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsLetter"),       [c], WType.I32)
-    | "isLetterOrDigit", [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsLetterOrDigit"),[c], WType.I32)
-    | "isUpper",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsUpper"),        [c], WType.I32)
-    | "isLower",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsLower"),        [c], WType.I32)
-    | "isWhiteSpace",    [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsWhitespace"),   [c], WType.I32)
-    | "isControl",       [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsControl"),      [c], WType.I32)
-    | "toLower",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charToLower"),        [c], WType.I32)
-    | "toUpper",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charToUpper"),        [c], WType.I32)
+    // `Char.IsX(c)` and its overload `Char.IsX(s, i)`, which Fable names `isX2`
+    | CharFunction helper, [c], WType.I32 -> WExpr.Call(ctx.UseHelper(helper), [c], WType.I32)
+    | CharFunctionAt helper, [s; i], WType.I32 when exprWType s <> WType.I32 ->
+        WExpr.Call(ctx.UseHelper(helper), [WExpr.ArrayGet(s, i, WType.I32)], WType.I32)
+    | "isSurrogatePair", [high; low], WType.I32 when exprWType high = WType.I32 ->
+        WExpr.Binary(WBinaryOp.And,
+                     WExpr.Call(ctx.UseHelper "$charIsHighSurrogate", [high], WType.I32),
+                     WExpr.Call(ctx.UseHelper "$charIsLowSurrogate", [low], WType.I32), WType.I32)
     // String.toLower / toUpper / trim
     | ("toLower" | "toLowerInvariant"), [str], _ ->
         WExpr.Call(ctx.UseHelper("$strToLower"), [str], WType.Ref(StringTypeIdx, false))

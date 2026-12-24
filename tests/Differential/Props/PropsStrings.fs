@@ -51,6 +51,14 @@ let prop_s_char (a: int) : int = int (char (abs (a % 1000)))
 let prop_s_charIsDigit (a: int) : bool = Char.IsDigit(char (abs (a % 128)))
 let prop_s_charIsLetter (a: int) : bool = Char.IsLetter(char (abs (a % 128)))
 let prop_s_charToUpper (a: int) : int = int (Char.ToUpper(char (abs (a % 128))))
+// the surrogates and the units around them, and the (string, index) overloads of the predicates
+let private nearSurrogates (a: int) : char = char (0xD700 + abs (a % 0x0A00))
+let prop_s_charIsSurrogate (a: int) : bool = Char.IsSurrogate(nearSurrogates a)
+let prop_s_charIsHighSurrogate (a: int) : bool = Char.IsHighSurrogate(nearSurrogates a)
+let prop_s_charIsLowSurrogate (a: int) : bool = Char.IsLowSurrogate(nearSurrogates a)
+let prop_s_charIsSurrogatePair (a: int) (b: int) : bool = Char.IsSurrogatePair(nearSurrogates a, nearSurrogates b)
+let prop_s_charIsDigitAt (a: int) : bool = Char.IsDigit("a1 b2\t", abs (a % 6))
+let prop_s_charIsWhiteSpaceAt (a: int) : bool = Char.IsWhiteSpace("a1 b2\t", abs (a % 6))
 
 // ── contents, not just lengths: a polynomial hash of the produced text ──────────────────────────
 let private hash (s: string) : int =
