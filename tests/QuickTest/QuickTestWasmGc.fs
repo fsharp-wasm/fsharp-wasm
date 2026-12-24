@@ -6067,3 +6067,43 @@ let testGeneralisedLocalOption () : int =
     let a = Some(3, "x")
     let xs : (int * string) option list = [ a; None ]
     xs |> List.sumBy (fun o -> match o with Some(n, _) -> n | None -> 100)
+
+// A local generic function that is used at several types.  The backend compiled it once, with one instance for its type parameter, so the closure of the second instance did not fit
+// the signature of the first: `illegal cast` when it was called.  Each instance is a copy with its own types now.
+type DelayedOps =
+    { DLoad: string -> (Result<string option, string> -> unit) -> unit
+      DSave: string -> string -> (Result<unit, string> -> unit) -> unit }
+
+let testGenericLocalTwoTypes () : int =
+    let queue : (unit -> unit) list ref = ref []
+    let delayed (k: 'a -> unit) : 'a -> unit = fun r -> queue.Value <- queue.Value @ [ (fun () -> k r) ]
+    let seen = ref 0
+    let f1 = delayed (fun (r: int) -> seen.Value <- seen.Value + r)
+    let f2 = delayed (fun (r: string) -> seen.Value <- seen.Value + r.Length * 10)
+    f1 1
+    f2 "a"
+    f1 100
+    for a in queue.Value do a ()
+    seen.Value
+
+let testGenericLocalTwoTypesUncurried () : int =
+    let queue : (unit -> unit) list ref = ref []
+    let delayed (k: 'a -> unit) (r: 'a) : unit = queue.Value <- queue.Value @ [ (fun () -> k r) ]
+    let seen = ref 0
+    delayed (fun (r: int) -> seen.Value <- seen.Value + r) 1
+    delayed (fun (r: string) -> seen.Value <- seen.Value + r.Length * 10) "a"
+    for a in queue.Value do a ()
+    seen.Value
+
+let testGenericLocalInRecordCopy () : int =
+    let queue : (unit -> unit) list ref = ref []
+    let delayed (k: 'a -> unit) : 'a -> unit = fun r -> queue.Value <- queue.Value @ [ (fun () -> k r) ]
+    let inner : DelayedOps = { DLoad = (fun key k -> k (Ok(Some key))); DSave = (fun key text k -> k (Ok())) }
+    let wrapped = { inner with DLoad = (fun key k -> inner.DLoad key (delayed k)); DSave = (fun key text k -> inner.DSave key text (delayed k)) }
+    let seen = ref 0
+    wrapped.DLoad "a" (fun r -> match r with Ok(Some s) -> seen.Value <- seen.Value + s.Length | _ -> ())
+    wrapped.DSave "a" "b" (fun r -> match r with Ok() -> seen.Value <- seen.Value + 10 | _ -> ())
+    let waiting = queue.Value
+    queue.Value <- []
+    for a in waiting do a ()
+    seen.Value

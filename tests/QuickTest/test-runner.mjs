@@ -1273,6 +1273,9 @@ check("a local bound to a value with an unresolved type argument: passed on", 42
 check("a local bound to a value with an unresolved type argument: returned", 5, (() => { const r = exp.testGeneralisedLocalReturn(5); return r === undefined ? -1 : 5; })());
 check("a local bound to a value with an unresolved type argument: in a list", 75 + 85 + 4, exp.testGeneralisedLocalList());
 check("a local bound to a value with an unresolved type argument: an option", 103, exp.testGeneralisedLocalOption());
+check("a local generic function used at two types: int and string, three uses", 111, exp.testGenericLocalTwoTypes());
+check("the same with its arguments given together", 11, exp.testGenericLocalTwoTypesUncurried());
+check("a local generic function used at two types in a copy of a record", 11, exp.testGenericLocalInRecordCopy());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
