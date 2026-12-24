@@ -638,8 +638,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | "atan2", [y; x], _ -> WExpr.Call(ctx.UseHelper("$mathAtan2"), [y; x], WType.F64)
     
     // BitOperations: LeadingZeroCount → Math.clz32 (intercepted here); TrailingZeroCount/PopCount come as LibCall
-    | "trailingZeroCount", [arg], _ -> WExpr.Unary(WUnaryOp.Ctz,    arg, WType.I32)
-    | "popCount",          [arg], _ -> WExpr.Unary(WUnaryOp.Popcnt, arg, WType.I32)
+    | "trailingZeroCount", [arg], _ -> bitCount WUnaryOp.Ctz arg
+    | "popCount",          [arg], _ -> bitCount WUnaryOp.Popcnt arg
     
     // BitConverter reinterpret-cast helpers (no memory access, pure bit rewriting)
     | "int32BitsToSingle",  [arg], _ -> WExpr.Unary(WUnaryOp.ReinterpretI32ToF32, arg, WType.F32)
@@ -1034,8 +1034,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // Fable emits `Call(Import("downcast","./Util.fs"), [obj])` when narrowing
     // an anyref/base-type catch variable to a concrete exception/DU type.
     // We emit ref.cast to the target struct type (inferred from the return type).
-    | "downcast", [arg], WType.Ref(typeIdx, _) ->
-        WExpr.Cast(arg, WType.Ref(typeIdx, false))
+    | "downcast", [arg], WType.Ref(typeIdx, _) -> VT.castTo ctx typeIdx arg
     | "downcast", [arg], _ ->
         // ty was computed via mapTypeKnown from the call's Fable return type.
         // If it resolved to a non-struct type (e.g. I32 for unregistered DeclaredType),
@@ -1418,7 +1417,7 @@ let private transformCallCore
             List.head wArgs
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "clz32" ->
-            WExpr.Unary(WUnaryOp.Clz, List.head wArgs, WType.I32)
+            bitCount WUnaryOp.Clz (List.head wArgs)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _) ->
             dispatchMathCall fi.Name wArgs ty (info.Args |> List.exists (fun a -> WasmGc.Util.FableQuery.isUnsignedInt a.Type))
         // Double.IsNaN is `Number.isNaN` in Fable's output

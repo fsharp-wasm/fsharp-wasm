@@ -38,7 +38,7 @@ let removeUnnecessaryNops (exprs: WExpr list) : WExpr list =
         // A TRAILING Nop makes the sequence void: it discards the value of the last real element (that is how
         // `ignore (f ())` is expressed).  Dropping it would let the value escape — e.g. a unit lambda whose whole
         // body is the call would leave a value on the stack.
-        match List.last exprs, WasmGc.Runtime.Types.exprWType (List.last filtered) with
+        match List.last exprs, exprWType (List.last filtered) with
         | WExpr.Nop, t when t <> WType.Void -> filtered @ [WExpr.Nop]
         | _ -> filtered
 
@@ -142,7 +142,7 @@ let rec normalizeExpr (expr: WExpr) : WExpr =
         // a field that is stored nullable is read back through a cast to the non-null type the program declared; `isNull` of it is the test of the field itself
         // (the cast of a null would trap, and an `isNull` never fails)
         match normalizeExpr obj with
-        | WExpr.Cast(inner, WType.Ref(_, false)) when (match WasmGc.Runtime.Types.exprWType inner with WType.Ref(_, true) -> true | _ -> false) -> WExpr.RefIsNull inner
+        | WExpr.Cast(inner, WType.Ref(_, false)) when (match exprWType inner with WType.Ref(_, true) -> true | _ -> false) -> WExpr.RefIsNull inner
         | n -> WExpr.RefIsNull n
 
     | WExpr.RefTest(obj, typeIdx) ->

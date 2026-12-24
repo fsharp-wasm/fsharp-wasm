@@ -69,6 +69,10 @@ let buildTypeCast (ctx: Ctx) (wExpr: WExpr) (targetFableType: Fable.Type) : WExp
     elif srcTy = dstTyKnown then wExpr
     else
         match srcTy, dstTyKnown with
+        // ── Interface box → the class inside (`:? Square as s`, `o :?> Square`) ─
+        | WType.Ref(_, _), WType.Ref(typeIdx, _) when VT.isBox ctx srcTy && not (VT.isBox ctx dstTyKnown) -> VT.castTo ctx typeIdx wExpr
+        // ── Interface box → an interface it inherits ─
+        | WType.Ref(_, _), WType.Ref(typeIdx, _) when VT.isBox ctx srcTy -> VT.upcastBox ctx typeIdx wExpr
         // ── AnyRef → concrete struct ref: ref.cast (used in exception catch bindings) ─
         | WType.AnyRef, WType.Ref(typeIdx, _) -> WExpr.Cast(wExpr, WType.Ref(typeIdx, false))
         // ── Nullable ref → concrete non-null ref: ref.cast ─

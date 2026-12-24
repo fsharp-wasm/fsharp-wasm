@@ -623,16 +623,17 @@ let encodeGcTypeDef (buf: ResizeArray<byte>) (def: WTypeDef) =
 /// Each type is emitted as an individual entry (implicit singleton rec group).
 /// Recursive DU types (e.g. Tree = Leaf | Node of Tree * Tree) work via nullable
 /// ref types (ref null $Base) — they don't need explicit rec-group wrapping.
-let encodeTypeSection (buf: ResizeArray<byte>) (structTypes: WTypeDeclEntry list) (funcTypes: (WType list * WType list) list) =
+let encodeTypeSection (buf: ResizeArray<byte>) (structTypes: WTypeDeclEntry list) (funcTypes: (WType list * WType list) list) (tested: Set<int>) =
     let content = ResizeArray<byte>()
     let nStruct = structTypes.Length
     let structArr = Array.ofList structTypes
     let funcArr = Array.ofList funcTypes
     // Forward references (a struct mentioning a later type — mutually recursive records/unions)
     // are only valid inside a rec group.
+    let defs = structArr |> Array.map (fun e -> e.Def)
     let refs =
         Array.append
-            (Traverse.typeDefRefsGrouped (structArr |> Array.map (fun e -> e.Def)))
+            (Traverse.typeDefRefsGrouped defs |> Traverse.separateTested defs tested)
             (funcArr |> Array.map (fun (ps, rs) -> (ps @ rs) |> List.collect Traverse.wTypeRefs))
     let encodeOne (i: int) =
         if i < nStruct then encodeGcTypeDef content structArr.[i].Def
@@ -847,7 +848,7 @@ let encodeModuleWith (stripNames: bool) (wmod: Emit.WasmModule) : byte array =
     // Section 1: Types (struct types first, then func types)
     let hasTypes = not (List.isEmpty wmod.StructTypes) || not (List.isEmpty wmod.FuncTypes)
     if hasTypes then
-        encodeTypeSection buf wmod.StructTypes wmod.FuncTypes
+        encodeTypeSection buf wmod.StructTypes wmod.FuncTypes wmod.TestedTypes
 
     // Section 2: Imports (must come before functions section)
     if not (List.isEmpty wmod.Imports) then

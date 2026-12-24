@@ -17,7 +17,7 @@ const LAYERS = { // layer -> [repository, the folder it has under `lib/` of the 
 };
 const APPS = ["accounting", "saas", "scada", "workflow", "newsletter", "ide", "backend", "lumen", "codec", "ecommerce", "sci"];
 // what is in a layer's repository but is not a library of it
-const NOT_LIBRARY = /Tests?$|WasmTests$|Browser|Demo|Gallery|Shots|Runner|Scenes$|Plugin$|^(ActorOrchestra|Bench|CanvasDraw|Mandelbrot|Counter|Dashboard|IndexedDbCrud|RealtimePubSub|Todo|WebComponent|WebGpuBasic|WebGpuDirect|WorkerActor|GhostTodo\w*|Design\.Generate|FSharp\.Wasm\.Dev|FSharp\.Wasm\.Interop)$/;
+const NOT_LIBRARY = /Tests?$|WasmTests$|^Check$|Browser|Demo|Gallery|Shots|Runner|Scenes$|Plugin$|^(ActorOrchestra|Bench|CanvasDraw|Mandelbrot|Counter|Dashboard|IndexedDbCrud|RealtimePubSub|Todo|WebComponent|WebGpuBasic|WebGpuDirect|WorkerActor|GhostTodo\w*|Design\.Generate|FSharp\.Wasm\.Dev|FSharp\.Wasm\.Interop)$/;
 const SKIP = new Set(["lib", "obj", "bin", "node_modules", "compiler", ".git", "dist", "vendor", "fable_modules", "core", "tests", "examples"]);
 
 const walk = (dir, out = []) => {

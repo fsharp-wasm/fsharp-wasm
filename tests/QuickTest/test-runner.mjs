@@ -1094,6 +1094,8 @@ check("Result.bind over a unit payload: Ok and small (2)", -2, exp.testResultBin
 check("Result.bind over a unit payload: Error (5)", -1, exp.testResultBindUnitOk(5));
 check("Ordering of uint32 and uint64 from 2^31 and 2^63 up: the operators, compare, max and min, List.sort and Array.sort (as .NET)", 11111, exp.testUnsignedOrdering());
 check("TryParse of Int32 (match, let and byref forms), Int64, UInt32, UInt64, Int16, Byte, Double and Single: the limits of the type, what .NET refuses, 3 and the loop", 11111, exp.testTryParse());
+check("Two exceptions of the same shape are told apart by their handlers", 12, exp.testTwinExceptions());
+check("BitOperations of 64 bit numbers: PopCount, TrailingZeroCount and LeadingZeroCount", 404063, exp.testBitCounts64());
 
 // Map and Set beyond int (as .NET)
 check("Map and Set beyond int: mapFind", 2, exp.testMapSetMapFind());
@@ -1264,6 +1266,16 @@ check("overrides of Equals, GetHashCode and ToString: onlyEq", 1, exp.testEqOver
 check("overrides of Equals, GetHashCode and ToString: keyEq", 1, exp.testEqOverrideKeyEq());
 check("overrides of Equals, GetHashCode and ToString: keyHash", 7, exp.testEqOverrideKeyHash());
 check("overrides of Equals, GetHashCode and ToString: keyDict", 1, exp.testEqOverrideKeyDict());
+check("a type test of an interface value is about the object in it", 107200091, exp.testInterfaceTypeTest());
+check("a cast of an interface value gives the object in it", 5250, exp.testInterfaceCast());
+check("an interface value as an interface it inherits calls the members of that one", 12, exp.testInterfaceUpcast());
+check("a local bound to a value with an unresolved type argument: passed on", 42, exp.testGeneralisedLocalArgument());
+check("a local bound to a value with an unresolved type argument: returned", 5, (() => { const r = exp.testGeneralisedLocalReturn(5); return r === undefined ? -1 : 5; })());
+check("a local bound to a value with an unresolved type argument: in a list", 75 + 85 + 4, exp.testGeneralisedLocalList());
+check("a local bound to a value with an unresolved type argument: an option", 103, exp.testGeneralisedLocalOption());
+check("a local generic function used at two types: int and string, three uses", 111, exp.testGenericLocalTwoTypes());
+check("the same with its arguments given together", 11, exp.testGenericLocalTwoTypesUncurried());
+check("a local generic function used at two types in a copy of a record", 11, exp.testGenericLocalInRecordCopy());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

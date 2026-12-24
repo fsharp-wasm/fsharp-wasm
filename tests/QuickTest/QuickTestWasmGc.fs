@@ -5961,3 +5961,149 @@ let testEqOverrideOnlyEq () : int = (if EqOnly(3) = EqOnly(13) then 1 else 0) + 
 let testEqOverrideKeyEq () : int = (if { A = 1; B = "x" } = { A = 1; B = "y" } then 1 else 0) + (if { A = 1; B = "x" } = { A = 2; B = "x" } then 10 else 0)
 let testEqOverrideKeyHash () : int = hash { A = 7; B = "q" }
 let testEqOverrideKeyDict () : int = let d = System.Collections.Generic.Dictionary<EqKey, int>() in d.[{ A = 1; B = "x" }] <- 1; d.[{ A = 1; B = "other" }] <- 2; d.Count
+
+// two exceptions of the same shape are one struct type to WebAssembly GC unless a `rec` group holds both
+exception TwinMissing of string
+exception TwinDenied of string
+
+let testTwinExceptions () =
+    let caught (deny: bool) =
+        try
+            if deny then raise (TwinDenied "b") else raise (TwinMissing "a")
+        with
+        | TwinMissing _ -> 1
+        | TwinDenied _ -> 2
+        | _ -> 3
+
+    caught false * 10 + caught true
+
+/// `BitOperations` of 64 bit numbers: `i64.popcnt`, `i64.ctz` and `i64.clz`, not the 32 bit instructions
+let testBitCounts64 () =
+    let ones = System.Numerics.BitOperations.PopCount 0xFFFFFFFFFFUL
+    let trailing = System.Numerics.BitOperations.TrailingZeroCount(1L <<< 40)
+    let leading = System.Numerics.BitOperations.LeadingZeroCount 1UL
+    ones * 10000 + trailing * 100 + leading
+
+// ─────────────────────────────────────────────────────────────────
+// Type tests and casts of an interface value: about the object, not the box
+// ─────────────────────────────────────────────────────────────────
+
+type INamed =
+    abstract Name: int
+
+type ISized =
+    abstract Size: int
+
+type NamedSquare(side: int) =
+    member _.Side = side
+
+    interface INamed with
+        member _.Name = 1
+
+    interface ISized with
+        member _.Size = side * side
+
+type NamedCircle() =
+    interface INamed with
+        member _.Name = 2
+
+let private namedKind (o: INamed) =
+    match o with
+    | :? NamedSquare as s -> 100 + s.Side
+    | :? NamedCircle -> 200
+    | _ -> 300
+
+let private namedSize (o: INamed) =
+    match o with
+    | :? ISized as s -> s.Size
+    | _ -> -1
+
+let testInterfaceTypeTest () : int =
+    namedKind (NamedSquare 7) * 1000000 + namedKind (NamedCircle()) * 1000 + namedSize (NamedSquare 3) * 10 - namedSize (NamedCircle())
+
+let testInterfaceCast () : int =
+    let o = NamedSquare 5 :> INamed
+    (o :?> NamedSquare).Side * 1000 + (o :?> ISized).Size * 10 + (if (o :? NamedCircle) then 1 else 0)
+
+type IBaseValue =
+    abstract Base: int
+
+type IDerivedValue =
+    inherit IBaseValue
+    abstract Derived: int
+
+type BothValues() =
+    interface IDerivedValue with
+        member _.Derived = 2
+
+    interface IBaseValue with
+        member _.Base = 1
+
+let private baseOf (b: IBaseValue) = b.Base
+
+let testInterfaceUpcast () : int =
+    let d = BothValues() :> IDerivedValue
+    baseOf (d :> IBaseValue) * 10 + d.Derived
+
+// A local that is bound to a value with an unresolved type argument: `let r = Ok n` is a `Result<int, 'e>` that F# generalises, and each use is the instance it asks for.  Fable gives the binder
+// `Any` for the `'e`; the module did not validate (the struct of `Result<int, Any>` where the struct of `Result<int, string>` was expected).
+let private resultOf (r: Result<int, string>) : int = match r with Ok n -> n | Error e -> -e.Length
+
+let testGeneralisedLocalArgument () : int =
+    let r = Ok 41
+    resultOf r + 1
+
+let testGeneralisedLocalReturn (n: int) : Result<int, string> =
+    let r = Ok n
+    r
+
+let testGeneralisedLocalList () : int =
+    let a = Ok(7, "seven")
+    let b = Ok(8, "eight")
+    let all : Result<int * string, string> list = [ a; b; Error "none" ]
+    all |> List.sumBy (fun r -> match r with Ok(n, s) -> n * 10 + s.Length | Error e -> e.Length)
+
+let testGeneralisedLocalOption () : int =
+    let a = Some(3, "x")
+    let xs : (int * string) option list = [ a; None ]
+    xs |> List.sumBy (fun o -> match o with Some(n, _) -> n | None -> 100)
+
+// A local generic function that is used at several types.  The backend compiled it once, with one instance for its type parameter, so the closure of the second instance did not fit
+// the signature of the first: `illegal cast` when it was called.  Each instance is a copy with its own types now.
+type DelayedOps =
+    { DLoad: string -> (Result<string option, string> -> unit) -> unit
+      DSave: string -> string -> (Result<unit, string> -> unit) -> unit }
+
+let testGenericLocalTwoTypes () : int =
+    let queue : (unit -> unit) list ref = ref []
+    let delayed (k: 'a -> unit) : 'a -> unit = fun r -> queue.Value <- queue.Value @ [ (fun () -> k r) ]
+    let seen = ref 0
+    let f1 = delayed (fun (r: int) -> seen.Value <- seen.Value + r)
+    let f2 = delayed (fun (r: string) -> seen.Value <- seen.Value + r.Length * 10)
+    f1 1
+    f2 "a"
+    f1 100
+    for a in queue.Value do a ()
+    seen.Value
+
+let testGenericLocalTwoTypesUncurried () : int =
+    let queue : (unit -> unit) list ref = ref []
+    let delayed (k: 'a -> unit) (r: 'a) : unit = queue.Value <- queue.Value @ [ (fun () -> k r) ]
+    let seen = ref 0
+    delayed (fun (r: int) -> seen.Value <- seen.Value + r) 1
+    delayed (fun (r: string) -> seen.Value <- seen.Value + r.Length * 10) "a"
+    for a in queue.Value do a ()
+    seen.Value
+
+let testGenericLocalInRecordCopy () : int =
+    let queue : (unit -> unit) list ref = ref []
+    let delayed (k: 'a -> unit) : 'a -> unit = fun r -> queue.Value <- queue.Value @ [ (fun () -> k r) ]
+    let inner : DelayedOps = { DLoad = (fun key k -> k (Ok(Some key))); DSave = (fun key text k -> k (Ok())) }
+    let wrapped = { inner with DLoad = (fun key k -> inner.DLoad key (delayed k)); DSave = (fun key text k -> inner.DSave key text (delayed k)) }
+    let seen = ref 0
+    wrapped.DLoad "a" (fun r -> match r with Ok(Some s) -> seen.Value <- seen.Value + s.Length | _ -> ())
+    wrapped.DSave "a" "b" (fun r -> match r with Ok() -> seen.Value <- seen.Value + 10 | _ -> ())
+    let waiting = queue.Value
+    queue.Value <- []
+    for a in waiting do a ()
+    seen.Value
