@@ -85,6 +85,15 @@ type Holder = { Name: string; Thing: JsObj }
 
 let mutable private collected = ""
 
+// Two exceptions of one shape are put into one `rec` group so that a type test tells them apart, and with them every type registered in between.  The i16 array of the
+// `js-string` builtins is first needed by the strings below: inside that group it was another type than the one the builtins take, and the module did not link.
+exception First of int
+
+let testFirst () : int =
+    try raise (First 1) with
+    | First n -> n
+    | _ -> 0
+
 /// A string crosses both ways, non-ASCII included: "héllo" → "HÉLLO!".
 let testShout () : int =
     let s = shout "héllo"
@@ -198,3 +207,11 @@ let testJsObjEquality () : int =
     + (if JsCase a = JsCase a && JsCase a <> JsCase b then 100 else 0)
     + (if hash h1 = hash h2 then 1000 else 0)
     + (if List.contains (JsCase a) [ JsCase b; JsCase a ] then 10000 else 0)
+
+exception Second of int
+
+let testSecond () : int =
+    try raise (Second 2) with
+    | First _ -> 0
+    | Second n -> n
+    | _ -> 0
