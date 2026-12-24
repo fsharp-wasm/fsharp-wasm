@@ -104,12 +104,13 @@ let tryOptionInline
                     (fun opt -> WExpr.Let(farg.Name, unwrapSome opt inOptIdx innerT, wBody)))
         | _ -> None
 
-    // Option.get / Option.value — unwrap Some; None becomes a runtime null-deref (correct)
+    // Option.get ("get") / `.Value` ("value") — unwrap Some; None raises what .NET raises for each
     | ("get" | "value"), [optArg] when isOptionType optArg.Type ->
         let wOpt = transform ctx optArg
         match exprWType wOpt with
         | WType.Ref(optIdx, _) ->
-            Some(wasm { let! opt = wOpt in return unwrapSome opt optIdx ty })
+            let error = if selector = "get" then Net.Argument else Net.NullReference
+            Some(whenNonNull error wOpt ty (fun opt -> unwrapSome opt optIdx ty))
         | _ -> None
 
     // Option.filter — None → None, Some x where pred x → Some x, else None

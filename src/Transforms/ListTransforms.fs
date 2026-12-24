@@ -49,9 +49,17 @@ let private listElemTypes ctx (listArg: Fable.Expr) (resultType: Fable.Type) =
 let private withElem (ctx: Ctx) (farg: Ident) elemT = ctx.WithLocal(farg.Name, elemT)
 let private withElems (ctx: Ctx) (a: Ident) ta (b: Ident) tb = ctx.WithLocal(a.Name, ta).WithLocal(b.Name, tb)
 
+/// What `List.zip`, `List.iter2` … do after their walk: a rest in either list is an ArgumentException.  Their `Seq` twins, whose arguments are typed
+/// `seq`, stop at the shorter one.
+let sameEnd (xsArg: Fable.Expr) (x: WExpr) (y: WExpr) : WExpr =
+    match xsArg.Type with
+    | Fable.Type.List _ -> wasmWhen (wasmOr (refIsNotNull x) (refIsNotNull y)) (raiseNet Net.Argument)
+    | _ -> WExpr.Nop
+
 /// Two lists in lockstep: `state` starts as `init` and becomes `next state x y` for each pair of heads, until a list ends (the shorter one
 /// ends the walk, as in map2 and zip) or `continues state` is false (forall2 / exists2 stop at the first decision).  The result is the state.
 let private foldPairs
+        (ends: WExpr -> WExpr -> WExpr)
         (sX: ListShape) (sY: ListShape) (stateT: WType) (wXs: WExpr) (wYs: WExpr) (init: WExpr)
         (continues: WExpr -> WExpr) (next: WExpr -> WExpr -> WExpr -> WExpr) : WExpr =
     wasm {
@@ -62,6 +70,8 @@ let private foldPairs
             do! st.Set(next st.Val (sX.Head xp.Val) (sY.Head yp.Val))
             do! xp.Set(sX.Tail xp.Val)
             do! yp.Set(sY.Tail yp.Val)
+        // a walk that stopped for want of elements, and not because the answer is known, has to have used up both lists
+        do! wasmWhen (continues st.Val) (ends xp.Val yp.Val)
         return st.Val
     }
 
@@ -92,7 +102,7 @@ let tryListFoldInline
             let wBody = transform (withElems ctx farg1 elemT farg2 elemT) fbody
             Some(wasm {
                 let! lst = transform ctx listArg
-                let! nn  = s.CastNN lst
+                let! nn  = s.NonEmpty lst
                 return! listFold (LabelGen "red") s
                     (WExpr.StructGet(nn, 1, s.BaseTy))
                     (WExpr.StructGet(nn, 0, elemT))
@@ -106,7 +116,7 @@ let tryListFoldInline
         | Some(xT, xCons), Some(yT, yCons) ->
             let accT  = mapTypeKnown ctx initArg.Type
             let wBody = transform ((withElems ctx x xT y yT).WithLocal(acc.Name, accT)) fbody
-            Some(foldPairs (mkListShape xT xCons) (mkListShape yT yCons) accT (transform ctx xsArg) (transform ctx ysArg) (transform ctx initArg)
+            Some(foldPairs (sameEnd xsArg) (mkListShape xT xCons) (mkListShape yT yCons) accT (transform ctx xsArg) (transform ctx ysArg) (transform ctx initArg)
                     (fun _ -> i32Const 1)
                     (fun a xv yv -> WExpr.Let(acc.Name, a, WExpr.Let(x.Name, xv, WExpr.Let(y.Name, yv, wBody)))))
         | _ -> None
@@ -232,7 +242,7 @@ let tryListIterInline
         match tryListTypeInfo ctx xsArg, tryListTypeInfo ctx ysArg with
         | Some(xT, xCons), Some(yT, yCons) ->
             let wBody = transform (withElems ctx a1 xT a2 yT) fbody
-            Some(listIter2 false (mkListShape xT xCons) (mkListShape yT yCons) (transform ctx xsArg) (transform ctx ysArg)
+            Some(listIter2 (sameEnd xsArg) false (mkListShape xT xCons) (mkListShape yT yCons) (transform ctx xsArg) (transform ctx ysArg)
                     (fun _ x y -> WExpr.Let(a1.Name, x, WExpr.Let(a2.Name, y, wBody))))
         | _ -> None
 
@@ -240,7 +250,7 @@ let tryListIterInline
         match tryListTypeInfo ctx xsArg, tryListTypeInfo ctx ysArg with
         | Some(xT, xCons), Some(yT, yCons) ->
             let wBody = transform ((withElems ctx a1 xT a2 yT).WithLocal(ia.Name, WType.I32)) fbody
-            Some(listIter2 true (mkListShape xT xCons) (mkListShape yT yCons) (transform ctx xsArg) (transform ctx ysArg)
+            Some(listIter2 (sameEnd xsArg) true (mkListShape xT xCons) (mkListShape yT yCons) (transform ctx xsArg) (transform ctx ysArg)
                     (fun i x y -> WExpr.Let(ia.Name, i, WExpr.Let(a1.Name, x, WExpr.Let(a2.Name, y, wBody)))))
         | _ -> None
     | _ -> None
@@ -272,7 +282,7 @@ let tryListExistsForAllInline
             let wPred = transform (withElems ctx a1 xT a2 yT) fbody
             // forall2 holds until a pair fails (the state is 1 while it does), exists2 fails until a pair holds (0 while it does)
             let undecided = if sel = "forAll2" then 1 else 0
-            Some(foldPairs (mkListShape xT xCons) (mkListShape yT yCons) WType.I32 (transform ctx xsArg) (transform ctx ysArg) (i32Const undecided)
+            Some(foldPairs (sameEnd xsArg) (mkListShape xT xCons) (mkListShape yT yCons) WType.I32 (transform ctx xsArg) (transform ctx ysArg) (i32Const undecided)
                     (fun st -> eq st (i32Const undecided))
                     (fun _ xv yv -> WExpr.Let(a1.Name, xv, WExpr.Let(a2.Name, yv, wPred))))
         | _ -> None
@@ -483,7 +493,7 @@ let tryListMinMaxByInline
                                   WasmGc.Runtime.Equality.compareValues ctx keyT k best, i32Const 0)
             Some(wasm {
                 let! lst = wList
-                let! nn = s.CastNN lst
+                let! nn = s.NonEmpty lst
                 let headElem = WExpr.StructGet(nn, 0, elemT)
                 let headTail = WExpr.StructGet(nn, 1, s.BaseTy)
                 let! bestE = mutTy elemT headElem
@@ -595,7 +605,7 @@ let tryListInitReplicateInline
             Some(wasm {
                 let! x = wX
                 let! n = wN
-                do! wasmWhen (ltS n (i32Const 0)) (WExpr.Throw WExpr.Nop)      // ArgumentException
+                do! wasmWhen (ltS n (i32Const 0)) (raiseNet Net.Argument)      // ArgumentException
                 let! i = mut (i32Const 0)
                 let! acc = mutTy s.BaseTy s.Nil
                 while! (ltS i.Val n) do
@@ -679,7 +689,7 @@ let tryListWindowedInline
             Some(wasm {
                 let! size = transform ctx sizeArg
                 let! lst = transform ctx listArg
-                do! wasmWhen (ltS size (i32Const 1)) (WExpr.Throw WExpr.Nop)       // ArgumentException
+                do! wasmWhen (ltS size (i32Const 1)) (raiseNet Net.Argument)       // ArgumentException
                 let! len = listLength gen sIn lst
                 let! arr = arrayNew arrTypeIdx len (makeNumericZero elemWT) (WType.Ref(arrTypeIdx, false))
                 do! listFold gen sIn lst (i32Const 0) WType.I32
@@ -748,7 +758,7 @@ let tryListPiecesInline
             Some(wasm {
                 let! count = transform ctx countArg
                 let! lst = transform ctx listArg
-                do! wasmWhen (ltS count (i32Const 1)) (WExpr.Throw WExpr.Nop)       // ArgumentException
+                do! wasmWhen (ltS count (i32Const 1)) (raiseNet Net.Argument)       // ArgumentException
                 let! len = listLength gen sIn lst
                 let! arr = arrayNew arrTypeIdx len (makeNumericZero elemWT) (WType.Ref(arrTypeIdx, false))
                 do! listFold gen sIn lst (i32Const 0) WType.I32

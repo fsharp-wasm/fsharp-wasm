@@ -415,7 +415,7 @@ let makeStrRepeatHelper () : WFuncDecl =
     let emptyStr = WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)
     makeFunc "$strRepeat" [("$sr_s", strRef); ("$sr_n", WType.I32)] strRef (
         wasmIf (ltS nGet (i32Const 0))
-            (WExpr.Throw WExpr.Nop)
+            (raiseNet Net.Argument)
             (WExpr.LetMut("$sr_res", emptyStr,
              WExpr.LetMut("$sr_i", i32Const 0,
                 sequence [

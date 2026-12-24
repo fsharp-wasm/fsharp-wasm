@@ -38,7 +38,7 @@ let private newData (a: A2) (length: WExpr) (init: WExpr) : WExpr =
 /// `arr`, `r` and `c` are locals or constants: they are read more than once.
 let private index (arr: WExpr) (r: WExpr) (c: WExpr) : WExpr =
     wasm {
-        do! wasmWhen (WExpr.Compare(WCompareOp.GeU, r, rowsOf arr) ||. WExpr.Compare(WCompareOp.GeU, c, colsOf arr)) (WExpr.Throw WExpr.Nop)
+        do! wasmWhen (WExpr.Compare(WCompareOp.GeU, r, rowsOf arr) ||. WExpr.Compare(WCompareOp.GeU, c, colsOf arr)) (raiseNet Net.IndexOutOfRange)
         return r *. colsOf arr +. c
     }
 
