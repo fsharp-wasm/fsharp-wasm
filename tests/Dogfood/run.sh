@@ -132,11 +132,11 @@ case "$WHAT" in
   widget-editor)
     IDE="${FSHARP_IDE_DIR:-$ROOT/../fsharp-wasm-ide}"
     need "$IDE/src/WidgetEditor.Browser" fsharp-wasm-ide "$IDE" FSHARP_IDE_DIR
-    [ -d "$IDE/lib/graphics/src" ] && [ -d "$IDE/lib/runtime/runtime" ] && [ -d "$IDE/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] \
-      || { echo "the submodules of $IDE are empty: git submodule update --init lib/graphics lib/runtime lib/fsharp-wasm-core" >&2; exit 2; }
+    [ -d "$IDE/lib/graphics/src" ] && [ -d "$IDE/lib/gui/src" ] && [ -d "$IDE/lib/runtime/runtime" ] && [ -d "$IDE/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] \
+      || { echo "the submodules of $IDE are empty: git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core" >&2; exit 2; }
     source "$IDE/build/env.sh"                # FSHARP_WASM_CORE_DIR = its lib/fsharp-wasm-core
     dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
-    echo "==> Compiling the widget editor (FSharp.Graphics.Widgets, Scene, Tea, Canvas, as one module)..."
+    echo "==> Compiling the widget editor (FSharp.Gui, Scene, Tea, Canvas, as one module)..."
     compile "$IDE/src/WidgetEditor.Browser" "$OUT"
     validate "$OUT/WidgetEditor.wasm"
     # runtime/gfx.js calls these; the module must keep them (and `start` is what the page boots)
