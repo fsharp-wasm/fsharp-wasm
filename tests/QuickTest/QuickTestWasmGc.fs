@@ -3982,6 +3982,34 @@ let testStringBuilderCharAndInt () : int =
     let s = sb.ToString()
     s.Length * 100 + int s.[2]
 
+/// `Encoding.UTF8` there and back, one to four bytes a character: 14 bytes, the text again, and a range of them ("ä")
+let testUtf8RoundTrip () : int =
+    let text = "aä€😀 end"
+    let bytes = System.Text.Encoding.UTF8.GetBytes text
+    (if System.Text.Encoding.UTF8.GetString bytes = text then 1000 else 0)
+    + (if System.Text.Encoding.UTF8.GetString(bytes, 1, 2) = "ä" then 100 else 0)
+    + bytes.Length
+
+/// what is not text is U+FFFD, once for each longest prefix that cannot be completed (truncated, overlong, a surrogate, a stray byte, a lone surrogate written)
+let testUtf8Invalid () : int =
+    let decodes (bytes: byte[]) (expected: string) = if System.Text.Encoding.UTF8.GetString bytes = expected then 1 else 0
+    decodes [| 0xE2uy; 0x82uy |] "\uFFFD"
+    + decodes [| 0xC0uy; 0xAFuy |] "\uFFFD\uFFFD"
+    + decodes [| 0xEDuy; 0xA0uy; 0x80uy |] "\uFFFD\uFFFD\uFFFD"
+    + decodes [| 0x61uy; 0x80uy; 0xF0uy; 0x9Fuy; 0x61uy |] "a\uFFFD\uFFFDa"
+    + (let written = System.Text.Encoding.UTF8.GetBytes(System.String [| '\uD800'; 'x' |])
+       if written.Length = 4 && written.[0] = 0xEFuy && written.[3] = 0x78uy then 1 else 0)
+    + decodes [||] ""
+
+/// `Encoding.Unicode` (UTF-16, little-endian), also when the encoding is kept in a value; an odd byte at the end is U+FFFD
+let testUtf16AndKeptEncoding () : int =
+    let wide = System.Text.Encoding.Unicode.GetBytes "a€😀"
+    let kept = System.Text.Encoding.UTF8
+    (if System.Text.Encoding.Unicode.GetString wide = "a€😀" then 100 else 0)
+    + (if System.Text.Encoding.Unicode.GetString [| 0x61uy; 0uy; 0x62uy |] = "a\uFFFD" then 10 else 0)
+    + (if kept.GetString(kept.GetBytes "kept ß") = "kept ß" then 1 else 0)
+    + wide.Length * 1000
+
 /// `TryGetValue` of a reference type: the `out` cell starts null (a miss leaves it so) and holds the value after a hit
 let testOutArgReference () : int =
     let d = System.Collections.Generic.Dictionary<int, int[]>()

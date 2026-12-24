@@ -67,6 +67,8 @@ let resolve (used: System.Collections.Generic.HashSet<string>) : unit =
 let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
     let strArrTypeIdx = getOrAddArrayType ctx (WType.Ref(StringTypeIdx, false))
     let charArrTypeIdx = getOrAddArrayType ctx WType.I32
+    // the array type of `byte[]`, registered when a helper that needs it is made
+    let byteArr () = getOrAddArrayTypeFor ctx (Fable.AST.Fable.Type.Number(Fable.AST.NumberKind.UInt8, Fable.AST.Fable.NumberInfo.Empty)) WType.I32
     [
         // ── String ────────────────────────────────────────────────────────
         "$strConcat",         StringHelpers.makeStrConcatHelper
@@ -95,6 +97,11 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$strJoin",           StringHelpers.makeStrJoinHelper  strArrTypeIdx
         "$strRepeat",         StringHelpers.makeStrRepeatHelper
         "$int64ToStr",        StringHelpers.makeInt64ToStrHelper
+        // ── System.Text.Encoding ──────────────────────────────────────────
+        "$utf8Encode",        (fun () -> EncodingHelpers.makeUtf8EncodeHelper (byteArr ()) ())
+        "$utf8Decode",        (fun () -> EncodingHelpers.makeUtf8DecodeHelper (byteArr ()) ())
+        "$utf16Encode",       (fun () -> EncodingHelpers.makeUtf16EncodeHelper (byteArr ()) ())
+        "$utf16Decode",       (fun () -> EncodingHelpers.makeUtf16DecodeHelper (byteArr ()) ())
         "$uintToRadix",       StringHelpers.makeUIntToRadixHelper
         // the ListCons<string> struct is registered when first needed, not for every module
         "$strJoinList",       (fun () ->

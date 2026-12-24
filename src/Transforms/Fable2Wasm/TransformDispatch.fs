@@ -657,6 +657,9 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | "trailingZeroCount", [arg], _ -> bitCount WUnaryOp.Ctz arg
     | "popCount",          [arg], _ -> bitCount WUnaryOp.Popcnt arg
     
+    // ── System.Text.Encoding: an encoding is its code page; its two calls are with the instance calls ──
+    | ("get_UTF8" | "get_Unicode"), [], _ when importInfo.Path.EndsWith "Encoding.fs" ->
+        i32Const (if sel = "get_UTF8" then 65001 else 1200)
     // BitConverter reinterpret-cast helpers (no memory access, pure bit rewriting)
     | "int32BitsToSingle",  [arg], _ -> WExpr.Unary(WUnaryOp.ReinterpretI32ToF32, arg, WType.F32)
     | "singleToInt32Bits",  [arg], _ -> WExpr.Unary(WUnaryOp.ReinterpretF32ToI32, arg, WType.I32)
@@ -1328,6 +1331,30 @@ let private transformCallCore
             match collectionBindings ctx eval (eval ctx a), collectionBindings ctx eval (eval ctx info.Args.Head) with
             | Some left, Some right -> structuralEquals ctx left right
             | _ -> indirectCall ctx eval callee info wArgs ty
+        // ── Encoding.GetBytes(string) / GetString(bytes) / GetString(bytes, index, count) ──
+        // the instance is the code page (see `get_UTF8` above), so an encoding kept in a value works as the property does
+        | Fable.Expr.Get(encoding, GetKind.FieldGet fi, _, _)
+            when (fi.Name = "getBytes" || fi.Name = "getString")
+                 && (match encoding.Type with
+                     | Fable.Type.DeclaredType(entRef, _) -> entRef.FullName = "System.Text.Encoding"
+                     | _ -> false) ->
+            let byCodePage (utf8: string) (utf16: string) (args: WExpr list) (result: WType) =
+                WExpr.If(
+                    WExpr.Compare(WCompareOp.Eq, eval ctx encoding, i32Const 1200),
+                    WExpr.Call(ctx.UseHelper utf16, args, result),
+                    WExpr.Call(ctx.UseHelper utf8, args, result), result)
+            let text = WType.Ref(StringTypeIdx, false)
+            match fi.Name, info.Args |> List.map (fun a -> a.Type), wArgs with
+            | "getBytes", [ Fable.Type.String ], [ s ] ->
+                byCodePage "$utf8Encode" "$utf16Encode" wArgs (mapTypeKnown ctx (Fable.Type.Array(Fable.Type.Number(NumberKind.UInt8, NumberInfo.Empty), ArrayKind.MutableArray)))
+            | "getString", [ _ ], [ bytes ] ->
+                let name = freshName ()
+                let held = WExpr.LocalGet(name, exprWType bytes)
+                WExpr.Let(name, bytes, byCodePage "$utf8Decode" "$utf16Decode" [ held; i32Const 0; WExpr.ArrayLen held ] text)
+            | "getString", [ _; _; _ ], _ -> byCodePage "$utf8Decode" "$utf16Decode" wArgs text
+            | _ ->
+                WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics ("Encoding." + fi.Name + " with these arguments (a string, or a byte[] with an optional range, is what there is)")
+                WExpr.Nop
         // ── StringBuilder.ToString() ─────────────────────────────────────────────
         // Fable's generic Object.ToString replacement yields `sb.toString()` (a FieldGet callee on
         // the instance), not the `StringBuilder__ToString` import handled in dispatchImportCall.
