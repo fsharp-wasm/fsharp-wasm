@@ -763,6 +763,21 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | sel, [sb], _ when sel.StartsWith("StringBuilder__ToString") ->
         // sb.ToString() → $sbToString
         WExpr.Call(ctx.UseHelper("$sbToString"), [sb], WType.Ref(StringTypeIdx, false))
+    // `sb.[i]`, read and written: the buffer is longer than the text, so the length is what bounds the index (unsigned, so a negative one is out too)
+    | sel, (sb :: index :: value), _ when sel.StartsWith "StringBuilder__get_Chars" || sel.StartsWith "StringBuilder__set_Chars" ->
+        wasm {
+            let! b = sb
+            let! i = index
+            let buffer = WExpr.StructGet(b, 0, WType.Ref(StringTypeIdx, false))
+            let outside = WExpr.Compare(WCompareOp.GeU, i, WExpr.StructGet(b, 1, WType.I32))
+            let message = "Index was outside the bounds of the array."
+            let text = WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
+            let access, result =
+                match value with
+                | [ v ] -> WExpr.ArraySet(buffer, i, v), WType.Void
+                | _ -> WExpr.ArrayGet(buffer, i, WType.I32), WType.I32
+            return WExpr.If(outside, FSharpCoreReplacements.throwMessage ctx text, access, result)
+        }
     // String char access: String.getCharAtIndex(str, idx) → array.get $WasmStr
     | "getCharAtIndex", [str; idx], _ ->
         WExpr.ArrayGet(str, idx, WType.I32)

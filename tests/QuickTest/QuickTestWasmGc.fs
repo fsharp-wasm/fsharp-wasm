@@ -6133,3 +6133,13 @@ let testCollectionsWithoutEquality () : int =
     spots.Push { Row = 1; Column = 2 }
     let found = if spots.Contains { Row = 1; Column = 2 } && not (spots.Contains { Row = 2; Column = 1 }) then 20000 else 0
     top.Run 4 + waiting.Dequeue().Depth / 2 + saved.Peek().Depth * 1000 + found
+
+/// `sb.[i]` reads and writes a character: "bcd" read back as 98 + 99 + 100, and the first one replaced by 'x' (120)
+let testStringBuilderCharAt () : int =
+    let text = System.Text.StringBuilder()
+    text.Append("bcd") |> ignore
+    let mutable sum = 0
+    for i in 0 .. text.Length - 1 do sum <- sum + int text.[i]
+    text.[0] <- 'x'
+    let past = try int text.[3] with _ -> 5000
+    sum * 1000000 + int (text.ToString().[0]) * 10000 + past
