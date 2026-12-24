@@ -3982,6 +3982,25 @@ let testStringBuilderCharAndInt () : int =
     let s = sb.ToString()
     s.Length * 100 + int s.[2]
 
+// ── a let-bound generic lambda used at several instances is a closure for each ──
+
+type AskStyle = { Level: int option; Marker: (string * int) option; Mono: bool }
+
+let private askFirst (styles: AskStyle list) (ask: AskStyle -> 'a option) : 'a option = List.tryPick ask styles
+
+/// `ask` is generic in what the question answers, and asked three different things: an int, a tuple and a bool: 200 + 60 + 1.
+/// `pair` takes two arguments (a delegate) and is used at strings and at ints, once inside another lambda: 3 * 1000 + 70000
+let testLocalGenericAtSeveralInstances () : int =
+    let styles = [ { Level = None; Marker = None; Mono = false }; { Level = Some 2; Marker = Some("ab", 3); Mono = true } ]
+    let ask question = askFirst styles question
+    let level = match ask (fun s -> s.Level) with Some n -> n | None -> 0
+    let marker = match ask (fun s -> s.Marker) with Some(name, n) -> name.Length * n | None -> 0
+    let mono = if ask (fun s -> if s.Mono then Some true else None) = Some true then 1 else 0
+    let pair a b = [ a; b ]
+    let text = (pair "x" "yz").Head.Length + (pair "x" "yz").Length
+    let numbers = [ 1 ] |> List.sumBy (fun k -> List.sum (pair (k * 3) 4))
+    level * 100 + marker * 10 + mono + text * 1000 + numbers * 10000
+
 /// `Encoding.UTF8` there and back, one to four bytes a character: 14 bytes, the text again, and a range of them ("ä")
 let testUtf8RoundTrip () : int =
     let text = "aä€😀 end"

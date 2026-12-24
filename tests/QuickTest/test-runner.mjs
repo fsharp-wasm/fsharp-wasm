@@ -929,6 +929,7 @@ check("property of an interface value", 73, exp.testInterfaceProperty());
 check("string option equality", 1101, exp.testStringOptionEquality());
 check("let-bound generic lambda", 1030, exp.testLocalGenericLambda());
 check("StringBuilder.Append(char / int) and ToString", 4 * 100 + 55, exp.testStringBuilderCharAndInt());
+check("a generic local lambda at several instances", 73261, exp.testLocalGenericAtSeveralInstances());
 check("Encoding.UTF8 round trip and a range", 1114, exp.testUtf8RoundTrip());
 check("Encoding.UTF8 of what is not text", 6, exp.testUtf8Invalid());
 check("Encoding.Unicode and an encoding kept in a value", 8111, exp.testUtf16AndKeptEncoding());
