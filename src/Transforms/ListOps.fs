@@ -581,6 +581,33 @@ let tryListPrimitiveInline
                 return v.Val
             })
         | _ -> None
+    // List.exactlyOne / tryExactlyOne (and Seq's): the element of a list of one; for any other length ArgumentException / None
+    | ("exactlyOne" | "tryExactlyOne"), [wList] ->
+        match fableArgs with
+        | [ a ] ->
+            match listOrSeqElem a.Type with
+            | Some elem ->
+                let elemT = mapTypeKnown ctx elem
+                match ctx.ListRegistry.TryGetValue(wTypeKey elemT) with
+                | true, consIdx ->
+                    let s = mkListShape elemT consIdx
+                    let optT, some, none = optionRepr ctx elemT
+                    // the second test reads the cell, so it only runs once there is one
+                    let notOne (cell: WExpr) = WExpr.If(WExpr.RefIsNull cell, i32Const 1, refIsNotNull (s.Tail cell), WType.I32)
+                    if selector = "exactlyOne" then
+                        Some(wasm {
+                            let! lst = mutTy s.BaseTy wList
+                            do! wasmWhen (notOne lst.Val) (WExpr.Throw WExpr.Nop)
+                            return s.Head lst.Val
+                        })
+                    else
+                        Some(wasm {
+                            let! lst = mutTy s.BaseTy wList
+                            return! WExpr.If(notOne lst.Val, none, some (s.Head lst.Val), optT)
+                        })
+                | _ -> None
+            | None -> None
+        | _ -> None
     // List.tryLast xs: Some the last element, None for the empty list; walks the cells and keeps the last one, so nothing is allocated on the way
     | "tryLast", [wList] ->
         match fableArgs with

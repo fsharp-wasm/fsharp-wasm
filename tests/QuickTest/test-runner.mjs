@@ -375,6 +375,7 @@ check("failwithfMessage: failwithf formats the message of the exception", 12, ex
 check("failwithfUnit: failwithf in a unit function, with a hole and without", 1205, exp.testFailwithfUnit());
 check("arrayCountBy: Array.countBy counts by key in order of first appearance", 2214032, exp.testArrayCountBy());
 check("listCountBy: List.countBy counts by key in order of first appearance", 214032, exp.testListCountBy());
+check("listSeqExactlyOne: List/Seq.exactlyOne and tryExactlyOne", 1428216476, exp.testListSeqExactlyOne());
 check("unitClosureByPartialApplication: send c = fun () -> …, partially applied, used as a callback", 210, exp.testUnitClosureByPartialApplication());
 check("arrayReduceBackReplicate: Array.reduceBack folds from the right, Array.replicate, Array.sortInPlaceWith", -662924878, exp.testArrayReduceBackReplicate());
 check("arrayTryHeadExactlyOne: Array.tryHead, exactlyOne, tryExactlyOne", -746938089, exp.testArrayTryHeadExactlyOne());

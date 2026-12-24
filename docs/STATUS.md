@@ -28,7 +28,7 @@
 
 | Suite | What it checks | Result | In CI |
 | --- | --- | --- | --- |
-| QuickTest | language features, collections, strings, closures, numerics, arrays (CI runs it three times: default, unpacked `bool[]`/`byte[]`, with the inlining pass) | 1020 passed (recorded 2026-12-24) | yes |
+| QuickTest | language features, collections, strings, closures, numerics, arrays (CI runs it three times: default, unpacked `bool[]`/`byte[]`, with the inlining pass) | 1021 passed (recorded 2026-12-24) | yes |
 | QuickTestMulti | the same, one compilation per domain (17 domains) | 17/17 domains passed | yes |
 | QuickTestProjects | the same file name in several projects: two referenced projects and the program each have a `Look.fs` with a `number`, a module value and a string function; the functions of a file carry the file's name | 5 passed (2026-12-17) | yes |
 | Differential: .NET against wasm | generated inputs through the same F# functions on .NET and as wasm | 392 functions, 183 012 calls: 179 115 identical, 0 disagreements, 3 896 where both sides fail, 1 known difference | yes |
@@ -107,6 +107,8 @@ Added on 2026-12-22 (the host interop suite checks it, 11111 and 3; the runtime'
 Closed on 2026-12-24 (QuickTest 1017 of 1017; without it the program does not compile, "does not support the 'equality' constraint"; found building the PDF reader of FSharp.Wasm.Documents): **`Stack`, `Queue`, `Dictionary` and `HashSet` asked equality of their elements**, which .NET's do not: a `Stack` of records that hold functions did not compile. The collections of the core (submodule `core`) compare with `Unchecked.equals` now, so records stay structural.
 
 Closed on 2026-12-24 (QuickTest 1018 of 1018; without the fix it does not compile, "Unhandled import call 'StringBuilder__get_Chars'"): **the indexer of `StringBuilder`**, read and written, bounded by the length of the text (not of the buffer); outside it throws as .NET does.
+
+Closed on 2026-12-24 (QuickTest 1021 of 1021; without the fix it does not compile, "Unhandled import call 'exactlyOne'"; found building the tests of fsharp-wasm-teach): **`List.exactlyOne`, `List.tryExactlyOne` and `Seq`'s two** were known for arrays only.
 
 Closed on 2026-12-24 (the host interop suite checks it, 337; without the fix the module does not validate; found building fsharp-wasm-teach, where the canvas clock `Gfx.now` called the application's own `now`): **a host import was matched by its name** against the functions of the program and the core before it was an import. With equal signatures the program's function ran in its place without a word. `[<Import>]` of something outside the program is now resolved first (`HostInterop.isHostImport`).
 

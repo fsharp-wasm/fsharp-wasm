@@ -1212,6 +1212,20 @@ let testArrayTryHeadExactlyOne () : int =
     let ts = Array.tryExactlyOne [| "abc" |] |> Option.map String.length |> Option.defaultValue -1
     mixInts [ h1; h0; hs; e1; e2; e0; t1; t2; ts ]
 
+/// Test: List.exactlyOne / tryExactlyOne for 0, 1 and 2 elements, and Seq's over a list, a filtered seq, an array and a string
+let testListSeqExactlyOne () : int =
+    let l1 = List.exactlyOne [ 4 ]
+    let l2 = raises (fun () -> List.exactlyOne [ 1; 2 ])
+    let l0 = raises (fun () -> List.exactlyOne ([] : int list))
+    let t1 = List.tryExactlyOne [ "abc" ] |> Option.map String.length |> Option.defaultValue -1
+    let t2 = List.tryExactlyOne [ 1; 2 ] |> Option.defaultValue -1
+    let t0 = List.tryExactlyOne ([] : int list) |> Option.defaultValue -1
+    let s1 = [ 1; 2; 3 ] |> Seq.filter (fun x -> x = 2) |> Seq.exactlyOne
+    let s2 = Seq.exactlyOne [| 7 |]
+    let s3 = Seq.tryExactlyOne "x" |> Option.map int |> Option.defaultValue -1
+    let s4 = Seq.tryExactlyOne [| 1; 2 |] |> Option.defaultValue -1
+    mixInts [ l1; l2; l0; t1; t2; t0; s1; s2; s3; s4 ]
+
 /// Test: Array.takeWhile, skipWhile, splitAt (also at both ends and past the end)
 let testArrayTakeWhileSplitAt () : int =
     let src = [| 5; 3; 8; 3; 1; 8; 2 |]
