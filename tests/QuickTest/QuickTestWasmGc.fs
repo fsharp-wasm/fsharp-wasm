@@ -6107,3 +6107,24 @@ let testGenericLocalInRecordCopy () : int =
     queue.Value <- []
     for a in waiting do a ()
     seen.Value
+
+// A struct field of type unit that cannot be left out (the head of a `unit list`, whose tail stays field 1; the value of a generic struct at unit): the WAT had a field of no
+// type, the parser wrote no field, and every later index was wrong, so the module did not validate
+let private unitOfPositive (n: int) : Result<unit, string> = if n > 0 then Ok () else Error "not positive"
+
+let testUnitList (n: int) : int =
+    let rec collect acc rest =
+        match rest with
+        | [] -> Ok(List.rev acc)
+        | x :: more ->
+            match unitOfPositive x with
+            | Ok u -> collect (u :: acc) more
+            | Error e -> Error e
+    let xs = [ 1 .. n ] |> List.map ignore
+    let heads = match () :: xs with () :: rest -> rest.Length | [] -> -1
+    let collected = match collect [] [ 1 .. n ] with Ok us -> us.Length | Error _ -> -1
+    List.length (List.rev xs) * 10000 + List.length (List.append xs xs) * 1000 + heads * 100 + collected * 10 + (if n = 3 && xs = [ (); (); () ] then 1 else 0)
+
+let testUnitFieldEquality () : int =
+    let pair = ((), 1)
+    (if pair = ((), 1) then 10 else 0) + (if Some () = Some () then 1 else 0)

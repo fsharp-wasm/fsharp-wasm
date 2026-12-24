@@ -1276,6 +1276,8 @@ check("a local bound to a value with an unresolved type argument: an option", 10
 check("a local generic function used at two types: int and string, three uses", 111, exp.testGenericLocalTwoTypes());
 check("the same with its arguments given together", 11, exp.testGenericLocalTwoTypesUncurried());
 check("a local generic function used at two types in a copy of a record", 11, exp.testGenericLocalInRecordCopy());
+check("a unit list: its cells keep the tail as field 1 (map, rev, append, cons, equality)", 36331, exp.testUnitList(3));
+check("equality of a tuple and an option that hold a unit", 11, exp.testUnitFieldEquality());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
