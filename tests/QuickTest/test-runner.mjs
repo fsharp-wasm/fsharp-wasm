@@ -933,6 +933,7 @@ check("a generic local lambda at several instances", 73261, exp.testLocalGeneric
 check("Encoding.UTF8 round trip and a range", 1114, exp.testUtf8RoundTrip());
 check("Encoding.UTF8 of what is not text", 6, exp.testUtf8Invalid());
 check("Encoding.Unicode and an encoding kept in a value", 8111, exp.testUtf16AndKeptEncoding());
+check("Stack and Queue of elements without equality", 21041, exp.testCollectionsWithoutEquality());
 check("out argument of a reference type", 35, exp.testOutArgReference());
 check("module-level value is evaluated once and shared", 340, exp.testModuleValueIsShared());
 check("Stack(seq), TryPop and TryPeek", 320, exp.testStackTryPopAndSeqCtor());

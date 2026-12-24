@@ -6114,3 +6114,22 @@ let testGeneralisedLocalOption () : int =
     let a = Some(3, "x")
     let xs : (int * string) option list = [ a; None ]
     xs |> List.sumBy (fun o -> match o with Some(n, _) -> n | None -> 100)
+
+// ── Collections take any element, as the BCL's do ─────────────────────────────
+
+/// A function makes the record one without equality.
+type private Frame = { Run: int -> int; Depth: int }
+type private Spot = { Row: int; Column: int }
+
+/// Stack, Queue and Dictionary ask no equality of their elements: 40 + 1 + 1000; and `Contains` is still structural: + 20000
+let testCollectionsWithoutEquality () : int =
+    let saved = System.Collections.Generic.Stack<Frame>()
+    saved.Push { Run = (fun x -> x + 1); Depth = 1 }
+    saved.Push { Run = (fun x -> x * 10); Depth = 2 }
+    let top = saved.Pop()
+    let waiting = System.Collections.Generic.Queue<Frame>()
+    waiting.Enqueue top
+    let spots = System.Collections.Generic.Stack<Spot>()
+    spots.Push { Row = 1; Column = 2 }
+    let found = if spots.Contains { Row = 1; Column = 2 } && not (spots.Contains { Row = 2; Column = 1 }) then 20000 else 0
+    top.Run 4 + waiting.Dequeue().Depth / 2 + saved.Peek().Depth * 1000 + found
