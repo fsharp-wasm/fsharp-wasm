@@ -792,13 +792,21 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         WExpr.Call(ctx.UseHelper("$strTrimStart"), [str], WType.Ref(StringTypeIdx, false))
     | ("trimEnd" | "trimRight"), [str], _ ->
         WExpr.Call(ctx.UseHelper("$strTrimEnd"), [str], WType.Ref(StringTypeIdx, false))
-    // s.Trim('x'), s.TrimStart('x'), s.TrimEnd('x'): one character to strip (a `params` array of characters is not handled)
+    // s.Trim('x'), s.TrimStart('x'), s.TrimEnd('x'): one character to strip
     | "trim", [str; ch], _ when exprWType ch = WType.I32 ->
         WExpr.Call(ctx.UseHelper("$strTrimChar"), [str; ch], WType.Ref(StringTypeIdx, false))
     | ("trimStart" | "trimLeft"), [str; ch], _ when exprWType ch = WType.I32 ->
         WExpr.Call(ctx.UseHelper("$strTrimStartChar"), [str; ch], WType.Ref(StringTypeIdx, false))
     | ("trimEnd" | "trimRight"), [str; ch], _ when exprWType ch = WType.I32 ->
         WExpr.Call(ctx.UseHelper("$strTrimEndChar"), [str; ch], WType.Ref(StringTypeIdx, false))
+    // s.Trim('a', 'b'), s.TrimStart(chars), s.TrimEnd(chars): a set of characters, as the char[] of the `params` parameter
+    | ("trim" | "trimStart" | "trimLeft" | "trimEnd" | "trimRight" as side), [str; set], _
+        when (match exprWType set with WType.Ref(idx, _) -> idx = getOrAddArrayType ctx WType.I32 | _ -> false) ->
+        let strRef = WType.Ref(StringTypeIdx, false)
+        let chars = WExpr.Call(ctx.UseHelper("$strFromChars"), [set; i32Const 0; i32Const -1], strRef)
+        let atStart = i32Const (if side = "trimEnd" || side = "trimRight" then 0 else 1)
+        let atEnd = i32Const (if side = "trimStart" || side = "trimLeft" then 0 else 1)
+        WExpr.Call(ctx.UseHelper("$strTrimSet"), [str; chars; atStart; atEnd], strRef)
     // String.contains(str, needle) → $strIndexOf >= 0
     | "contains", [str; needle], _ ->
         WExpr.Compare(WCompareOp.GeS, WExpr.Call(ctx.UseHelper("$strIndexOf"), [str; needle], WType.I32), i32Zero)

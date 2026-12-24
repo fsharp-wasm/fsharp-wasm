@@ -73,3 +73,13 @@ let prop_s_hashUpper (a: int) : int = hash ((word a 8).ToUpper())
 let prop_s_hashReplace (a: int) (b: int) : int = hash ((word a 9).Replace(string (letter b), "<>"))
 let prop_s_hashSubstring (a: int) (b: int) : int = hash ((word a 10).Substring(idx b 5))
 let prop_s_hashPadLeft (a: int) (b: int) : int = hash ((word a 4).PadLeft(idx b 12))
+
+// ── trimming a set of characters (`params char[]`) ─────────────────────────────────────────────
+let private padded (a: int) (b: int) : string = "  " + word a 3 + word b 4 + " "
+let prop_s_trimSet (a: int) (b: int) : int = hash ((padded a b).Trim([| ' '; letter a; letter b |]))
+let prop_s_trimStartSet (a: int) (b: int) : int = hash ((padded a b).TrimStart([| ' '; letter a |]))
+let prop_s_trimEndSet (a: int) (b: int) : int = hash ((padded a b).TrimEnd(' ', letter b))
+let prop_s_trimSetVariable (a: int) (b: int) : int =
+    let set = [| letter a; letter (b + 1) |]
+    hash ((word a 8).Trim set)
+let prop_s_trimSetEmpty (a: int) (b: int) : int = hash ((padded a b).Trim([||]: char[]))
