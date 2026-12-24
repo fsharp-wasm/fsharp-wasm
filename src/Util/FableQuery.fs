@@ -10,6 +10,11 @@ module WasmGc.Util.FableQuery
 open Fable.AST
 open Fable.AST.Fable
 
+/// A function of the host, `[<Import("length", "host.js")>]`: whatever it is called, it is not the F# core function of that name.
+let isHostImport (info: ImportInfo) : bool =
+    let path = info.Path.ToLowerInvariant()
+    info.Selector <> "" && not (path.EndsWith ".fs" || path.EndsWith ".fsi" || path.Contains "fable-library")
+
 // ─────────────────────────────────────────────────────────────────
 // Lambda / delegate normalization
 // ─────────────────────────────────────────────────────────────────

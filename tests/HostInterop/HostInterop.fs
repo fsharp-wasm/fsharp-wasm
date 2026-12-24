@@ -215,3 +215,8 @@ let testSecond () : int =
     | First _ -> 0
     | Second n -> n
     | _ -> 0
+
+/// A function of the host called `length` is not `List.length`: it was, once the program had a list.
+let testHostLength () : int =
+    let xs = [ 1; 2; 3 ]
+    jsLength "wörld" * 10 + List.length xs   // 53

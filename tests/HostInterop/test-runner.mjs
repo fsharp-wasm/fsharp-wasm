@@ -53,6 +53,7 @@ check("string both ways, non-ASCII", 6, exp.testShout());
 check("JS null arrives as the empty string", 0, exp.testNullIsEmpty());
 check("host reads an F# string (surrogate pair = 2 units)", 8, exp.testStringToJs());
 check("two exceptions of one shape, with the strings of the builtins between them", 12, exp.testFirst() * 10 + exp.testSecond());
+check("a host function called length is the host's, beside a list", 53, exp.testHostLength());
 check("closure called by the host updates a captured mutable", 10, exp.testEach());
 check("closure with a result and two arguments", 12.5, exp.testFold());
 check("string array result", 6, exp.testNames());

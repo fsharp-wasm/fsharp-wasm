@@ -499,11 +499,12 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     let importStem = FileKeys.keyOfImport ctx importInfo.Path
     // A function of the compiled program (or of a referenced library such as a runtime) that happens to be named like
     // an F# core function — `append`, `iter`, `clear`, … — is that function, not the core one: the replacements below
-    // are matched on the selector alone, so a user function must not reach them.
+    // are matched on the selector alone, so a user function must not reach them.  A function of the host is none either.
+    let isHost = WasmGc.Util.FableQuery.isHostImport importInfo
     let isUserFunc =
         path.ToLowerInvariant().EndsWith ".fs" && not (isCoreLibraryPath ctx path)
         && (Map.containsKey importInfo.Selector ctx.KnownFuncs || ctx.GenericFuncRegistry.ContainsKey importInfo.Selector)
-    let sel = if isUserFunc then "$user" else importInfo.Selector
+    let sel = if isUserFunc || isHost then "$user" else importInfo.Selector
     let r =
         tryFirst [
             // ── Map/Set module: must come first to prevent List combinators matching Set/Map DeclaredTypes ──
@@ -1114,12 +1115,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
                 WExpr.Nop
         else
         // ── External Wasm FFI — [<Import("name","module")>] on nativeOnly ──────────
-        // When the path has no .fs extension and no fable-library, treat as a Wasm import.
         // The import is registered once; subsequent calls reuse the same declaration.
-        let pLow = path.ToLowerInvariant()
-        let isLocalFile = pLow.EndsWith(".fs") || pLow.EndsWith(".fsi")
-        let isFableLib = pLow.Contains("fable-library")
-        if not isLocalFile && not isFableLib && selector <> "" then
+        if isHost then
             HostInterop.call ctx path selector info wArgs typ ty
         else
             // Try stdlib import replacements before giving up
