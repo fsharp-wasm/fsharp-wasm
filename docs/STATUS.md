@@ -28,7 +28,7 @@
 
 | Suite | What it checks | Result | In CI |
 | --- | --- | --- | --- |
-| QuickTest | language features, collections, strings, closures, numerics, arrays (CI runs it three times: default, unpacked `bool[]`/`byte[]`, with the inlining pass) | 1018 passed (recorded 2026-12-24) | yes |
+| QuickTest | language features, collections, strings, closures, numerics, arrays (CI runs it three times: default, unpacked `bool[]`/`byte[]`, with the inlining pass) | 1019 passed (recorded 2026-12-24) | yes |
 | QuickTestMulti | the same, one compilation per domain (17 domains) | 17/17 domains passed | yes |
 | QuickTestProjects | the same file name in several projects: two referenced projects and the program each have a `Look.fs` with a `number`, a module value and a string function; the functions of a file carry the file's name | 5 passed (2026-12-17) | yes |
 | Differential: .NET against wasm | generated inputs through the same F# functions on .NET and as wasm | 392 functions, 183 012 calls: 179 115 identical, 0 disagreements, 3 896 where both sides fail, 1 known difference | yes |
@@ -107,6 +107,8 @@ Added on 2026-12-22 (the host interop suite checks it, 11111 and 3; the runtime'
 Closed on 2026-12-24 (QuickTest 1017 of 1017; without it the program does not compile, "does not support the 'equality' constraint"; found building the PDF reader of FSharp.Wasm.Documents): **`Stack`, `Queue`, `Dictionary` and `HashSet` asked equality of their elements**, which .NET's do not: a `Stack` of records that hold functions did not compile. The collections of the core (submodule `core`) compare with `Unchecked.equals` now, so records stay structural.
 
 Closed on 2026-12-24 (QuickTest 1018 of 1018; without the fix it does not compile, "Unhandled import call 'StringBuilder__get_Chars'"): **the indexer of `StringBuilder`**, read and written, bounded by the length of the text (not of the buffer); outside it throws as .NET does.
+
+Closed on 2026-12-24 (QuickTest 1019 of 1019; without the fix the module does not validate): **`String.Replace(char, char)`** handed the two characters to the helper that takes strings.
 
 Closed on 2026-12-24 (QuickTest 1016 of 1016; without the fix it traps with "illegal cast"; found by the WebAssembly GC run of the DOCX reader's tests): **a let-bound generic lambda used at two instances or more** (`let styled ask = inherited styles 0 ask id`, asked for an `int option` and a tuple option) was compiled once, at one of them, and the other uses cast the closure to their own signature. It is now a closure for each instance, and every use names the one it asks for.
 

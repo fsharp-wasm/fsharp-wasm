@@ -6143,3 +6143,17 @@ let testStringBuilderCharAt () : int =
     text.[0] <- 'x'
     let past = try int text.[3] with _ -> 5000
     sum * 1000000 + int (text.ToString().[0]) * 10000 + past
+
+// ── The `char` overloads of the string methods ────────────────────────────────
+
+/// Replace, Contains, StartsWith, EndsWith, IndexOf, LastIndexOf, Split and Trim by a character: "a\nb" is 3 long, the rest one digit each
+let testStringCharOverloads () : int =
+    let text = "a\rb".Replace('\r', '\n')
+    let digit (place: int) (holds: bool) = if holds then place else 0
+    text.Length * 10000000
+    + digit 1000000 (text.[1] = '\n')
+    + digit 100000 (text.Contains 'b' && not (text.Contains 'z'))
+    + digit 10000 (text.StartsWith 'a' && text.EndsWith 'b')
+    + text.IndexOf('b') * 1000 + "abab".LastIndexOf('a') * 100
+    + "x,y,z".Split(',').Length * 10
+    + "--v--".Trim('-').Length

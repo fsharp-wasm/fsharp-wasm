@@ -426,6 +426,12 @@ let private recordDefault (ctx: Ctx) (typ: Type) (fields: WExpr list) : WExpr =
         else WExpr.StructNew(idx, fields, WType.Ref(idx, false))
     | _ -> WExpr.Nop
 
+/// A `char` argument of a string method that works on strings (`s.Replace('a', 'b')`) is the text of that one character.
+let private charAsText (value: WExpr) : WExpr =
+    match exprWType value with
+    | WType.I32 -> WExpr.ArrayNewFixed(StringTypeIdx, [ value ], WType.Ref(StringTypeIdx, false))
+    | _ -> value
+
 /// `s.IndexOf` / `LastIndexOf` (from an index, optionally), `StartsWith`, `EndsWith` of a text: one place for the arguments of every form, whether the frontend
 /// emitted them as an instance call on the string or as `String.indexOf` with a StringComparison.
 let private searchString (ctx: Ctx) (op: string) (wStr: WExpr) (needle: WExpr) (fromIdx: WExpr option) : WExpr option =
@@ -903,7 +909,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         WExpr.Call(ctx.UseHelper("$strPadRight"), [str; width], WType.Ref(StringTypeIdx, false))
     // String.replace (all occurrences)
     | "replace", [str; oldSub; newSub], _ ->
-        WExpr.Call(ctx.UseHelper("$strReplace"), [str; oldSub; newSub], WType.Ref(StringTypeIdx, false))
+        WExpr.Call(ctx.UseHelper("$strReplace"), [str; charAsText oldSub; charAsText newSub], WType.Ref(StringTypeIdx, false))
     // String.split — Fable emits LibCall(String, "split", [str; sepArr; option; splitOptions])
     // We only support the simple str + single-separator case.
     | "split", str :: rest, _ ->
@@ -1539,7 +1545,7 @@ let private transformCallCore
             | ("includes" | "contains"), [needle] ->
                 WExpr.Compare(WCompareOp.GeS, WExpr.Call(ctx.UseHelper("$strIndexOf"), [wStr; needle], WType.I32), i32Zero)
             | "replace", [oldSub; newSub] ->
-                WExpr.Call(ctx.UseHelper("$strReplace"), [wStr; oldSub; newSub], strRef)
+                WExpr.Call(ctx.UseHelper("$strReplace"), [wStr; charAsText oldSub; charAsText newSub], strRef)
             | "split", [_] when (match typ with Fable.Type.Array(Fable.Type.Char, _) -> true | _ -> false) ->
                 // `for c in s` and `s.ToCharArray()`: Fable asks for s.split("") and types the result char[] — characters
                 // (i32), not the one-character strings $strSplit makes
