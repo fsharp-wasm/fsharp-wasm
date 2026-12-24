@@ -410,11 +410,10 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
                 let elemFableType = match _expr.Type with | Fable.Type.Array(t, _) -> t | _ -> Fable.Type.Any
                 let elemT = mapTypeKnown ctx elemFableType
                 let (arrTypeIdx, _) = getOrAddResizeArrayTypeFor ctx elemFableType elemT
-                let arrRefT = WType.Ref(arrTypeIdx, true)
                 let wRav = transformExpr ctx _expr
                 let wIdx = transformExpr ctx idxExpr
                 let wVal = transformExpr ctx value
-                WExpr.ArraySet(WExpr.Cast(WExpr.StructGet(wRav, 0, arrRefT), WType.Ref(arrTypeIdx, false)), wIdx, wVal)
+                atElement arrTypeIdx wRav wIdx (fun data i -> WExpr.ArraySet(data, i, wVal))
             else
                 let wArr = transformExpr ctx _expr
                 let wIdx = transformExpr ctx idxExpr
@@ -468,10 +467,9 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
         // ResizeArray.[i] → array.get on the struct's data field
         let elemFableType = match expr.Type with | Fable.Type.Array(t, _) -> t | _ -> Fable.Type.Any
         let elemWT = mapTypeKnown ctx elemFableType
-        let (arrTypeIdx, ravTypeIdx) = getOrAddResizeArrayTypeFor ctx elemFableType elemWT
-        let arrRefT = WType.Ref(arrTypeIdx, true)
-        arrayGet (WExpr.Cast(WExpr.StructGet(transformExpr ctx expr, 0, arrRefT), WType.Ref(arrTypeIdx, false)))
-                 (transformExpr ctx idxExpr) (mapTypeKnown ctx typ)
+        let (arrTypeIdx, _) = getOrAddResizeArrayTypeFor ctx elemFableType elemWT
+        let elemT = mapTypeKnown ctx typ
+        atElement arrTypeIdx (transformExpr ctx expr) (transformExpr ctx idxExpr) (fun data i -> arrayGet data i elemT)
 
     // ── Array length and indexing ──────────────────────────
     | Fable.Expr.Get(expr, GetKind.FieldGet fi, _, _)

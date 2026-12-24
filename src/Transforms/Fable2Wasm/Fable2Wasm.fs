@@ -5,6 +5,7 @@ open Fable
 open Fable.AST
 open Fable.AST.Fable
 open WasmGc.Core.AST
+open WasmGc.Builder.Core
 
 open WasmGc.Runtime.Locals
 
@@ -427,6 +428,26 @@ let private dropUnreferenced (ctx: Ctx) (funcs: WFuncDecl list) : WFuncDecl list
     // are added later by the BCL registry are not in `funcs`
     funcs |> List.filter (fun f -> kept.Contains f.Name)
 
+/// .NET's messages of the exceptions the back end raises itself.
+let private raiseMessages =
+    Map [ Net.Argument, "Value does not fall within the expected range."
+          Net.ArgumentOutOfRange, "Specified argument was out of the range of valid values."
+          Net.InvalidOperation, "Operation is not valid due to the current state of the object."
+          Net.KeyNotFound, "An index satisfying the predicate was not found in the collection."
+          Net.IndexOutOfRange, "Index was outside the bounds of the array."
+          Net.NullReference, "Object reference not set to an instance of an object."
+          Net.Overflow, "Arithmetic operation resulted in an overflow." ]
+
+/// `$raise:T` for every class the kept code raises itself (`Builder.raiseNet`): what `raise (T message)` does.
+let private raiseHelpers (ctx: Ctx) (called: System.Collections.Generic.HashSet<string>) : WFuncDecl list =
+    [ for name in called |> Seq.filter (fun n -> n.StartsWith(RaisePrefix, System.StringComparison.Ordinal)) |> Seq.sort ->
+        let error = name.Substring RaisePrefix.Length
+        let message = raiseMessages |> Map.tryFind error |> Option.defaultValue "Exception of type was thrown."
+        let text = WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
+        { Name = name; Params = []; Result = WType.Void; Locals = []
+          Body = FSharpCoreReplacements.throwObject (FSharpCoreReplacements.exceptionObject ctx error text)
+          Exported = false } ]
+
 /// Build the final WModule from accumulated ctx state.
 /// Call this once, on the last file in the project.
 let buildWModule (ctx: Ctx) : WModule =
@@ -460,7 +481,7 @@ let buildWModule (ctx: Ctx) : WModule =
     // 1. Building only the helpers in ctx.UsedHelpers
     // 2. Resolving transitive dependencies (e.g., $floatToStr → $intToStr + $strConcat)
     // 3. Returning them as WFuncDecl ready for emission
-    let allFunctions = BclReg.emitUsed ctx @ fixedFunctions
+    let emitted = BclReg.emitUsed ctx @ fixedFunctions
 
     // an extern (`[<Import>] … = nativeOnly`) is imported only if a function that is kept calls it — a runtime
     // library declares hundreds, an app uses a few
@@ -471,9 +492,11 @@ let buildWModule (ctx: Ctx) : WModule =
              | WExpr.Call(n, _, _) | WExpr.TailCall(n, _, _) | WExpr.FuncRef n -> names.Add n |> ignore
              | _ -> ())
             WasmGc.Core.Traverse.children e |> List.iter visit
-        allFunctions |> List.iter (fun f -> visit f.Body)
+        emitted |> List.iter (fun f -> visit f.Body)
         for g in Seq.append ctx.VTableGlobals ctx.GlobalDecls do visit g.Init
         names
+
+    let allFunctions = raiseHelpers ctx called @ emitted
 
     {
         Types = ctx.TypeDefs |> Seq.toList

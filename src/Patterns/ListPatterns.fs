@@ -179,6 +179,7 @@ let listIteri
 /// Side-effect traversal of two lists together, up to the end of the shorter one (.NET raises for lists of different lengths).  `body` gets the index
 /// (0 where `indexed` is false: the counter is only kept when it is asked for), and the two elements.
 let listIter2
+        (ends    : WExpr -> WExpr -> WExpr)                             // what is left of the lists after the walk
         (indexed : bool)
         (sX      : ListShape)
         (sY      : ListShape)
@@ -197,6 +198,7 @@ let listIter2
             | false -> ()
             do! xp.Set(sX.Tail xp.Val)
             do! yp.Set(sY.Tail yp.Val)
+        do! ends xp.Val yp.Val
     }
 
 // ─────────────────────────────────────────────────────────────────────────────

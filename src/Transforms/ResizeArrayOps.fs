@@ -246,6 +246,9 @@ let tryInstance
             let! rav = transform ctx receiver
             let! i = transform ctx idx
             let! n = transform ctx count
+            // RemoveAt past the end is out of range, a RemoveRange that leaves the list an ArgumentException
+            do! wasmWhen (wasmOr (wasmOr (i <. i32Const 0) (n <. i32Const 0)) (wasmAnd (eq n (i32Const 1)) (i >=. lenOf rav))) (raiseNet Net.ArgumentOutOfRange)
+            do! wasmWhen ((lenOf rav -. i) <. n) (raiseNet Net.Argument)
             do! shiftTail r rav (i +. n) (i32Const 0 -. n)
         })
     // Insert(i, x) = splice(i, 0, x)
@@ -255,6 +258,7 @@ let tryInstance
             let! i = transform ctx idx
             let! v = transform ctx item
             let! n = lenOf rav
+            do! wasmWhen (wasmOr (i <. i32Const 0) (i >. n)) (raiseNet Net.ArgumentOutOfRange)
             do! ensureCapacity r rav (n +. i32Const 1)
             do! shiftTail r rav i (i32Const 1)
             do! arraySet (dataOf r rav) i v
@@ -360,7 +364,8 @@ let tryImport
                 let! rav = transform ctx ar
                 let! i = transform ctx idx
                 let! c = transform ctx cnt
-                do! WExpr.If(wasmOr (wasmOr (i <. i32Const 0) (c <. i32Const 0)) ((lenOf rav -. i) <. c), WExpr.Throw WExpr.Nop, WExpr.Nop, WType.Void)
+                do! wasmWhen (wasmOr (i <. i32Const 0) (c <. i32Const 0)) (raiseNet Net.ArgumentOutOfRange)
+                do! wasmWhen ((lenOf rav -. i) <. c) (raiseNet Net.Argument)
                 let! res = emptyOf ctx elemType
                 do! ensureCapacity r res c
                 do! arrayCopy (dataOf r res) (i32Const 0) (dataOf r rav) i c
@@ -378,7 +383,7 @@ let tryImport
                     let! rav = transform ctx ar
                     let! i = transform ctx idx
                     let! before = lenOf rav
-                    do! WExpr.If(wasmOr (i <. i32Const 0) (i >. before), WExpr.Throw WExpr.Nop, WExpr.Nop, WType.Void)
+                    do! wasmWhen (wasmOr (i <. i32Const 0) (i >. before)) (raiseNet Net.ArgumentOutOfRange)
                     do! add rav
                     let! count = lenOf rav -. before
                     let! block = arrayNew r.ArrIdx count (makeNumericZero r.ElemT) (WType.Ref(r.ArrIdx, false))
