@@ -445,6 +445,61 @@ module FableNormalize =
             | _ -> e
         | _ -> e
 
+    // ─────────────────────────────────────────────────────────────
+    // Pass 8 — a local whose type has an unresolved type argument.
+    //     let r = Ok n          // F# generalises it: `Result<int, 'e>`
+    //     g r                   // the use is the instance it asks for: `Result<int, string>`
+    // Fable gives the binder `Any` for the `'e`, the use says `string`, and the backend builds the struct of `Result<int, Any>` for the value and passes it where the struct of
+    // `Result<int, string>` is expected: a module that does not validate.  The binder and the value that makes it take the type that their uses state (when all of them state the
+    // same one).  Only a value that says its type arguments itself (a union case, a record, an option, a list) can be given them.
+    // ─────────────────────────────────────────────────────────────
+
+    /// `b` (the type of a binder) with each `Any` that is a type argument replaced by what `u` (the type of a use) has there; `None` when the two do not have the same shape.
+    let rec private refineType (top: bool) (b: Type) (u: Type) : Type option =
+        let all (pairs: (Type * Type) list) : Type list option =
+            let refined = pairs |> List.map (fun (x, y) -> refineType false x y)
+            if refined |> List.forall Option.isSome then Some(refined |> List.map Option.get) else None
+        match b, u with
+        | Type.Any, Type.Any -> Some b
+        | Type.Any, _ -> if top then None else Some u
+        | Type.DeclaredType(e1, a1), Type.DeclaredType(e2, a2) when e1.FullName = e2.FullName && a1.Length = a2.Length ->
+            all (List.zip a1 a2) |> Option.map (fun args -> Type.DeclaredType(e1, args))
+        | Type.Option(x, k), Type.Option(y, _) -> refineType false x y |> Option.map (fun t -> Type.Option(t, k))
+        | Type.List x, Type.List y -> refineType false x y |> Option.map Type.List
+        | Type.Array(x, k), Type.Array(y, _) -> refineType false x y |> Option.map (fun t -> Type.Array(t, k))
+        | Type.Tuple(xs, k), Type.Tuple(ys, _) when xs.Length = ys.Length -> all (List.zip xs ys) |> Option.map (fun ts -> Type.Tuple(ts, k))
+        | _ -> if b = u then Some b else None
+
+    /// The value with the type `t` that it makes, when it is a constructor that says its type arguments (`None` for any other expression).
+    let private retype (value: Expr) (t: Type) : Expr option =
+        match value, t with
+        | Value(NewUnion(vals, tag, ent, genArgs), r), Type.DeclaredType(_, args) when args.Length = genArgs.Length -> Some(Value(NewUnion(vals, tag, ent, args), r))
+        | Value(NewRecord(vals, ent, genArgs), r), Type.DeclaredType(_, args) when args.Length = genArgs.Length -> Some(Value(NewRecord(vals, ent, args), r))
+        | Value(NewOption(v, _, isStruct), r), Type.Option(elem, _) -> Some(Value(NewOption(v, elem, isStruct), r))
+        | Value(NewList(ht, _), r), Type.List elem -> Some(Value(NewList(ht, elem), r))
+        | _ -> None
+
+    let rec private hasAnyArg (t: Type) : bool =
+        match t with
+        | Type.DeclaredType(_, args) -> args |> List.exists (fun a -> a = Type.Any || hasAnyArg a)
+        | Type.Option(x, _) | Type.List x | Type.Array(x, _) -> x = Type.Any || hasAnyArg x
+        | Type.Tuple(xs, _) -> xs |> List.exists (fun a -> a = Type.Any || hasAnyArg a)
+        | _ -> false
+
+    let private refineLocal (e: Expr) : Expr =
+        match e with
+        | Let(ident, value, body) when not ident.IsMutable && hasAnyArg ident.Type && hasAnyArg value.Type ->
+            let uses : Type list ref = ref []
+            body |> visitFromInsideOut (fun x -> (match x with IdentExpr id when id.Name = ident.Name -> uses.Value <- id.Type :: uses.Value | _ -> ()); x) |> ignore
+            let refined = uses.Value |> List.map (refineType true ident.Type)
+            match refined with
+            | Some first :: rest when first <> ident.Type && rest |> List.forall (fun r -> r = Some first) ->
+                match retype value first with
+                | Some value' -> Let({ ident with Type = first }, value', body)
+                | None -> e
+            | _ -> e
+        | _ -> e
+
     /// Normalise one function body. `paramNames` are bound by the caller (function arguments).
     let normalizeBody (paramNames: string list) (body: Expr) : Expr =
         let namer = UniqueNamer.Create(collectNames paramNames body, paramNames)
@@ -457,6 +512,7 @@ module FableNormalize =
         |> visitFromInsideOut beta
         |> unalias
         |> visitFromInsideOut optionToArrayType
+        |> visitFromInsideOut refineLocal
 
     /// Apply `f paramNames body` to every function body of a declaration.
     let rec private mapBodies (f: string list -> Expr -> Expr) (decl: Declaration) : Declaration =

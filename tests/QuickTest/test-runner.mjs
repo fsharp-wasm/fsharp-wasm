@@ -1269,6 +1269,10 @@ check("overrides of Equals, GetHashCode and ToString: keyDict", 1, exp.testEqOve
 check("a type test of an interface value is about the object in it", 107200091, exp.testInterfaceTypeTest());
 check("a cast of an interface value gives the object in it", 5250, exp.testInterfaceCast());
 check("an interface value as an interface it inherits calls the members of that one", 12, exp.testInterfaceUpcast());
+check("a local bound to a value with an unresolved type argument: passed on", 42, exp.testGeneralisedLocalArgument());
+check("a local bound to a value with an unresolved type argument: returned", 5, (() => { const r = exp.testGeneralisedLocalReturn(5); return r === undefined ? -1 : 5; })());
+check("a local bound to a value with an unresolved type argument: in a list", 75 + 85 + 4, exp.testGeneralisedLocalList());
+check("a local bound to a value with an unresolved type argument: an option", 103, exp.testGeneralisedLocalOption());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

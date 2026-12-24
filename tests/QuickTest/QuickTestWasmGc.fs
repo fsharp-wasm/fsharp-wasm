@@ -6044,3 +6044,26 @@ let private baseOf (b: IBaseValue) = b.Base
 let testInterfaceUpcast () : int =
     let d = BothValues() :> IDerivedValue
     baseOf (d :> IBaseValue) * 10 + d.Derived
+
+// A local that is bound to a value with an unresolved type argument: `let r = Ok n` is a `Result<int, 'e>` that F# generalises, and each use is the instance it asks for.  Fable gives the binder
+// `Any` for the `'e`; the module did not validate (the struct of `Result<int, Any>` where the struct of `Result<int, string>` was expected).
+let private resultOf (r: Result<int, string>) : int = match r with Ok n -> n | Error e -> -e.Length
+
+let testGeneralisedLocalArgument () : int =
+    let r = Ok 41
+    resultOf r + 1
+
+let testGeneralisedLocalReturn (n: int) : Result<int, string> =
+    let r = Ok n
+    r
+
+let testGeneralisedLocalList () : int =
+    let a = Ok(7, "seven")
+    let b = Ok(8, "eight")
+    let all : Result<int * string, string> list = [ a; b; Error "none" ]
+    all |> List.sumBy (fun r -> match r with Ok(n, s) -> n * 10 + s.Length | Error e -> e.Length)
+
+let testGeneralisedLocalOption () : int =
+    let a = Some(3, "x")
+    let xs : (int * string) option list = [ a; None ]
+    xs |> List.sumBy (fun o -> match o with Some(n, _) -> n | None -> 100)
