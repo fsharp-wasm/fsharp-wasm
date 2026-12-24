@@ -21,6 +21,12 @@ open WasmGc.Core.AST
 open WasmGc.Runtime.Types
 module Lc = WasmGc.Runtime.Locals
 
+/// `[<Import("name", "module")>]` of something outside the program: not one of its files, not the Fable library, not linear memory.  What the host provides is told by this and never
+/// by its name: a program function of the same name is another thing.
+let isHostImport (info: Fable.ImportInfo) : bool =
+    let path = info.Path.ToLowerInvariant()
+    info.Selector <> "" && path <> "wasm:memory" && not (path.EndsWith ".fs" || path.EndsWith ".fsi" || path.Contains "fable-library")
+
 let private hostModule = "fsharp:host"
 let private jsStringModule = "wasm:js-string"
 /// A callback takes at most this many JS arguments (`float -> float -> int -> unit` has three); what a page measures for a drop target is six.

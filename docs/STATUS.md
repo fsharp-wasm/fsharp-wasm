@@ -108,6 +108,8 @@ Closed on 2026-12-24 (QuickTest 1017 of 1017; without it the program does not co
 
 Closed on 2026-12-24 (QuickTest 1018 of 1018; without the fix it does not compile, "Unhandled import call 'StringBuilder__get_Chars'"): **the indexer of `StringBuilder`**, read and written, bounded by the length of the text (not of the buffer); outside it throws as .NET does.
 
+Closed on 2026-12-24 (the host interop suite checks it, 337; without the fix the module does not validate; found building fsharp-wasm-teach, where the canvas clock `Gfx.now` called the application's own `now`): **a host import was matched by its name** against the functions of the program and the core before it was an import. With equal signatures the program's function ran in its place without a word. `[<Import>]` of something outside the program is now resolved first (`HostInterop.isHostImport`).
+
 Closed on 2026-12-24 (QuickTest 1020 of 1020; without the fix it does not compile, "Unhandled import call 'List_countBy'"; found building the school application fsharp-wasm-teach): **`List.countBy`** was only known under a name the front end does not use.
 
 Closed on 2026-12-24 (QuickTest 1019 of 1019; without the fix the module does not validate): **`String.Replace(char, char)`** handed the two characters to the helper that takes strings.

@@ -943,10 +943,7 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
     // ── Import as value ─────────────────────────────────────────
     | Fable.Expr.Import(info, typ, _) ->
         let ty = mapTypeKnown ctx typ
-        let pLow = info.Path.ToLowerInvariant()
-        let isLocalFile = pLow.EndsWith(".fs") || pLow.EndsWith(".fsi")
-        let isFableLib = pLow.Contains("fable-library")
-        if not isLocalFile && not isFableLib && info.Selector <> "" then
+        if HostInterop.isHostImport info then
             let callName = ctx.RegisterExternFunc(info.Path, info.Selector, [], ty) 
             WExpr.FuncRef callName
         else
