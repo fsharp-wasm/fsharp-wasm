@@ -5742,6 +5742,32 @@ let testTryParse () : int =
         kept = [ 1; 3; -4 ] && sum = 60
     (if ints then 10000 else 0) + (if wide then 1000 else 0) + (if floats then 100 else 0) + (if singles then 10 else 0) + (if inLoop then 1 else 0)
 
+// ── A local function that F# generalised, used once: its type parameter is what the use says (an argument, a record field) ──
+type GlFactory = { Make: int -> Result<int list, string> }
+
+let private glSum (make: int -> Result<int list, string>) (x: int) =
+    match make x with
+    | Ok l -> List.sum l
+    | Error e -> -e.Length
+
+let testGeneralisedLocal () : int =
+    let offset = 1
+    let argument =
+        let make (x: int) = Ok [ x + offset ]
+        glSum make 41
+    let noCapture =
+        let make (x: int) = Ok [ x + 1 ]
+        glSum make 41
+    let field =
+        let make (x: int) = Ok [ x + offset ]
+        let factory = { Make = make }
+        glSum factory.Make 41
+    let none =
+        let nothing (x: int) = if x > offset then None else None
+        let length (f: int -> string option) = match f 1 with Some s -> s.Length | None -> 7
+        length nothing
+    argument * 1000000 + noCapture * 10000 + field * 100 + none // 42424207
+
 // ── Map and Set beyond `int`: the F# collections are the base library's handles, instantiated per key and value type (2026-12-22) ──
 // Every result is what .NET gives for the same function.  The instance members (`m.Count`, `m.[k]`, `s.Contains x`), `for … in` over a Set or a Map,
 // a Set or a Map as a seq, and `=` on them go through the same instantiation as `Map.find`.
