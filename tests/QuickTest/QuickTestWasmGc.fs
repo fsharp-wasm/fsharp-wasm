@@ -6343,3 +6343,35 @@ let testUnicodeStrings () : int =
       System.Char.ToUpper 'ä' = 'Ä' && System.Char.ToLower 'É' = 'é' ]
     |> List.mapi (fun i ok -> if ok then 0 else 1 <<< i)
     |> List.sum
+
+// Ordering and equality of structured values: every sort, `min` and `max` asks F#'s ordering, never the numeric compare of two references; a class hierarchy is not a union.
+type OrdRecord = { Rank: int; Tag: string }
+type OrdUnion = OrdB | OrdA of int
+type OrdBase() =
+    member _.One = 1
+type OrdDerived() =
+    inherit OrdBase()
+
+let private bits (checks: bool list) = checks |> List.indexed |> List.sumBy (fun (i, ok) -> if ok then 0 else 1 <<< i)
+
+let testStructuralOrdering () =
+    let r n s = { Rank = n; Tag = s }
+    let records = [ r 2 "a"; r 1 "b" ]
+    let big, small = 3000000000u, 1u
+    let a, b = OrdBase(), OrdBase()
+    let pickMax (x: string) y = max x y
+    bits
+        [ List.sort records = [ r 1 "b"; r 2 "a" ]
+          List.sortDescending [ (1, "a"); (2, "b") ] = [ (2, "b"); (1, "a") ]
+          List.sort [ OrdA 2; OrdA 1; OrdB ] = [ OrdB; OrdA 1; OrdA 2 ]
+          List.sort [ Some 2; None; Some 1 ] = [ None; Some 1; Some 2 ]
+          List.sort [ [ 2 ]; [ 1; 5 ]; [ 1 ] ] = [ [ 1 ]; [ 1; 5 ]; [ 2 ] ]
+          (List.max records = r 2 "a" && List.min records = r 1 "b" && Array.max [| (1, 2); (1, 3) |] = (1, 3))
+          (max (1, 2) (1, 3) = (1, 3) && min (r 2 "a") (r 1 "b") = r 1 "b" && pickMax "z" "y" = "z" && min None (Some 1) = None)
+          max (max (1, 2) (3, 0)) (max (2, 9) (0, 0)) = (3, 0)
+          ((1, 2) < (1, 3) && Some 2 > None && [ 1; 2 ] >= [ 1 ])
+          (Seq.sort (seq [ big; small ]) |> Seq.head) = small
+          (List.max [ small; big ] = big && List.min [ 9000000000000000000UL + 9000000000000000000UL; 1UL ] = 1UL && max big small = big)
+          (a <> b && a = a && [ a ] <> [ b ])
+          OrdDerived() <> OrdDerived() ]
+

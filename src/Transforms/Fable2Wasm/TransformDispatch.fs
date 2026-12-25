@@ -650,6 +650,16 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         | Some rounded -> rounded
         | None -> failwithf "round with %d arguments" wArgs.Length
 
+    // `min` / `max` of what is not a number (strings, tuples, records, unions, options): F#'s definition on the structural ordering, which is what the comparer Fable
+    // passes first would call
+    | ("min" | "max"), [_comparer; a; b], _ ->
+        let t = exprWType a
+        wasm {
+            let! x = a
+            let! y = b
+            let first, second = if sel = "min" then x, y else y, x
+            return WExpr.If(lessThan ctx t false x y, first, second, t)
+        }
     // Math helpers imported from fable-library/Double.js, Util.js etc.
     // Route these through dispatchMathCall so they get proper WasmIR.
     | ("abs" | "min" | "max" | "clamp" | "round" | "sign" | "sqrt" | "floor" | "ceiling" | "ceil" | "trunc" | "truncate" | "nearest" | "isInfinity" | "isPositiveInfinity" | "isNegativeInfinity"), _, _ ->

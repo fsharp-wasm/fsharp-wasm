@@ -150,7 +150,7 @@ let private reserveTypes (ctx: Ctx) (decls: Declaration list) : Ctx =
             elif ent.IsFSharpUnion && not (ent.UnionCases |> List.forall (fun u -> u.UnionCaseFields.IsEmpty)) then
                 // the base and one subtype per case, at consecutive indices
                 let baseIdx = c.TypeDefs.Count
-                c.TypeDefs.Add({ Name = name; Def = WTypeDef.Struct([ { Name = "tag"; Type = WType.I32; Mutable = false } ], None) })
+                addUnionBase c name
                 ent.UnionCases |> List.iteri (fun i _ -> c.TypeDefs.Add({ Name = $"{name}#{i}"; Def = WTypeDef.Struct([], Some baseIdx) }))
                 (c.WithTypeEntry(name, baseIdx), ent.UnionCases |> List.indexed)
                 ||> List.fold (fun c' (i, _) -> c'.WithTypeEntry($"{name}#{i}", baseIdx + 1 + i))
@@ -286,9 +286,7 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
                         c.WithTypeEntry($"{classDecl.Entity.FullName}#{i}", baseIdx + 1 + i)) ctx'
                 // reserve every case slot before mapping any field (a field's type may register new types), unless `reserveTypes` did
                 if reserved.IsNone then
-                    ctx.TypeDefs.Add(
-                        { Name = classDecl.Entity.FullName
-                          Def = WTypeDef.Struct([{ Name = "tag"; Type = WType.I32; Mutable = false }], None) })
+                    addUnionBase ctx classDecl.Entity.FullName
                     cases |> List.iteri (fun i _ ->
                         ctx.TypeDefs.Add({ Name = $"{classDecl.Entity.FullName}#{i}"; Def = WTypeDef.Struct([], Some baseIdx) }))
                 cases |> List.iteri (fun i case ->

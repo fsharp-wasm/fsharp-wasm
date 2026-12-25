@@ -464,19 +464,11 @@ let tryListMinMaxByInline
             let ctx'  = ctx.WithLocal(farg.Name, elemT)
             let wKey  = transform ctx' fbody
             let wList = transform ctx listArg
-            // F# keeps the FIRST extreme: the best is replaced only when the new key is strictly smaller (larger).  A number is compared
-            // as a number (unsigned ones as such); any other key (a tuple, a record, a union, a string) by the structural comparison.
+            // F# keeps the FIRST extreme: the best is replaced only when the new key is strictly smaller (larger).
             let keyFT = fbody.Type
             let better (k: WExpr) (best: WExpr) =
-                match keyT with
-                | WType.I32 | WType.I64 | WType.F32 | WType.F64 ->
-                    let unsigned = isUnsignedInt keyFT
-                    WExpr.Compare((match isMin, unsigned with
-                                   | true, false -> WCompareOp.LtS | true, true -> WCompareOp.LtU
-                                   | false, false -> WCompareOp.GtS | false, true -> WCompareOp.GtU), k, best)
-                | _ ->
-                    WExpr.Compare((if isMin then WCompareOp.LtS else WCompareOp.GtS),
-                                  WasmGc.Runtime.Equality.compareValues ctx keyT k best, i32Const 0)
+                let a, b = if isMin then k, best else best, k
+                WasmGc.Runtime.Equality.lessThan ctx keyT (isUnsignedInt keyFT) a b
             Some(wasm {
                 let! lst = wList
                 let! nn = s.NonEmpty lst

@@ -1224,15 +1224,8 @@ let tryArrayInline
                     (fun elem -> WExpr.Let(x.Name, elem, wBody))
                 | None -> id
             let better (k: WExpr) (best: WExpr) =
-                let unsigned = isUnsignedInt keyFT
-                match keyT with
-                | WType.I32 | WType.I64 | WType.F32 | WType.F64 ->
-                    WExpr.Compare((match isMin, unsigned with
-                                   | true, false -> WCompareOp.LtS | true, true -> WCompareOp.LtU
-                                   | false, false -> WCompareOp.GtS | false, true -> WCompareOp.GtU), k, best)
-                | _ ->
-                    WExpr.Compare((if isMin then WCompareOp.LtS else WCompareOp.GtS),
-                                  WasmGc.Runtime.Equality.compareValues ctx keyT k best, i32Const 0)
+                let a, b = if isMin then k, best else best, k
+                WasmGc.Runtime.Equality.lessThan ctx keyT (isUnsignedInt keyFT) a b
             Some(wasm {
                 let! src = transform ctx arr
                 let! len = arrayLen src

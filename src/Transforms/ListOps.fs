@@ -125,7 +125,7 @@ let tryListTakeSkipSortInline
             | ComparerLambda(ca, cb, cbody) :: _ ->
                 let wCmp = transform (ctx.WithLocal(ca.Name, keyT).WithLocal(cb.Name, keyT)) cbody
                 fun a b -> WExpr.Let(ca.Name, a, WExpr.Let(cb.Name, b, wCmp))
-            | _ -> fun a b -> WExpr.Compare(WCompareOp.GtS, a, b)
+            | _ -> fun a b -> WasmGc.Runtime.Equality.lessThan ctx keyT (WasmGc.Util.FableQuery.isUnsignedInt fbody.Type) b a
         let cmp = if descending then (fun a b -> after b a) else after
         Some(wasm {
             let! lst    = transform ctx listArg
@@ -156,38 +156,23 @@ let tryListTakeSkipSortInline
             let gen = LabelGen("lsrt")
             let wLst = transform ctx listArg
             match elemT with
-            | WType.Ref(idx, _) ->
-                // For reference-typed elements, use nullable array + cast-back pattern
-                let arrElemT   = WType.Ref(idx, true)
-                let arrDefault = WExpr.Const(WConst.Null(arrElemT))
-                let arrTypeIdx = getOrAddArrayType ctx arrElemT
-                let arrRefT    = WType.Ref(arrTypeIdx, false)
-                let readElem arrExpr idxExpr =
-                    cast (arrayGet arrExpr idxExpr arrElemT) (WType.Ref(idx, false))
-                let writeElem arrExpr idxExpr valExpr = arraySet arrExpr idxExpr valExpr
-                let ltOp = if descending then WCompareOp.GtS else WCompareOp.LtS
-                let inlineCmp a b =
-                    match elemT with
-                    | WType.Ref(si, _) when si = StringTypeIdx ->
-                        let cmpRes = WExpr.Call(ctx.UseHelper("$strCompare"), [a; b], WType.I32)
-                        WExpr.Compare(ltOp, cmpRes, i32Const 0)
-                    | _ -> WExpr.Compare(ltOp, a, b)
+            | WType.Ref _ ->
+                let elem = arrayAccess ctx elemT
+                let before a b = WasmGc.Runtime.Equality.lessThan ctx elemT false a b
+                // a goes after b  ⇔  b is before a in the wanted order (ties keep their order)
+                let after a b = if descending then before a b else before b a
                 Some(wasm {
                     let! lst = wLst
                     let! len = listLength gen s lst
-                    let! arr = arrayNew arrTypeIdx len arrDefault arrRefT
-                    let fillPhase =
-                        listFold gen s lst (i32Const 0) WType.I32
-                            (fun idx elem -> sequence [arraySet arr idx elem; add idx (i32Const 1)])
-                    do! fillPhase
-                    do! mergeSortInPlace arr len elemT readElem writeElem
-                            (fun a b -> inlineCmp b a)          // a goes after b  ⇔  b < a (ties keep their order)
-                    return! arrayToListRev gen s arr len (fun a i -> readElem a i)
+                    let! arr = arrayNew elem.TypeIdx len elem.Default elem.RefT
+                    do! listFold gen s lst (i32Const 0) WType.I32 (fun idx e -> sequence [ elem.Write arr idx e; add idx (i32Const 1) ])
+                    do! mergeSortInPlace arr len elemT elem.Read elem.Write after
+                    return! arrayToListRev gen s arr len elem.Read
                 })
             | _ ->
                 // For numeric element types, delegate to the buildListSort combinator
                 let arrTypeIdx = getOrAddArrayType ctx elemT
-                let unsigned = (match listArg.Type with Fable.Type.List t -> WasmGc.Util.FableQuery.isUnsignedInt t | _ -> false)
+                let unsigned = listOrSeqElem listArg.Type |> Option.exists WasmGc.Util.FableQuery.isUnsignedInt      // `Seq.sort` of a list comes here too
                 Some(buildListSort gen s arrTypeIdx wLst descending unsigned)
         | None -> None
     // ── List.sortWith cmp xs ──────────────────────────────────────
@@ -510,7 +495,10 @@ let tryListPrimitiveInline
         | Some(elemT, consIdx) ->
             let s   = mkListShape elemT consIdx
             let gen = LabelGen("listmm")
-            let cmpOp = if isMin then WCompareOp.LtS else WCompareOp.GtS
+            let unsigned = listOrSeqElem listFableArg.Type |> Option.exists WasmGc.Util.FableQuery.isUnsignedInt
+            let better h best =
+                let a, b = if isMin then h, best else best, h
+                WasmGc.Runtime.Equality.lessThan ctx elemT unsigned a b
             Some(wasm {
                 let! lst = wListArg
                 let! nn  = s.NonEmpty lst
@@ -520,7 +508,7 @@ let tryListPrimitiveInline
                 do! listIter gen s headTail (fun elem ->
                     wasm {
                         let! h = elem
-                        return! wasmWhen (WExpr.Compare(cmpOp, h, best.Val))
+                        return! wasmWhen (better h best.Val)
                             (best.Set h)
                     })
                 return best.Val
