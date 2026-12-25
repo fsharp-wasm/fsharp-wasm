@@ -2,6 +2,7 @@
 
 > **Recorded 2026-11-16** at commit `51289ed`, with `tests/run-all.sh` and the commands in the table below. **Re-recorded 2026-11-27** at commit `41f0e95`: `bash tests/run-all.sh`, 18 of 18 suites passed
 > (about 12 minutes); every row below except *String ABI*, which `run-all.sh` does not run, is from that run.
+> **2026-12-25**, `develop` with the session branch merged in (two sessions had fixed the `unit list` and the host import named like a core function independently; one fix of each is kept, both sets of tests): `bash tests/run-all.sh` 21 of 21 suites passed in one run (`FSHARP_TUI_DIR`, `FSHARP_SCADA_DIR`, `FSHARP_IDE_DIR`, `FSHARP_WASMECTO_DIR` and `FSHARP_NEWSLETTER_DIR` set). QuickTest 1028 of 1028.
 > **2026-12-24**, with the fixes of `List.choose` given a function value and of operations on a `unit list` (see the closed list): `bash tests/run-all.sh` 20 of 21 suites passed; `widget-editor` did not start because the submodules of the local checkout of fsharp-wasm-ide were empty, and passed alone once they were fetched (`--only widget-editor`).
 > **2026-11-29**, with the fix of generic functions of package files (see the closed list): `bash tests/run-all.sh` 17 of 18 suites passed. `graphics-libs` failed because the checkout of fsharp-wasm-graphics in this container carried a change that was not committed yet (a package reference to the base library next to the checkout's own copy of it: the base library compiled twice); with that change set aside the suite passes alone (`DiagramsTests: 20 checks, 0 failed`). The Packages row (8 checks) is from that run.
 > **2026-11-29**: `bash tests/run-all.sh` with the order of the base library's sources fixed: 18 of 18 suites passed (the Packages row is from that run; `FSHARP_TUI_DIR` set for this container's spelling of the Amano.Tui checkout).
@@ -31,8 +32,7 @@
 
 | Suite | What it checks | Result | In CI |
 | --- | --- | --- | --- |
-| QuickTest | language features, collections, strings, closures, numerics, arrays (CI runs it three times: default, unpacked `bool[]`/`byte[]`, with the inlining pass) | 1021 passed (recorded 2026-12-24) | yes |
-| QuickTest | language features, collections, strings, closures, numerics, arrays (CI runs it three times: default, unpacked `bool[]`/`byte[]`, with the inlining pass) | 1017 passed (recorded 2026-12-24) | yes |
+| QuickTest | language features, collections, strings, closures, numerics, arrays (CI runs it three times: default, unpacked `bool[]`/`byte[]`, with the inlining pass) | 1028 passed (recorded 2026-12-25) | yes |
 | QuickTestMulti | the same, one compilation per domain (17 domains) | 17/17 domains passed | yes |
 | QuickTestProjects | the same file name in several projects: two referenced projects and the program each have a `Look.fs` with a `number`, a module value and a string function; the functions of a file carry the file's name | 5 passed (2026-12-17) | yes |
 | Differential: .NET against wasm | generated inputs through the same F# functions on .NET and as wasm | 392 functions, 183 012 calls: 179 115 identical, 0 disagreements, 3 896 where both sides fail, 1 known difference | yes |
