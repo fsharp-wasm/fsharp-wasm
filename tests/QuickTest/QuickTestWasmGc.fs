@@ -6259,6 +6259,8 @@ let testUnitListWalked () : int =
 let private unitOfPositive (n: int) : Result<unit, string> = if n > 0 then Ok () else Error "not positive"
 
 let testUnitList (n: int) : int =
+    // the Differential suite calls this with every `int` up to Int32.MaxValue: the lists must stay small
+    let n = min n 64
     let rec collect acc rest =
         match rest with
         | [] -> Ok(List.rev acc)
