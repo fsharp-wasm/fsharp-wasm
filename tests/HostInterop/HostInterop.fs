@@ -208,6 +208,16 @@ let testJsObjEquality () : int =
     + (if hash h1 = hash h2 then 1000 else 0)
     + (if List.contains (JsCase a) [ JsCase b; JsCase a ] then 10000 else 0)
 
+/// The host's `stamp` and a function of the program of that name are two things, when it is called and when it is handed on as a value.
+[<Import("stamp", "host.js")>]
+let hostStamp () : float = nativeOnly
+
+let private stamp () : int = 7
+
+let testHostNameTakenByTheProgram () : int =
+    let read (clock: unit -> float) = int (clock ())
+    int (hostStamp ()) * 100 + read hostStamp * 10 + stamp ()   // 300 + 30 + 7
+
 exception Second of int
 
 let testSecond () : int =

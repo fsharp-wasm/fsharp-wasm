@@ -18,6 +18,7 @@ const imports = {
     onText: (cb) => { registered.text = cb; },
     onMixed: (cb) => { registered.mixed = cb; },
     later: (cb) => { registered.later = cb; },
+    stamp: () => 3,
     names: () => ["a", "bb", "ccc"],
     withNames: (cb) => cb(["a", "bb", "ccc"]),
     isEven: (n) => n % 2 === 0,
@@ -87,6 +88,8 @@ check("callbacks delivered later", "hi;there;x|1.5|7;later;", reported);
   check("closure table does not grow (ids are reused)", true, secondRound <= firstRound);
   console.log(`      highest id: first round ${firstRound}, second round ${secondRound}`);
 }
+
+check("a host import keeps its meaning next to a program function of its name", 337, exp.testHostNameTakenByTheProgram());
 
 // the surface of the module: the exports the host needs, no more
 const names = Object.keys(exp);

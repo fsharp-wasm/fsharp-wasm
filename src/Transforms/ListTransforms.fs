@@ -176,7 +176,7 @@ let tryListIndexedInline
     | _ -> None
 
 // ─────────────────────────────────────────────────────────────────
-// filter / choose
+// filter
 // ─────────────────────────────────────────────────────────────────
 
 let tryListFilterInline
@@ -192,20 +192,6 @@ let tryListFilterInline
             let wPred = transform (withElem ctx farg elemT) fbody
             Some(listFilter (LabelGen "filt") s (transform ctx listArg)
                     (fun elem -> WExpr.Let(farg.Name, elem, wPred)))
-        | None -> None
-
-    | "choose", [UnaryLambda(farg, fbody); listArg] ->
-        match tryListTypeInfo ctx listArg with
-        | Some(elemT, consIdx) ->
-            let resultElemFableT = seqElemType fbody.Type |> Option.defaultValue Fable.Type.Any
-            match tryListTypeInfoFromElemType ctx resultElemFableT with
-            | Some(outElemT, outConsIdx) ->
-                let s     = mkListShape elemT consIdx
-                let rs    = mkListShape outElemT outConsIdx
-                let wBody = transform (withElem ctx farg elemT) fbody
-                Some(listChoose (LabelGen "choo") s rs (transform ctx listArg)
-                        (fun elem -> WExpr.Let(farg.Name, elem, wBody)))
-            | None -> None
         | None -> None
 
     | _ -> None
@@ -378,7 +364,7 @@ let tryListChooseInline
         (fableArgs: Fable.Expr list)
         (resultFableType: Fable.Type) : WExpr option =
     match selector, fableArgs with
-    | "choose", [(Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)); listArg] ->
+    | "choose", [UnaryLambda(farg, fbody); listArg] ->
         match seqElemType listArg.Type with
         | Some inputElemFableType ->
             let outputElemFableType = seqElemType resultFableType |> Option.defaultValue Fable.Type.Any
@@ -796,7 +782,7 @@ let tryListCountByInline
         (fableArgs: Fable.Expr list)
         (resultFableType: Fable.Type) : WExpr option =
     match selector, fableArgs with
-    | "countBy", ((Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)) :: listArg :: _) ->
+    | ("countBy" | "List_countBy"), ((Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)) :: listArg :: _) ->
         match tryListTypeInfo ctx listArg with
         | None -> None
         | Some(elemWT, inConsIdx) ->

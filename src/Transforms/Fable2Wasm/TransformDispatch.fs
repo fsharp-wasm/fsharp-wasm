@@ -332,6 +332,22 @@ let trySpecializeCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (funcName: string)
 let specializeNamed (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (funcName: string) (declFile: string option) (named: (string * WType) list) (wArgs: WExpr list) : WExpr option =
     specializeCore ctx eval funcName declFile (CallInfo.Create()) Type.Unit (Some(named, wArgs))
 
+/// The runtime helper of a function of `Char` that takes the character.
+let private charFunctions =
+    dict [ "isDigit", "$charIsDigit"; "isLetter", "$charIsLetter"; "isLetterOrDigit", "$charIsLetterOrDigit"
+           "isUpper", "$charIsUpper"; "isLower", "$charIsLower"; "isWhiteSpace", "$charIsWhitespace"; "isControl", "$charIsControl"
+           "isSurrogate", "$charIsSurrogate"; "isHighSurrogate", "$charIsHighSurrogate"; "isLowSurrogate", "$charIsLowSurrogate"
+           "toLower", "$charToLower"; "toUpper", "$charToUpper" ]
+
+let private (|CharFunction|_|) (name: string) =
+    match charFunctions.TryGetValue name with
+    | true, helper -> Some helper
+    | _ -> None
+
+/// The same function called on a unit of a string (`Char.IsDigit(s, i)`): Fable names it with a 2.
+let private (|CharFunctionAt|_|) (name: string) =
+    if name.StartsWith "is" && name.EndsWith "2" then (|CharFunction|_|) (name.Substring(0, name.Length - 1)) else None
+
 /// `String.Join(sep, xs)` with non-string elements: each element is converted first (`string x`).
 let private stringifyItems (ctx: Ctx) (itemsType: Fable.Type) (items: WExpr) : WExpr =
     let isString (t: Fable.Type) = (t = Fable.Type.String)
@@ -409,6 +425,12 @@ let private recordDefault (ctx: Ctx) (typ: Type) (fields: WExpr list) : WExpr =
         if fields |> List.exists (function WExpr.Const(WConst.Null _) -> true | _ -> false) then WExpr.Const(WConst.Null(WType.Ref(idx, true)))
         else WExpr.StructNew(idx, fields, WType.Ref(idx, false))
     | _ -> WExpr.Nop
+
+/// A `char` argument of a string method that works on strings (`s.Replace('a', 'b')`) is the text of that one character.
+let private charAsText (value: WExpr) : WExpr =
+    match exprWType value with
+    | WType.I32 -> WExpr.ArrayNewFixed(StringTypeIdx, [ value ], WType.Ref(StringTypeIdx, false))
+    | _ -> value
 
 /// `s.IndexOf` / `LastIndexOf` (from an index, optionally), `StartsWith`, `EndsWith` of a text: one place for the arguments of every form, whether the frontend
 /// emitted them as an instance call on the string or as `String.indexOf` with a StringComparison.
@@ -496,15 +518,16 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     if isRecordConstructorCall ctx importInfo.Selector info typ then recordDefault ctx typ wArgs else
     let ty = mapTypeKnown ctx typ
     let path = importInfo.Path
+    // ── External Wasm FFI — [<Import("name","module")>] on nativeOnly, before anything that matches by name ──
+    if WasmGc.Util.FableQuery.isHostImport importInfo then HostInterop.call ctx path importInfo.Selector info wArgs typ ty else
     let importStem = FileKeys.keyOfImport ctx importInfo.Path
     // A function of the compiled program (or of a referenced library such as a runtime) that happens to be named like
     // an F# core function — `append`, `iter`, `clear`, … — is that function, not the core one: the replacements below
-    // are matched on the selector alone, so a user function must not reach them.  A function of the host is none either.
-    let isHost = WasmGc.Util.FableQuery.isHostImport importInfo
+    // are matched on the selector alone, so a user function must not reach them.
     let isUserFunc =
         path.ToLowerInvariant().EndsWith ".fs" && not (isCoreLibraryPath ctx path)
         && (Map.containsKey importInfo.Selector ctx.KnownFuncs || ctx.GenericFuncRegistry.ContainsKey importInfo.Selector)
-    let sel = if isUserFunc || isHost then "$user" else importInfo.Selector
+    let sel = if isUserFunc then "$user" else importInfo.Selector
     let r =
         tryFirst [
             // ── Map/Set module: must come first to prevent List combinators matching Set/Map DeclaredTypes ──
@@ -642,6 +665,9 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | "trailingZeroCount", [arg], _ -> bitCount WUnaryOp.Ctz arg
     | "popCount",          [arg], _ -> bitCount WUnaryOp.Popcnt arg
     
+    // ── System.Text.Encoding: an encoding is its code page; its two calls are with the instance calls ──
+    | ("get_UTF8" | "get_Unicode"), [], _ when importInfo.Path.EndsWith "Encoding.fs" ->
+        i32Const (if sel = "get_UTF8" then 65001 else 1200)
     // BitConverter reinterpret-cast helpers (no memory access, pure bit rewriting)
     | "int32BitsToSingle",  [arg], _ -> WExpr.Unary(WUnaryOp.ReinterpretI32ToF32, arg, WType.F32)
     | "singleToInt32Bits",  [arg], _ -> WExpr.Unary(WUnaryOp.ReinterpretF32ToI32, arg, WType.I32)
@@ -745,6 +771,21 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | sel, [sb], _ when sel.StartsWith("StringBuilder__ToString") ->
         // sb.ToString() → $sbToString
         WExpr.Call(ctx.UseHelper("$sbToString"), [sb], WType.Ref(StringTypeIdx, false))
+    // `sb.[i]`, read and written: the buffer is longer than the text, so the length is what bounds the index (unsigned, so a negative one is out too)
+    | sel, (sb :: index :: value), _ when sel.StartsWith "StringBuilder__get_Chars" || sel.StartsWith "StringBuilder__set_Chars" ->
+        wasm {
+            let! b = sb
+            let! i = index
+            let buffer = WExpr.StructGet(b, 0, WType.Ref(StringTypeIdx, false))
+            let outside = WExpr.Compare(WCompareOp.GeU, i, WExpr.StructGet(b, 1, WType.I32))
+            let message = "Index was outside the bounds of the array."
+            let text = WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
+            let access, result =
+                match value with
+                | [ v ] -> WExpr.ArraySet(buffer, i, v), WType.Void
+                | _ -> WExpr.ArrayGet(buffer, i, WType.I32), WType.I32
+            return WExpr.If(outside, FSharpCoreReplacements.throwMessage ctx text, access, result)
+        }
     // String char access: String.getCharAtIndex(str, idx) → array.get $WasmStr
     | "getCharAtIndex", [str; idx], _ ->
         WExpr.ArrayGet(str, idx, WType.I32)
@@ -773,15 +814,14 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         let len = WExpr.Binary(WBinaryOp.Sub, arrayLen str, start, WType.I32)
         WExpr.Call(ctx.UseHelper("$strSubstring"), [str; start; len], WType.Ref(StringTypeIdx, false))
     // ── Char predicates and conversions — delegated to Runtime helpers ──
-    | "isDigit",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsDigit"),        [c], WType.I32)
-    | "isLetter",        [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsLetter"),       [c], WType.I32)
-    | "isLetterOrDigit", [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsLetterOrDigit"),[c], WType.I32)
-    | "isUpper",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsUpper"),        [c], WType.I32)
-    | "isLower",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsLower"),        [c], WType.I32)
-    | "isWhiteSpace",    [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsWhitespace"),   [c], WType.I32)
-    | "isControl",       [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charIsControl"),      [c], WType.I32)
-    | "toLower",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charToLower"),        [c], WType.I32)
-    | "toUpper",         [c], WType.I32 -> WExpr.Call(ctx.UseHelper("$charToUpper"),        [c], WType.I32)
+    // `Char.IsX(c)` and its overload `Char.IsX(s, i)`, which Fable names `isX2`
+    | CharFunction helper, [c], WType.I32 -> WExpr.Call(ctx.UseHelper(helper), [c], WType.I32)
+    | CharFunctionAt helper, [s; i], WType.I32 when exprWType s <> WType.I32 ->
+        WExpr.Call(ctx.UseHelper(helper), [WExpr.ArrayGet(s, i, WType.I32)], WType.I32)
+    | "isSurrogatePair", [high; low], WType.I32 when exprWType high = WType.I32 ->
+        WExpr.Binary(WBinaryOp.And,
+                     WExpr.Call(ctx.UseHelper "$charIsHighSurrogate", [high], WType.I32),
+                     WExpr.Call(ctx.UseHelper "$charIsLowSurrogate", [low], WType.I32), WType.I32)
     // String.toLower / toUpper / trim
     | ("toLower" | "toLowerInvariant"), [str], _ ->
         WExpr.Call(ctx.UseHelper("$strToLower"), [str], WType.Ref(StringTypeIdx, false))
@@ -793,13 +833,21 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         WExpr.Call(ctx.UseHelper("$strTrimStart"), [str], WType.Ref(StringTypeIdx, false))
     | ("trimEnd" | "trimRight"), [str], _ ->
         WExpr.Call(ctx.UseHelper("$strTrimEnd"), [str], WType.Ref(StringTypeIdx, false))
-    // s.Trim('x'), s.TrimStart('x'), s.TrimEnd('x'): one character to strip (a `params` array of characters is not handled)
+    // s.Trim('x'), s.TrimStart('x'), s.TrimEnd('x'): one character to strip
     | "trim", [str; ch], _ when exprWType ch = WType.I32 ->
         WExpr.Call(ctx.UseHelper("$strTrimChar"), [str; ch], WType.Ref(StringTypeIdx, false))
     | ("trimStart" | "trimLeft"), [str; ch], _ when exprWType ch = WType.I32 ->
         WExpr.Call(ctx.UseHelper("$strTrimStartChar"), [str; ch], WType.Ref(StringTypeIdx, false))
     | ("trimEnd" | "trimRight"), [str; ch], _ when exprWType ch = WType.I32 ->
         WExpr.Call(ctx.UseHelper("$strTrimEndChar"), [str; ch], WType.Ref(StringTypeIdx, false))
+    // s.Trim('a', 'b'), s.TrimStart(chars), s.TrimEnd(chars): a set of characters, as the char[] of the `params` parameter
+    | ("trim" | "trimStart" | "trimLeft" | "trimEnd" | "trimRight" as side), [str; set], _
+        when (match exprWType set with WType.Ref(idx, _) -> idx = getOrAddArrayType ctx WType.I32 | _ -> false) ->
+        let strRef = WType.Ref(StringTypeIdx, false)
+        let chars = WExpr.Call(ctx.UseHelper("$strFromChars"), [set; i32Const 0; i32Const -1], strRef)
+        let atStart = i32Const (if side = "trimEnd" || side = "trimRight" then 0 else 1)
+        let atEnd = i32Const (if side = "trimStart" || side = "trimLeft" then 0 else 1)
+        WExpr.Call(ctx.UseHelper("$strTrimSet"), [str; chars; atStart; atEnd], strRef)
     // String.contains(str, needle) → $strIndexOf >= 0
     | "contains", [str; needle], _ ->
         WExpr.Compare(WCompareOp.GeS, WExpr.Call(ctx.UseHelper("$strIndexOf"), [str; needle], WType.I32), i32Zero)
@@ -863,7 +911,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         WExpr.Call(ctx.UseHelper("$strPadRight"), [str; width], WType.Ref(StringTypeIdx, false))
     // String.replace (all occurrences)
     | "replace", [str; oldSub; newSub], _ ->
-        WExpr.Call(ctx.UseHelper("$strReplace"), [str; oldSub; newSub], WType.Ref(StringTypeIdx, false))
+        WExpr.Call(ctx.UseHelper("$strReplace"), [str; charAsText oldSub; charAsText newSub], WType.Ref(StringTypeIdx, false))
     // String.split — Fable emits LibCall(String, "split", [str; sepArr; option; splitOptions])
     // We only support the simple str + single-separator case.
     | "split", str :: rest, _ ->
@@ -1114,17 +1162,12 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
                 eprintfn "[WasmGc] WARNING: unknown wasm:memory intrinsic '%s'" unknown
                 WExpr.Nop
         else
-        // ── External Wasm FFI — [<Import("name","module")>] on nativeOnly ──────────
-        // The import is registered once; subsequent calls reuse the same declaration.
-        if isHost then
-            HostInterop.call ctx path selector info wArgs typ ty
-        else
-            // Try stdlib import replacements before giving up
-            match FSharpCoreReplacements.tryHandleStdlibImport ctx selector wArgs ty with
-            | Some result -> result
-            | None ->
-                WasmGc.Core.Diagnostics.unhandledImport ctx.Diagnostics selector path ctx.CurrentFunc
-                WExpr.Nop
+        // Try stdlib import replacements before giving up
+        match FSharpCoreReplacements.tryHandleStdlibImport ctx selector wArgs ty with
+        | Some result -> result
+        | None ->
+            WasmGc.Core.Diagnostics.unhandledImport ctx.Diagnostics selector path ctx.CurrentFunc
+            WExpr.Nop
 
     // TODO: already handled above in the more specific match arm for wasm:memory imports, but we need to check if there are any other cases that might be missed by the current patterns.
     // | _ ->
@@ -1302,6 +1345,30 @@ let private transformCallCore
             match collectionBindings ctx eval (eval ctx a), collectionBindings ctx eval (eval ctx info.Args.Head) with
             | Some left, Some right -> structuralEquals ctx left right
             | _ -> indirectCall ctx eval callee info wArgs ty
+        // ── Encoding.GetBytes(string) / GetString(bytes) / GetString(bytes, index, count) ──
+        // the instance is the code page (see `get_UTF8` above), so an encoding kept in a value works as the property does
+        | Fable.Expr.Get(encoding, GetKind.FieldGet fi, _, _)
+            when (fi.Name = "getBytes" || fi.Name = "getString")
+                 && (match encoding.Type with
+                     | Fable.Type.DeclaredType(entRef, _) -> entRef.FullName = "System.Text.Encoding"
+                     | _ -> false) ->
+            let byCodePage (utf8: string) (utf16: string) (args: WExpr list) (result: WType) =
+                WExpr.If(
+                    WExpr.Compare(WCompareOp.Eq, eval ctx encoding, i32Const 1200),
+                    WExpr.Call(ctx.UseHelper utf16, args, result),
+                    WExpr.Call(ctx.UseHelper utf8, args, result), result)
+            let text = WType.Ref(StringTypeIdx, false)
+            match fi.Name, info.Args |> List.map (fun a -> a.Type), wArgs with
+            | "getBytes", [ Fable.Type.String ], [ s ] ->
+                byCodePage "$utf8Encode" "$utf16Encode" wArgs (mapTypeKnown ctx (Fable.Type.Array(Fable.Type.Number(NumberKind.UInt8, NumberInfo.Empty), ArrayKind.MutableArray)))
+            | "getString", [ _ ], [ bytes ] ->
+                let name = freshName ()
+                let held = WExpr.LocalGet(name, exprWType bytes)
+                WExpr.Let(name, bytes, byCodePage "$utf8Decode" "$utf16Decode" [ held; i32Const 0; WExpr.ArrayLen held ] text)
+            | "getString", [ _; _; _ ], _ -> byCodePage "$utf8Decode" "$utf16Decode" wArgs text
+            | _ ->
+                WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics ("Encoding." + fi.Name + " with these arguments (a string, or a byte[] with an optional range, is what there is)")
+                WExpr.Nop
         // ── StringBuilder.ToString() ─────────────────────────────────────────────
         // Fable's generic Object.ToString replacement yields `sb.toString()` (a FieldGet callee on
         // the instance), not the `StringBuilder__ToString` import handled in dispatchImportCall.
@@ -1471,7 +1538,7 @@ let private transformCallCore
             | ("includes" | "contains"), [needle] ->
                 WExpr.Compare(WCompareOp.GeS, WExpr.Call(ctx.UseHelper("$strIndexOf"), [wStr; needle], WType.I32), i32Zero)
             | "replace", [oldSub; newSub] ->
-                WExpr.Call(ctx.UseHelper("$strReplace"), [wStr; oldSub; newSub], strRef)
+                WExpr.Call(ctx.UseHelper("$strReplace"), [wStr; charAsText oldSub; charAsText newSub], strRef)
             | "split", [_] when (match typ with Fable.Type.Array(Fable.Type.Char, _) -> true | _ -> false) ->
                 // `for c in s` and `s.ToCharArray()`: Fable asks for s.split("") and types the result char[] — characters
                 // (i32), not the one-character strings $strSplit makes

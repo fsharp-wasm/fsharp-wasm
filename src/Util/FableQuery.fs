@@ -10,10 +10,11 @@ module WasmGc.Util.FableQuery
 open Fable.AST
 open Fable.AST.Fable
 
-/// A function of the host, `[<Import("length", "host.js")>]`: whatever it is called, it is not the F# core function of that name.
+/// `[<Import("name", "module")>]` of something outside the program: not one of its files, not the Fable library, not linear memory.  What the host provides is told by this and never
+/// by its name: a program function of the same name is another thing.
 let isHostImport (info: ImportInfo) : bool =
     let path = info.Path.ToLowerInvariant()
-    info.Selector <> "" && not (path.EndsWith ".fs" || path.EndsWith ".fsi" || path.Contains "fable-library")
+    info.Selector <> "" && path <> "wasm:memory" && not (path.EndsWith ".fs" || path.EndsWith ".fsi" || path.Contains "fable-library")
 
 // ─────────────────────────────────────────────────────────────────
 // Lambda / delegate normalization

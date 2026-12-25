@@ -51,6 +51,14 @@ let prop_s_char (a: int) : int = int (char (abs (a % 1000)))
 let prop_s_charIsDigit (a: int) : bool = Char.IsDigit(char (abs (a % 128)))
 let prop_s_charIsLetter (a: int) : bool = Char.IsLetter(char (abs (a % 128)))
 let prop_s_charToUpper (a: int) : int = int (Char.ToUpper(char (abs (a % 128))))
+// the surrogates and the units around them, and the (string, index) overloads of the predicates
+let private nearSurrogates (a: int) : char = char (0xD700 + abs (a % 0x0A00))
+let prop_s_charIsSurrogate (a: int) : bool = Char.IsSurrogate(nearSurrogates a)
+let prop_s_charIsHighSurrogate (a: int) : bool = Char.IsHighSurrogate(nearSurrogates a)
+let prop_s_charIsLowSurrogate (a: int) : bool = Char.IsLowSurrogate(nearSurrogates a)
+let prop_s_charIsSurrogatePair (a: int) (b: int) : bool = Char.IsSurrogatePair(nearSurrogates a, nearSurrogates b)
+let prop_s_charIsDigitAt (a: int) : bool = Char.IsDigit("a1 b2\t", abs (a % 6))
+let prop_s_charIsWhiteSpaceAt (a: int) : bool = Char.IsWhiteSpace("a1 b2\t", abs (a % 6))
 
 // ── contents, not just lengths: a polynomial hash of the produced text ──────────────────────────
 let private hash (s: string) : int =
@@ -73,3 +81,13 @@ let prop_s_hashUpper (a: int) : int = hash ((word a 8).ToUpper())
 let prop_s_hashReplace (a: int) (b: int) : int = hash ((word a 9).Replace(string (letter b), "<>"))
 let prop_s_hashSubstring (a: int) (b: int) : int = hash ((word a 10).Substring(idx b 5))
 let prop_s_hashPadLeft (a: int) (b: int) : int = hash ((word a 4).PadLeft(idx b 12))
+
+// ── trimming a set of characters (`params char[]`) ─────────────────────────────────────────────
+let private padded (a: int) (b: int) : string = "  " + word a 3 + word b 4 + " "
+let prop_s_trimSet (a: int) (b: int) : int = hash ((padded a b).Trim([| ' '; letter a; letter b |]))
+let prop_s_trimStartSet (a: int) (b: int) : int = hash ((padded a b).TrimStart([| ' '; letter a |]))
+let prop_s_trimEndSet (a: int) (b: int) : int = hash ((padded a b).TrimEnd(' ', letter b))
+let prop_s_trimSetVariable (a: int) (b: int) : int =
+    let set = [| letter a; letter (b + 1) |]
+    hash ((word a 8).Trim set)
+let prop_s_trimSetEmpty (a: int) (b: int) : int = hash ((padded a b).Trim([||]: char[]))
