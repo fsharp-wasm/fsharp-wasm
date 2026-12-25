@@ -447,7 +447,8 @@ let mapResultType (t: Fable.Type) : WType =
 /// (`LibraryDir` is relative to the directory of the file being compiled, hence the `CurrentFile`.)
 let private fullPath (p: string) : string = (try System.IO.Path.GetFullPath p with _ -> p).Replace('\\', '/')
 
-let private isInLibraryDir (com: ICompilerCore) (path: string) : bool =
+/// Is `path` under the directory the compiler was given as its core library, and nothing else (a package's files are not)?
+let isInLibraryDir (com: ICompilerCore) (path: string) : bool =
     let full = fullPath
     let libraryDir =
         if System.String.IsNullOrEmpty com.LibraryDir || com.LibraryDir = "." then ""

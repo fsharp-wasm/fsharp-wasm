@@ -398,6 +398,10 @@ let private resolveImportPath (ctx: Ctx) (path: string) : string =
 let private isCoreLibraryPath (ctx: Ctx) (path: string) : bool =
     isCoreLibraryFile ctx.Compiler (resolveImportPath ctx path)
 
+/// The core library proper (FSharp.Wasm.Core), not the sources of a package: those are the program's libraries (a runtime, a GUI layer), and what they call `append` is theirs.
+let private isInCoreLibraryDir (ctx: Ctx) (path: string) : bool =
+    isInLibraryDir ctx.Compiler (resolveImportPath ctx path)
+
 /// Behandelt String, Math und Import Calls
 /// `Dispose` of an object: the slot of the `IDisposable` vtable of its class, called on it boxed as that interface (an object that is the interface
 /// already is its box).  Nothing for null (`use` of null disposes nothing), and nothing when no class of the program implements the interface
@@ -547,8 +551,10 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // an F# core function — `append`, `iter`, `clear`, … — is that function, not the core one: the replacements below
     // are matched on the selector alone, so a user function must not reach them.
     let isUserFunc =
-        path.ToLowerInvariant().EndsWith ".fs" && not (isCoreLibraryPath ctx path)
-        && (Map.containsKey importInfo.Selector ctx.KnownFuncs || ctx.GenericFuncRegistry.ContainsKey importInfo.Selector)
+        path.ToLowerInvariant().EndsWith ".fs" && not (isInCoreLibraryDir ctx path)
+        && (Map.containsKey importInfo.Selector ctx.KnownFuncs || ctx.GenericFuncRegistry.ContainsKey importInfo.Selector
+            // a function of a library file (a referenced project, a package) is known by its module-qualified name, and by (file, selector) for a call from another file
+            || Map.containsKey (importStem, importInfo.Selector) ctx.KnownFuncsByPath)
     let sel = if isUserFunc then "$user" else importInfo.Selector
     let r =
         tryFirst [
