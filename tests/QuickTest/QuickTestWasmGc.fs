@@ -6276,3 +6276,24 @@ let testUnitList (n: int) : int =
 let testUnitFieldEquality () : int =
     let pair = ((), 1)
     (if pair = ((), 1) then 10 else 0) + (if Some () = Some () then 1 else 0)
+
+// The functions of F#'s `String` module that have no replacement of their own were resolved by their name alone: `String.filter` became `Set.filter` of the core
+// library (an invalid module).  Each of them on a string, one bit each; `Set.filter` beside them stays what it is.
+let testStringModule () : int =
+    let s = "Lusaka 25"
+    let seen = System.Text.StringBuilder()
+    String.iter (fun c -> seen.Append c |> ignore) "ab"
+    String.iteri (fun i c -> seen.Append(i).Append(c) |> ignore) "cd"
+    let checks =
+        [ String.filter System.Char.IsDigit s = "25"
+          String.filter (fun _ -> false) s = ""
+          String.exists (fun c -> c = 'k') s && not (String.exists (fun c -> c = 'z') s)
+          String.forall System.Char.IsLetter "Lusaka" && not (String.forall System.Char.IsLetter s) && String.forall (fun _ -> false) ""
+          String.map System.Char.ToUpperInvariant "ab" = "AB"
+          String.mapi (fun i c -> if i = 0 then 'X' else c) "ab" = "Xb"
+          String.collect (fun c -> string c + string c) "ab" = "aabb"
+          String.init 3 (fun i -> string i) = "012" && String.init 0 (fun _ -> "x") = ""
+          seen.ToString() = "ab0c1d"
+          (set [ 'a'; 'b' ] |> Set.filter (fun c -> c = 'b') |> Set.count) = 1
+          String.length s = 9 && String.replicate 2 "ab" = "abab" && String.concat "-" [ "a"; "b" ] = "a-b" ]
+    checks |> List.mapi (fun i ok -> if ok then 1 <<< i else 0) |> List.sum
