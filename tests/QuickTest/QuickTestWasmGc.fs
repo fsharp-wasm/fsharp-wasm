@@ -6318,3 +6318,29 @@ let testRounding () : int =
           near (System.Math.Round(1e17, digits.[2])) 1e17 && System.Double.IsNaN(System.Math.Round(nan, digits.[2]))
           outOfRange (fun () -> System.Math.Round(1.0, digits.[3] * 6)) && outOfRange (fun () -> System.Math.Round(1.0, digits.[0] - 1)) ]
     checks |> List.mapi (fun i ok -> if ok then 1 <<< i else 0) |> List.sum
+
+// ── `while` in a comprehension, `TrueForAll` ─────────────────────────────────
+
+/// A `while` that only updates a local before the yield, one that does the yielding, and one in a list: each was "unhandled import call 'enumerateWhile'"
+let testWhileInComprehension (n: int) : int =
+    let halved =
+        [| for i in 0 .. n do
+             let mutable x = i
+             let mutable steps = 0
+             while x > 0 && steps < 3 do
+                 x <- x / 2
+                 steps <- steps + 1
+             yield x * 10 + steps |]
+    let down =
+        [ let mutable k = n
+          while k > 0 do
+              yield k
+              k <- k - 1 ]
+    Array.sum halved * 1000 + List.sum down * 10 + List.head down
+
+/// Every element, one that fails, and none at all
+let testResizeArrayTrueForAll (n: int) : int =
+    let xs = ResizeArray<int>()
+    let empty = if xs.TrueForAll(fun x -> x > 100) then 1 else 0
+    for i in 1 .. n do xs.Add i
+    empty * 100 + (if xs.TrueForAll(fun x -> x > 0) then 10 else 0) + (if xs.TrueForAll(fun x -> x > 2) then 1 else 0)

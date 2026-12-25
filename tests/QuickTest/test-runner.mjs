@@ -1294,6 +1294,9 @@ check("choose of a partial application: an int option and a string option", 3708
 
 check("a list of unit, built, walked, reversed, appended, mapped and compared", 603366, exp.testUnitListWalked());
 
+check("a while in an array and in a list comprehension", 11155, exp.testWhileInComprehension(5));
+check("TrueForAll of a ResizeArray: empty, all, not all", 110, exp.testResizeArrayTrueForAll(5));
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

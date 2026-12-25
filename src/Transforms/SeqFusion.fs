@@ -192,6 +192,14 @@ let rec private fuse (transform: TransformFn) (ctx: Ctx) (yieldTo: Yield) (e: Fa
     | StreamCall(stem, "init", [ n; UnaryLambda(x, f) ]) when stem <> "Seq" && isPure f ->
         let wf = transform (bound x) f
         Some(range transform ctx (fun i -> yieldTo (WExpr.Let(x.Name, i, wf))) (Narrow true) (Value(NumberConstant(NumberValue.Int32 0, NumberInfo.Empty), None)) (Value(NumberConstant(NumberValue.Int32 1, NumberInfo.Empty), None)) (Operation(Binary(BinaryMinus, n, Value(NumberConstant(NumberValue.Int32 1, NumberInfo.Empty), None)), [], Type.Number(NumberKind.Int32, NumberInfo.Empty), None)))
+    | SeqCall("enumerateWhile", [ UnaryLambda(_, guard); body ]) ->
+        fuse transform ctx yieldTo body
+        |> Option.map (fun walked ->
+            let test = transform ctx guard
+            wasm {
+                while! test do
+                    do! walked
+            })
     | SeqCall("empty", _) -> Some WExpr.Nop
     | SeqCall("singleton", [ x ]) -> Some(yieldTo (transform ctx x))
     | SeqCall("append", [ a; b ]) ->
