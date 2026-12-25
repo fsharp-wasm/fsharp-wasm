@@ -354,6 +354,7 @@ check("padLeft: '42'.PadLeft(5).Length = 5", 5, exp.testPadLeft());
 check("padRight: '42'.PadRight(5).Length = 5", 5, exp.testPadRight());
 check("padLeftNoop: '42'.PadLeft(1).Length = 2", 2, exp.testPadLeftNoop());
 check("padLeftChar: '42'.PadLeft(4)[0] = 32 (' ')", 32, exp.testPadLeftChar());
+check("PadLeft and PadRight with a fill character", 0, exp.testPadFill());
 check("replace: 'hello world'.Replace('world','F#').Length = 8", 8, exp.testReplace(),);
 check("replaceRemove: 'aabbcc'.Replace('bb','').Length = 4", 4, exp.testReplaceRemove(),);
 check("replaceNoMatch: 'abc'.Replace('x','y').Length = 3", 3, exp.testReplaceNoMatch(),);

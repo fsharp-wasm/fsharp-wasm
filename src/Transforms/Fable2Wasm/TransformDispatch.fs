@@ -406,6 +406,16 @@ let private (|CharFunction|_|) (name: string) =
 let private (|CharFunctionAt|_|) (name: string) =
     if name.StartsWith "is" && name.EndsWith "2" then (|CharFunction|_|) (name.Substring(0, name.Length - 1)) else None
 
+/// `PadLeft` and `PadRight`, with the fill character when one is given (a space without); a width below zero raises, as in .NET.
+let private padString (ctx: Ctx) (str: WExpr) (width: WExpr) (fill: WExpr option) (left: bool) : WExpr =
+    let fill = fill |> Option.filter (fun c -> exprWType c = WType.I32) |> Option.defaultValue (WExpr.Const(WConst.I32 32))
+    wasm {
+        let! s = str
+        let! w = width
+        do! wasmWhen (WExpr.Compare(WCompareOp.LtS, w, WExpr.Const(WConst.I32 0))) (raiseNet Net.ArgumentOutOfRange)
+        return WExpr.Call(ctx.UseHelper "$strPad", [ s; w; fill; WExpr.Const(WConst.I32(if left then 1 else 0)) ], WType.Ref(StringTypeIdx, false))
+    }
+
 /// `Math.Round` / `MathF.Round` of a float with digits, a `MidpointRounding` mode or both.  A constant number of digits and the default mode are inline
 /// arithmetic; anything else is the runtime helper, which has the ranges and the exceptions of .NET.
 let private roundTo (ctx: Ctx) (args: Fable.Expr list) (wArgs: WExpr list) : WExpr option =
@@ -1005,10 +1015,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | "int64ToString", [arg], _ -> int64ToString ctx arg false
     | "uint64ToString", [arg], _ -> int64ToString ctx arg true
     // String.padLeft / padRight
-    | "padLeft", [str; width], _ ->
-        WExpr.Call(ctx.UseHelper("$strPadLeft"), [str; width], WType.Ref(StringTypeIdx, false))
-    | "padRight", [str; width], _ ->
-        WExpr.Call(ctx.UseHelper("$strPadRight"), [str; width], WType.Ref(StringTypeIdx, false))
+    | ("padLeft" | "padRight" as side), str :: width :: fill, _ ->
+        padString ctx str width (List.tryHead fill) (side = "padLeft")
     // String.replace (all occurrences)
     | "replace", [str; oldSub; newSub], _ ->
         WExpr.Call(ctx.UseHelper("$strReplace"), [str; charAsText oldSub; charAsText newSub], WType.Ref(StringTypeIdx, false))
@@ -1615,10 +1623,8 @@ let private transformCallCore
                 // str.split(sep) → $strSplit(str, sep); returns array of strings
                 let strArrTypeIdx = getOrAddArrayType ctx (WType.Ref(StringTypeIdx, false))
                 WExpr.Call(ctx.UseHelper("$strSplit"), [wStr; sep], WType.Ref(strArrTypeIdx, false))
-            | "padStart", [width] | "padStart", [width; _] ->
-                WExpr.Call(ctx.UseHelper("$strPadLeft"), [wStr; width], strRef)
-            | "padEnd", [width] | "padEnd", [width; _] ->
-                WExpr.Call(ctx.UseHelper("$strPadRight"), [wStr; width], strRef)
+            | ("padStart" | "padEnd" as side), width :: fill ->
+                padString ctx wStr width (List.tryHead fill) (side = "padStart")
             | _ ->
                 eprintfn "[WasmGc] WARNING: unhandled string method '%s' — emitting Nop" fi.Name
                 WExpr.Nop

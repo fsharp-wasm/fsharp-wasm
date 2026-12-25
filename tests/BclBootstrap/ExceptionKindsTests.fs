@@ -170,6 +170,8 @@ let private cases () : (int * (unit -> unit)) list =
       0, fun () -> ignore (Array.skip 1 (arr ()))
       0, fun () -> ignore (ResizeArray<int>([ 1; 2 ]).RemoveRange(1, 1))
       0, fun () -> ignore (ResizeArray<int>([ 1 ]).Insert(1, 2))
+      2, fun () -> ignore ("a".PadLeft(-1, '0'))
+      2, fun () -> ignore ("a".PadRight -1)
     ]
 
 /// The number of the first case that raises something else than on .NET (from 1); 0: none.

@@ -1048,6 +1048,13 @@ let testPadLeftNoop () : int =
 let testPadLeftChar () : int =
     int ("42".PadLeft(4)).[0]  // '  42'[0] = 32
 
+/// `PadLeft` and `PadRight` with a fill character, and without; 0: all as on .NET, else the bits of the ones that differ.
+let testPadFill () : int =
+    let cents (x: int64) = (string (x % 100L)).PadLeft(2, '0')
+    [ cents 1205L = "05"; "7".PadLeft(3, '0') = "007"; "12".PadRight(4, '.') = "12.."; "1234".PadLeft(2, '0') = "1234"; "ab".PadRight 3 = "ab " ]
+    |> List.indexed
+    |> List.sumBy (fun (i, ok) -> if ok then 0 else 1 <<< i)
+
 /// Test: "hello world".Replace("world", "F#") — result "hello F#", length 8
 let testReplace () : int =
     ("hello world".Replace("world", "F#")).Length
