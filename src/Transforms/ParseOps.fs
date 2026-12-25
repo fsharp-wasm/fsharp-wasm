@@ -45,6 +45,20 @@ let private parsed (isOk: WExpr list -> WExpr) (value: WExpr -> WExpr) (fault: W
         return value t
     }
 
+/// `Parse` in a program whose base library has no ParseHelpers.fs (one pinned before it came with every selection): the digits are read without any check, as they
+/// were for every program before 2026-12-25, and the compiler says so.  Goes when no program that is compiled here lacks the helpers.
+let private unverified (ctx: Ctx) (result: WType) (text: WExpr) : WExpr =
+    let msg = "`Parse` reads any text here (no FormatException or OverflowException): this program does not compile FSharp.Wasm.Core/Math/ParseHelpers.fs"
+    if not (ctx.Diagnostics.All |> Seq.exists (fun d -> d.Message = msg)) then
+        ctx.Diagnostics.Warn(WasmGc.Core.Diagnostics.Code.MissingLibrary, WasmGc.Core.Diagnostics.SourceLoc.Unknown, func = "<declaration>", msg = msg,
+                             hint = "Take a newer FSharp.Wasm.Core (its props list the file for every selection of groups), or add the file to the project.")
+    let read name ty = WExpr.Call(ctx.UseHelper name, [ text ], ty)
+    match result with
+    | WType.F64 -> read "$parseFloat" WType.F64
+    | WType.F32 -> WExpr.Unary(WUnaryOp.DemoteF64, read "$parseFloat" WType.F64, WType.F32)
+    | WType.I64 -> WExpr.Unary(WUnaryOp.ExtendI32S, read "$parseInt" WType.I32, WType.I64)
+    | _ -> read "$parseInt" WType.I32
+
 let tryImport (ctx: Ctx) (importStem: string) (sel: string) (args: Expr list) (wArgs: WExpr list) (result: WType) : WExpr option =
     let call name (a: WExpr list) ty = WExpr.Call("ParseHelpers_" + name, a, ty)
     let isWhole a = call "isWhole" a WType.I32
@@ -55,8 +69,14 @@ let tryImport (ctx: Ctx) (importStem: string) (sel: string) (args: Expr list) (w
     let number (target: WType) t =
         let v = call "numberValue" [ t ] WType.F64
         if target = WType.F32 then WExpr.Unary(WUnaryOp.DemoteF64, v, WType.F32) else v
-    let badWhole t = WExpr.If(call "isInteger" [ t ] WType.I32, raiseNet Net.Overflow, raiseNet Net.Format, WType.Void)
+    // a base library pinned before `isInteger` cannot tell a number too large from a text that is none: it raises FormatException for both
+    let badWhole t =
+        if ctx.Functions.Exists(fun f -> f.Name = "ParseHelpers_isInteger") then
+            WExpr.If(call "isInteger" [ t ] WType.I32, raiseNet Net.Overflow, raiseNet Net.Format, WType.Void)
+        else raiseNet Net.Format
+    let checkedParse = ctx.Functions.Exists(fun f -> f.Name = "ParseHelpers_isWhole")
     match importStem, sel, wArgs with
+    | ("Int32" | "Long" | "Double"), "parse", text :: _ when not checkedParse -> Some(unverified ctx result text)
     // 8 to 32 bits (module Int32) and 64 bits (module Long): text, style, unsigned, bit size, and the out cell of TryParse
     | ("Int32" | "Long"), "tryParse", [ text; WExpr.Const(WConst.I32 style); unsigned; bits; cell ] when style <> hexNumber ->
         outType ctx args |> Option.map (fun target -> store isWhole (whole target) text cell [ unsigned; bits ])

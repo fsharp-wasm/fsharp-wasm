@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(FSharpWasmCoreDir)/Interop.fs" />
+    <Compile Include="$(FSharpWasmCoreDir)/Math/ParseHelpers.fs" />
     <Compile Include="Props.fs" />
     <Compile Include="PropsStrings.fs" />
     <Compile Include="PropsInt64.fs" />

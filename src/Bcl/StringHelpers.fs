@@ -664,3 +664,68 @@ let makeStrCompareHelper () : WFuncDecl =
                 if la > lb then 1 elif la < lb then -1 else 0
             else
                 if wsGet a i > wsGet b i then 1 else -1 @>
+
+// `Parse` in a program whose base library has no ParseHelpers.fs (ParseOps): no check of the text at all.
+
+/// Runtime helper: $parseInt(s) → parse decimal string to i32.
+/// Handles optional leading '-'. Returns 0 on empty or invalid input.
+let makeIntParseHelper () : WFuncDecl =
+    q "$parseInt"
+        <@ fun (s: WasmStr) ->
+            let len = wsLen s
+            if len = 0 then 0
+            else
+                let mutable i = 0
+                let mutable neg = 0
+                let mutable acc = 0
+                let mutable valid = 1
+                if wsGet s 0 = 45 then   // '-'
+                    neg <- 1
+                    i <- 1
+                while valid = 1 && i < len do
+                    let ch = wsGet s i
+                    if ch < 48 || ch > 57 then
+                        valid <- 0
+                    else
+                        acc <- acc * 10 + ch - 48
+                        i <- i + 1
+                if valid = 0 then 0
+                elif neg <> 0 then 0 - acc
+                else acc @>
+
+/// Runtime helper: $parseFloat(s) → parse decimal string to f64.
+/// Handles optional leading '-' and one decimal point. Returns 0.0 on empty or invalid.
+let makeFloatParseHelper () : WFuncDecl =
+    q "$parseFloat"
+        <@ fun (s: WasmStr) ->
+            let len = wsLen s
+            if len = 0 then 0.0
+            else
+                let mutable i = 0
+                let mutable neg = 0
+                let mutable intPart = 0
+                let mutable frac = 0.0
+                let mutable div = 1.0
+                let mutable hasDot = 0
+                let mutable valid = 1
+                if wsGet s 0 = 45 then   // '-'
+                    neg <- 1
+                    i <- 1
+                while valid = 1 && i < len do
+                    let ch = wsGet s i
+                    if ch = 46 then   // '.'
+                        hasDot <- 1
+                        i <- i + 1
+                    elif ch < 48 || ch > 57 then
+                        valid <- 0
+                    elif hasDot = 0 then
+                        intPart <- intPart * 10 + ch - 48
+                        i <- i + 1
+                    else
+                        div <- div * 10.0
+                        frac <- frac + intToF64 (ch - 48) / div
+                        i <- i + 1
+                if valid = 0 then 0.0
+                else
+                    let result = intToF64 intPart + frac
+                    if neg <> 0 then negF64 result else result @>

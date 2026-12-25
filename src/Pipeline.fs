@@ -125,8 +125,8 @@ let private requireLibraryHelpers (ctx: T.Ctx) =
     for KeyValue(name, user) in missing do
         ctx.Diagnostics.Error(
             WasmGc.Core.Diagnostics.Code.MissingLibrary, WasmGc.Core.Diagnostics.SourceLoc.Unknown, user,
-            $"'{name}' is in the Math group of FSharp.Wasm.Core, which this program does not compile",
-            "set the MSBuild property FSharpWasmCoreOnly to Collections;Math (see FSharp.Wasm.Core.props), or reference FSharp.Wasm.Core.fsproj")
+            $"'{name}' is in FSharp.Wasm.Core, which this program does not compile",
+            "import FSharp.Wasm.Core.props (FSharpWasmCoreOnly picks the groups: MathHelpers_ is Math, ParseHelpers_ comes with every one), or reference FSharp.Wasm.Core.fsproj")
 
 /// Compile one file of a Fable project into a WasmGC output.
 /// On all files except the last: accumulates declarations into the shared Ctx.

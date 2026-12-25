@@ -47,6 +47,7 @@ let private deps : (string * string list) list = [
     "$strRepeat",    ["$strConcat"]
     "$int64ToStr",   []
     "$uintToRadix",  []
+    "$parseInt",     ["$strSubstring"]
     "$strTrimStart", ["$strIndexOf"]
     "$strTrimEnd",   ["$strLastIndexOf"]
     "$strTrim",      ["$strTrimStart"; "$strTrimEnd"]
@@ -128,6 +129,8 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$fdCmp",             FloatFormat.makeFdCmpHelper
         "$fdMulSmall",        FloatFormat.makeFdMulSmallHelper
         "$uintToStr",         StringHelpers.makeUIntToStrHelper
+        "$parseInt",          StringHelpers.makeIntParseHelper
+        "$parseFloat",        StringHelpers.makeFloatParseHelper
         // ── Char ──────────────────────────────────────────────────────────
         "$lastRun",              CharHelpers.makeLastRunHelper charArrTypeIdx
         "$charMap",              CharHelpers.makeCharMapHelper charArrTypeIdx
