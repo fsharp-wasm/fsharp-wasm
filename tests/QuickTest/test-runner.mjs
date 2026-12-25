@@ -1004,6 +1004,7 @@ check("ce: custom operations (a query-like DSL)", 12, exp.testCeCustomOperations
 check("ce: view DSL (yield attributes and children, for, nesting)", 1404, exp.testCeViewDsl())
 check("ce: statically resolved member constraints", 9, exp.testCeStaticMembers())
 check("lambda argument with a type variable that only the callee fixes", 3, exp.testLambdaVariableFixedByCallee())
+check("A generalised local function used once, as an argument or a record field: its type parameter is what the use says (as .NET)", 42424207, exp.testGeneralisedLocal());
 check("for ... in over a ResizeArray (ints, strings, nested, empty)", 652, exp.testForInResizeArray())
 check("IDisposable: use, an explicit Dispose, as the interface, a builder's Using", 7 + 1001 + 1111 * 100, exp.testDispose())
 check("Seq functions over a string (forall, exists, filter, map, sum)", 1 + 10 + 300 + 382000, exp.testSeqOverString())

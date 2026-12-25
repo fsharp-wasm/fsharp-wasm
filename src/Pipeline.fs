@@ -120,7 +120,7 @@ let private requireLibraryHelpers (ctx: T.Ctx) =
             f.Body
             |> WasmGc.Core.Traverse.fold (fun found e ->
                 match e with
-                | WasmGc.Core.AST.WExpr.Call(name, _, _) when isMissing name -> Map.add name f.Name found
+                | WasmGc.Core.AST.WExpr.Call(name, _, _) | WasmGc.Core.AST.WExpr.TailCall(name, _, _) when isMissing name -> Map.add name f.Name found
                 | _ -> found) found)
     for KeyValue(name, user) in missing do
         ctx.Diagnostics.Error(
