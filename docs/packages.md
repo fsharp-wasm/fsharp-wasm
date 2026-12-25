@@ -43,7 +43,7 @@ for FSharp.Core 11.0.102, see finding 4 below; do not use it on SDK 10) and **0.
 | `FSharpWasmRuntime`, `FSharpWasmRuntime.Store` | released (first time) |
 | `Wasmecto` | released (first time) |
 | `@fsharp-wasm/runtime` (npm) | 0.2.1-preview under the tag `next` (the workflow keeps `latest` on 0.1.0-preview for a prerelease); it carries `@fsharp-wasm/runtime/testing` |
-| `FSharp.Wasm.Cli` (the compiler as a .NET tool), `FSharp.Wasm.Templates` | **not released yet**: 0.1.0-preview and 0.1.1-preview of 2026-11 are the newest; the compiler's CI on `develop` is green (`927af00`), its release is the next step |
+| `FSharp.Wasm.Cli` (the compiler as a .NET tool, command `fsharp-wasm`), `FSharp.Wasm.Templates`, `WasmGc` | released at 0.2.1-preview (2026-12-25, the run of `release.yml` on `main` `5b2f7fc`: archive and tool smoke tests green, pushed to nuget.org and GitHub Packages) |
 
 Until 2026-12-25 an application could not be built from what was published: the packages were a month behind the repositories, and a third of what the applications use (the GUI layer, the stores, the test framework, the
 runtime's bindings) was never packed at all. The graphics packages of 0.1.0-preview do not carry what was written since (the widgets' text editing, the interaction layer's changes, charts on the data graph).
@@ -125,10 +125,9 @@ A layer that is not checked out is taken from nuget.org as the application would
 
 ## What is left, in the order it has to happen
 
-1. **The compiler's release at the same version** (`release.yml` of this repository: the .NET tool `FSharp.Wasm.Cli` with the command `fsharp-wasm`, the templates, the binaries): its CI on `develop` is green; what is
-   missing is the pull request to `main` and the run, which the maintainer starts. Everything below it is released (see above); the dry runs of 2026-12-25 and the real runs are in the commits that say so.
-   An application's CI cannot drop the build of the compiler from source before this tool exists (a compiler of 2026-12-24 stops at `Math.Round` in `FSharp.Graphics.Canvas` of the released packages: measured with
-   the older build of the CLI on this disk, 2026-12-25; the current `develop` compiles the same application to a valid module).
+1. **Done, 2026-12-25: the compiler's release** (`FSharp.Wasm.Cli` 0.2.1-preview). The first application on it is the SaaS application (`fsharp-wasm-saas` `d83b028`): no submodules, the compiler is the tool of
+   `.config/dotnet-tools.json`; from an empty home and an empty NuGet cache `bash build/build.sh` builds the module in 42 s (837 777 bytes, validates), the 77 suites pass under .NET and 47 + 19 checks pass in Chromium;
+   its CI on that commit is green (both jobs) and no longer builds the compiler from source.
    **Measured 2026-12-25, all applications** (a clone of each `develop` with `to-packages.mjs --apply`, every project built with `dotnet build` against the released 0.2.1-preview packages, SDK 10.0.303, empty packages
    folder; the WebAssembly side and the end-to-end tests were run for the SaaS application only): the SaaS application, the newsletter designer, SCADA (8 projects of 8 tried), the shop, medical and Lumen build;
    **the widget editor and the workflow editor stop** at one error each (`WidgetEditor/View.fs(37,59)`: `Surface.view` is a `Scene` there; `Workflow.Editor/View.fs(288,46)`: expected `Msg`, found `Keyed`): both were
@@ -136,7 +135,7 @@ A layer that is not checked out is taken from nuget.org as the application would
    adaptation of the application, one by one, not a fault of the packages. Accounting was not touched (another session works there). The suites compiled to WebAssembly (shop, newsletter, workflow, medical, Lumen)
    need the runner of this repository (`tests/Wasm/run.mjs` with the host of `tests/HostInterop/host.mjs`) next to them; it is the compiler's own ABI, so it belongs with the compiler's release (an npm package), not copied into
    Wasmecto: not built yet.
-2. **Move the applications** (the SaaS application is done in a local commit: restored from the released 0.2.1-preview packages on SDK 10 with an empty cache, 77 suites under .NET, a module of 837 777 bytes that validates, 47 + 19 checks in Chromium; it waits for the tool above for its CI) with `tools/fw/to-packages.mjs` (it lists what it leaves for hand work: the build scripts, the workflow, the README), one pull request per repository, each green in CI against nuget.org.
+2. **Move the other applications** (the SaaS application is done, above) with `tools/fw/to-packages.mjs` (it lists what it leaves for hand work: the build scripts, the workflow, the README), one pull request per repository, each green in CI against nuget.org.
    The three scripts of `build/` (`compile.sh`, `env.sh`, `test.sh`) shrink to what the compiler's tool does (`dotnet tool restore`, `dotnet fsharp-wasm <project> --outDir dist`); the runner of the suites compiled to
    WebAssembly (`tests/Wasm/run.mjs` of this repository, 21 lines) has to travel with Wasmecto for the applications that have such suites (the shop, the newsletter designer, workflow).
 3. The three projects of the graphics repository that take a project of the base library by a path (`Icons`, `Charts.Live`, and the `Interop` of `Canvas`) become package references once the base library is on nuget.org at
