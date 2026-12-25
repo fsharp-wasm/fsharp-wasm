@@ -117,10 +117,11 @@ Closed on 2026-12-25 (QuickTest 1030 of 1030, 1 new, it traps without the fix; a
 
 Closed on 2026-12-25 (QuickTest 1029 of 1029 at the time, 1 new, the QuickTest does not compile without the fix; found by building the browser module of fsharp-wasm-logistic, which did not validate): **`String.filter`, `map`, `mapi`, `collect` and `init`**. The front end lowers them to JavaScript (an array method over `join`) or to a function of its String library that this target does not have: `map`, `mapi`, `collect` and `init` did not compile (`error[WGC008]`), and `String.filter` was resolved by its name alone to `Set.filter` of the core library (`func … failed to validate`). For WebAssembly GC they are the `Array` functions over the characters or the pieces (`Replacements.fs` of the Fable fork). Still open: a function of the library that has no mapping can be taken for another one of the same name (see the gap on `pick`).
 
-Closed on 2026-12-25 (2 new QuickTests, the values are what .NET gives; each fails with its fix set aside; found by compiling the figures of FSharp.Graphics.Figures as WebAssembly):
+Closed on 2026-12-25 (3 new QuickTests, the values are what .NET gives; each fails with its fix set aside; found by compiling the figures of FSharp.Graphics.Figures as WebAssembly):
 
 - **a `while` in a list or array comprehension**, with or without a `yield` inside it, was "unhandled import call 'enumerateWhile'" (`SeqFusion` walks it now as a loop).
 - **`ResizeArray.TrueForAll`** was refused by the front end (fork: it is the native `every`; `ResizeArrayOps` maps it).
+- **`Seq.concat` of arrays or `ResizeArray`s** trapped (`illegal cast`): every inner collection was taken for a list. It is `collect id` for every target now (`SeqFusion`).
 
 Closed on 2026-12-24 (QuickTest 1017 of 1017, 2 new, the module of the QuickTest does not validate without the fix; found by the WebAssembly GC run of the tests of fsharp-wasm-logistic, whose
 `Results.traverse` over a function that answers `unit` builds a `unit list`): **a struct with a field of type unit**. A `unit list` cell had a head of no type; the text of the module

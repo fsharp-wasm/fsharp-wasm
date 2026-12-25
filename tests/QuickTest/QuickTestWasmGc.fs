@@ -6344,3 +6344,19 @@ let testResizeArrayTrueForAll (n: int) : int =
     let empty = if xs.TrueForAll(fun x -> x > 100) then 1 else 0
     for i in 1 .. n do xs.Add i
     empty * 100 + (if xs.TrueForAll(fun x -> x > 0) then 10 else 0) + (if xs.TrueForAll(fun x -> x > 2) then 1 else 0)
+
+// ── `Seq.concat` of arrays ───────────────────────────────────────────────────
+
+/// The inner collections of a `Seq.concat` are arrays, ResizeArrays or lists: each was cast to a list and trapped
+let testSeqConcatOfArrays () : int =
+    let inner = ResizeArray<int>()
+    inner.Add 5
+    inner.Add 6
+    let arrays = [| [| 1; 2 |]; [||]; [| 4 |] |]
+    let summed = arrays |> Seq.concat |> Seq.sum
+    let listed = [ [| 1 |]; [| 2; 3 |] ] |> Seq.concat |> Seq.toList
+    let resized = [ inner; inner ] |> Seq.concat |> Seq.toArray
+    let lists = [ [ 7 ]; [ 8 ] ] |> Seq.concat |> Seq.sum
+    let mutable walked = 0
+    for x in Seq.concat arrays do walked <- walked * 10 + x
+    walked * 100000 + summed * 10000 + List.sum listed * 1000 + Array.sum resized * 10 + lists

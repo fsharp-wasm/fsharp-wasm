@@ -80,6 +80,20 @@ let private seqElemType (t: Fable.Type) : Fable.Type option =
     | Type.DeclaredType(ent, [ e ]) when ent.FullName = "System.Collections.Generic.IEnumerable`1" -> Some e
     | _ -> None
 
+/// What a collection holds: a list, an array, a ResizeArray or a seq.
+let private elementType (t: Fable.Type) : Fable.Type option =
+    match t with
+    | Type.List e | Type.Array(e, _) -> Some e
+    | _ -> seqElemType t
+
+/// `concat src` is `collect id src`: every inner collection is walked by what it is (a list, an array, a ResizeArray), not taken for a list.
+let private concatAsCollect (src: Fable.Expr) (t: Fable.Type) : Fable.Expr option =
+    elementType src.Type
+    |> Option.map (fun inner ->
+        let x : Fable.Ident = { Name = freshName (); Type = inner; IsMutable = false; IsThisArgument = false; IsCompilerGenerated = true; IsInlineIfLambda = false; Range = None }
+        Call(Import({ Selector = "collect"; Path = "./Seq.fs"; Kind = LibraryImport(LibraryImportInfo.Create()) }, Any, None),
+             CallInfo.Create(args = [ Lambda(x, IdentExpr x, None); src ]), t, None))
+
 /// How the elements of a range are counted.  `Narrow`: fits an i32, counted in i64 so that a limit at the end of the type cannot
 /// wrap around.  `Wide`: a 64-bit integer, which has no wider type to count in, so the trip count is computed up front, unsigned,
 /// as .NET does.  `Real`: a float, advanced by repeated addition.  `signed` is whether the values and the step are.
@@ -192,6 +206,7 @@ let rec private fuse (transform: TransformFn) (ctx: Ctx) (yieldTo: Yield) (e: Fa
     | StreamCall(stem, "init", [ n; UnaryLambda(x, f) ]) when stem <> "Seq" && isPure f ->
         let wf = transform (bound x) f
         Some(range transform ctx (fun i -> yieldTo (WExpr.Let(x.Name, i, wf))) (Narrow true) (Value(NumberConstant(NumberValue.Int32 0, NumberInfo.Empty), None)) (Value(NumberConstant(NumberValue.Int32 1, NumberInfo.Empty), None)) (Operation(Binary(BinaryMinus, n, Value(NumberConstant(NumberValue.Int32 1, NumberInfo.Empty), None)), [], Type.Number(NumberKind.Int32, NumberInfo.Empty), None)))
+    // `while` in a comprehension: the guard is run before every round, what the body yields is pushed on as it comes
     | SeqCall("enumerateWhile", [ UnaryLambda(_, guard); body ]) ->
         fuse transform ctx yieldTo body
         |> Option.map (fun walked ->
@@ -200,6 +215,7 @@ let rec private fuse (transform: TransformFn) (ctx: Ctx) (yieldTo: Yield) (e: Fa
                 while! test do
                     do! walked
             })
+    | SeqCall("concat", [ src ]) -> concatAsCollect src e.Type |> Option.bind (fuse transform ctx yieldTo)
     | SeqCall("empty", _) -> Some WExpr.Nop
     | SeqCall("singleton", [ x ]) -> Some(yieldTo (transform ctx x))
     | SeqCall("append", [ a; b ]) ->
@@ -318,7 +334,7 @@ let trySeqFusionInline (transform: TransformFn) (ctx: Ctx) (call: Fable.Expr) : 
         let numeric (t: Fable.Type) = match mapTypeKnown ctx t with WType.I32 | WType.I64 | WType.F32 | WType.F64 as w -> Some w | _ -> None
         match stem, selector, args, call.Type with
         // a `seq` that is a value (the result of a function, an argument, `Seq.delay` of a `seq { }`): a seq is a strict list, so it is what `Seq.toList` of it is, built by one loop
-        | "Seq", ("delay" | "singleton" | "empty" | "append" | "collect"), _, resultT when (seqElemType resultT).IsSome -> toList (seqElemType resultT).Value call
+        | "Seq", ("delay" | "singleton" | "empty" | "append" | "collect" | "concat"), _, resultT when (seqElemType resultT).IsSome -> toList (seqElemType resultT).Value call
         // stages that materialise their result
         | ("List" | "Array"), ("map" | "filter" | "where"), [ UnaryLambda(_, f); src ], Type.List t when isProducer src && isPure f -> toList t call
         | ("List" | "Array"), ("map" | "filter" | "where"), [ UnaryLambda(_, f); src ], Type.Array(t, _) when isProducer src && isPure f -> toArray t call
@@ -327,12 +343,7 @@ let trySeqFusionInline (transform: TransformFn) (ctx: Ctx) (call: Fable.Expr) : 
         // Array.concat xs  =  Seq.toArray (Seq.collect id xs): the inner arrays are walked in place, one result array is built
         | "Array", "concat", [ src ], Type.Array(t, _) ->
             match src.Type with
-            | ListOf(Type.Array _ as inner) | ArrayOf(Type.Array _ as inner) ->
-                let x : Fable.Ident = { Name = freshName (); Type = inner; IsMutable = false; IsThisArgument = false; IsCompilerGenerated = true; IsInlineIfLambda = false; Range = None }
-                let collectCall =
-                    Call(Import({ Selector = "collect"; Path = "./Seq.fs"; Kind = LibraryImport(LibraryImportInfo.Create()) }, Any, None),
-                         CallInfo.Create(args = [ Lambda(x, IdentExpr x, None); src ]), Type.List t, None)
-                toArray t collectCall
+            | ListOf(Type.Array _) | ArrayOf(Type.Array _) -> concatAsCollect src (Type.List t) |> Option.bind (toArray t)
             | _ -> None
         // consumers
         | _, "fold", [ BinaryLambda(a, x, body); init; src ], accFT when isProducer src ->
