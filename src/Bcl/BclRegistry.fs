@@ -40,11 +40,13 @@ let private deps : (string * string list) list = [
     "$fdDigit",      []
     "$fdMulSmall",   []
     "$uintToStr",    ["$intToStr"]
-    "$strSplit",     ["$strIndexOf"; "$strSubstring"]
-    "$strReplace",   ["$strIndexOf"; "$strSubstring"; "$strConcat"]
-    "$strJoin",      ["$strConcat"]
-    "$strJoinList",  ["$strConcat"]
-    "$strRepeat",    ["$strConcat"]
+    "$strMatchesAt", []
+    "$strIndexOfFrom",     ["$strMatchesAt"]
+    "$strIndexOf",         ["$strIndexOfFrom"]
+    "$strLastIndexOfUpTo", ["$strMatchesAt"]
+    "$strLastIndexOf",     ["$strLastIndexOfUpTo"]
+    "$strReplace",   ["$strIndexOfFrom"]
+    "$strSplit",     ["$strIndexOfFrom"; "$strSubstring"]
     "$int64ToStr",   []
     "$uintToRadix",  []
     "$parseInt",     ["$strSubstring"]
@@ -85,7 +87,10 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$strConcat",         StringHelpers.makeStrConcatHelper
         "$strEq",             StringHelpers.makeStrEqHelper
         "$strHash",           StringHelpers.makeStrHashHelper
+        "$strMatchesAt",      StringHelpers.makeStrMatchesAtHelper
+        "$strIndexOfFrom",    StringHelpers.makeStrIndexOfFromHelper
         "$strIndexOf",        StringHelpers.makeStrIndexOfHelper
+        "$strLastIndexOfUpTo", StringHelpers.makeStrLastIndexOfUpToHelper
         "$strLastIndexOf",    StringHelpers.makeStrLastIndexOfHelper
         "$strSubstring",      StringHelpers.makeStrSubstringHelper
         "$strToLower",        CharHelpers.makeStringCaseHelper "$strToLower" "$charToLower"

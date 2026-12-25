@@ -6221,6 +6221,65 @@ let testStringCharOverloads () : int =
     + "x,y,z".Split(',').Length * 10
     + "--v--".Trim('-').Length
 
+// ── Replace, Join, concat and replicate write each piece once ──────────────────
+
+/// What the results are: overlapping matches are taken from the left, the text grows, shrinks or stays; nothing to join is "".
+let testStringAssembly () : int =
+    let written =
+        [ "aaaaa".Replace("aa", "b")
+          "a.b.c".Replace(".", "::")
+          "a--b--".Replace("--", "")
+          "abc".Replace("x", "yy")
+          "abc".Replace("abcd", "z")
+          "".Replace("a", "b")
+          System.String.Join(", ", [| "x"; ""; "z" |])
+          System.String.Join(", ", ([||]: string array))
+          String.concat "+" [ "1"; "2"; "3" ]
+          String.concat "+" []
+          String.concat "+" [ "only" ]
+          String.replicate 3 "ab"
+          String.replicate 0 "ab" ]
+        |> String.concat "|"
+    if written = "bba|a::b::c|ab|abc|abc||x, , z||1+2+3||only|ababab|" then 1 else 0
+
+/// 100 000 matches, pieces and repetitions: linear in the text, or this takes minutes (it was quadratic)
+let testStringAssemblyIsLinear () : int =
+    let text = String.replicate 100000 "a "
+    let joined = String.concat "," (List.init 100000 (fun _ -> "a"))
+    let fromArray = System.String.Join(",", Array.create 100000 "a")
+    text.Replace(" ", "").Length + joined.Length + fromArray.Length
+
+// ── Searching does not copy what it searches ──────────────────────────────────
+
+/// IndexOf / LastIndexOf with and without a start, StartsWith, EndsWith, Split: the same answers as .NET, the empty needle included
+let testStringSearch () : int =
+    let s = "abcabc"
+    let found =
+        [ s.IndexOf("b"); s.IndexOf("b", 2); s.IndexOf("b", 6); s.IndexOf("x"); s.IndexOf(""); s.IndexOf("", 3); "".IndexOf("")
+          s.LastIndexOf("b"); s.LastIndexOf("b", 3); s.LastIndexOf("abc", 4); s.LastIndexOf("c", 0); s.LastIndexOf("") ]
+    let holds =
+        [ s.StartsWith "abc"; s.StartsWith "bc"; s.StartsWith ""; s.EndsWith "abc"; s.EndsWith "ab"; s.EndsWith ""; "a".EndsWith "ba" ]
+    let parts = "a, b, , c".Split(", ")
+    let past = try s.IndexOf("a", 7) with _ -> -100
+    if found = [ 1; 4; -1; -1; 0; 3; 0; 4; 1; 0; -1; 6 ]
+       && holds = [ true; false; true; true; false; true; false ]
+       && parts = [| "a"; "b"; ""; "c" |]
+       && past = -100
+    then 1 else 0
+
+/// A scan by IndexOf from the last hit, StartsWith at many places of one long text, and a Split into 100 000 pieces: linear, or minutes
+let testStringSearchIsLinear () : int =
+    let text = String.replicate 100000 "a "
+    let mutable hits = 0
+    let mutable at = text.IndexOf(" ")
+    while at >= 0 do
+        hits <- hits + 1
+        at <- text.IndexOf(" ", at + 1)
+    let mutable starts = 0
+    for _ in 1 .. 100000 do
+        if not (text.StartsWith "b") then starts <- starts + 1
+    hits + starts + text.Split(' ').Length
+
 // ── `choose` with a function value ────────────────────────────────────────────
 
 /// List.choose and Seq.choose of a partial application, which is no lambda literal: an `int option` (a struct around the number) and a
