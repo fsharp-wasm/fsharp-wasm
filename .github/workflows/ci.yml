@@ -285,7 +285,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: fsharp-wasm/fsharp-wasm-graphics
-          ref: ff5301d58b0334bbd3a520c1b9cb6c0e9425ead8
+          ref: b8376499f2a952540d5c05db7d144e44cec36a68
           path: .deps/fsharp-wasm-graphics
           submodules: true
 
