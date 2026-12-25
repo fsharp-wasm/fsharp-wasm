@@ -1288,6 +1288,7 @@ check("a local generic function used at two types in a copy of a record", 11, ex
 check("a unit list: its cells keep the tail as field 1 (map, rev, append, cons, equality)", 36331, exp.testUnitList(3));
 check("equality of a tuple and an option that hold a unit", 11, exp.testUnitFieldEquality());
 check("the functions of the String module (and Set.filter beside them)", 2047, exp.testStringModule());
+check("Math.Round: digits that are not constant, the MidpointRounding modes, float32, the ranges", 2047, exp.testRounding());
 
 check("choose of a partial application: an int option and a string option", 37087, exp.testChooseOfFunctionValue());
 

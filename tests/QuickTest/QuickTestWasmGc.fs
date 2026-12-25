@@ -6297,3 +6297,24 @@ let testStringModule () : int =
           (set [ 'a'; 'b' ] |> Set.filter (fun c -> c = 'b') |> Set.count) = 1
           String.length s = 9 && String.replicate 2 "ab" = "abab" && String.concat "-" [ "a"; "b" ] = "a-b" ]
     checks |> List.mapi (fun i ok -> if ok then 1 <<< i else 0) |> List.sum
+
+// `Math.Round` with digits that are not a constant kept none of them, every `MidpointRounding` mode but the default was ignored or taken as the digits, and
+// digits together with a mode threw.  The expected values are .NET's.  One bit each.
+let testRounding () : int =
+    let digits = [| 0; 1; 2; 3 |]
+    let near (a: float) (b: float) = a = b
+    let outOfRange (round: unit -> float) =
+        try round () |> ignore; false with _ -> true   // the class needs the base library, which this program does not have
+    let checks =
+        [ near (System.Math.Round(1234.5678, digits.[2])) 1234.57 && near (System.Math.Round(0.6000000000000001, digits.[3])) 0.6
+          near (System.Math.Round(2.5, digits.[0])) 2.0 && near (System.Math.Round(-2.5, digits.[1])) -2.5
+          near (System.Math.Round(2.5, System.MidpointRounding.AwayFromZero)) 3.0 && near (System.Math.Round(-2.5, System.MidpointRounding.AwayFromZero)) -3.0
+          near (System.Math.Round(2.5, System.MidpointRounding.ToEven)) 2.0
+          near (System.Math.Round(1.25, 1, System.MidpointRounding.AwayFromZero)) 1.3 && near (System.Math.Round(-1.25, digits.[1], System.MidpointRounding.AwayFromZero)) -1.3
+          near (System.Math.Round(1.25, 1, System.MidpointRounding.ToEven)) 1.2
+          near (System.Math.Round(2.7, System.MidpointRounding.ToZero)) 2.0 && near (System.Math.Round(-2.7, System.MidpointRounding.ToZero)) -2.0
+          near (System.Math.Round(2.2, System.MidpointRounding.ToPositiveInfinity)) 3.0 && near (System.Math.Round(-2.2, System.MidpointRounding.ToNegativeInfinity)) -3.0
+          near (float (System.MathF.Round(2.5f, System.MidpointRounding.AwayFromZero))) 3.0 && near (float (System.MathF.Round(1234.5678f, digits.[1]))) (float 1234.6f)
+          near (System.Math.Round(1e17, digits.[2])) 1e17 && System.Double.IsNaN(System.Math.Round(nan, digits.[2]))
+          outOfRange (fun () -> System.Math.Round(1.0, digits.[3] * 6)) && outOfRange (fun () -> System.Math.Round(1.0, digits.[0] - 1)) ]
+    checks |> List.mapi (fun i ok -> if ok then 1 <<< i else 0) |> List.sum

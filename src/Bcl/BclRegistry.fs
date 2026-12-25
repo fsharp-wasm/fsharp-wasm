@@ -136,6 +136,8 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         // ── Math ──────────────────────────────────────────────────────────
         "$pown",              MathHelpers.makePownHelper
         "$powF64",            MathHelpers.makePowF64Helper
+        "$roundF64",          MathHelpers.makeRoundF64Helper
+        "$roundF32",          MathHelpers.makeRoundF32Helper
         "$mathExp",           MathHelpers.makeMathExpHelper
         "$mathLog",           MathHelpers.makeMathLogHelper
         "$mathSin",           MathHelpers.makeMathSinHelper

@@ -6,6 +6,8 @@ open WasmGc.Runtime.Types
 open WasmGc.Runtime.QuotationWalker
 open WasmGc.Bcl.Helpers
 open WasmGc.Builder
+open WasmGc.Runtime.Locals
+open WasmGc.Builder.Core
 
 // ─────────────────────────────────────────────────────────────────
 // Tier 1 — integer math helpers
@@ -233,3 +235,50 @@ let makeMathAtan2Helper () : WFuncDecl =
                 // Quadrant correction for x < 0
                 let a2r  = if x < 0.0 then pi - a1 else a1
                 if y < 0.0 then -a2r else a2r @>
+
+// ─────────────────────────────────────────────────────────────────
+// Rounding
+// ─────────────────────────────────────────────────────────────────
+
+/// `Math.Round(x, digits, mode)` as .NET computes it: scale by 10^digits in the type of x, round there by the `MidpointRounding` mode (its number), scale back.
+/// Digits outside 0..`most` raise ArgumentOutOfRangeException and an unknown mode ArgumentException; from `limit` on every value is whole already (NaN and the infinities too).
+let private makeRound (name: string) (ty: WType) (number: float -> WExpr) (most: int) (limit: float) : WFuncDecl =
+    let x = localGet "$r_x" ty
+    let v = localGet "$r_v" ty
+    let t = localGet "$r_t" ty
+    let power = localGet "$r_p" ty
+    let i = localGet "$r_i" WType.I32
+    let digits = localGet "$r_d" WType.I32
+    let mode = localGet "$r_m" WType.I32
+    let unary op a = WExpr.Unary(op, a, ty)
+    let binary op a b = WExpr.Binary(op, a, b, ty)
+    let isMode (k: int) = WExpr.Compare(WCompareOp.Eq, mode, i32Const k)
+    // half away from zero: decided by the fraction that truncation leaves, which is exact
+    let away =
+        WExpr.Let("$r_t", unary WUnaryOp.Trunc v,
+                  WExpr.If(WExpr.Compare(WCompareOp.GeS, unary WUnaryOp.Abs (binary WBinaryOp.Sub v t), number 0.5),
+                           binary WBinaryOp.Add t (binary WBinaryOp.CopySign (number 1.0) v), t, ty))
+    let rounded =
+        WExpr.If(isMode 0, unary WUnaryOp.Nearest v,
+            WExpr.If(isMode 1, away,
+                WExpr.If(isMode 2, unary WUnaryOp.Trunc v,
+                    WExpr.If(isMode 3, unary WUnaryOp.Floor v, unary WUnaryOp.Ceil v, ty), ty), ty), ty)
+    makeFunc name [ "$r_x", ty; "$r_d", WType.I32; "$r_m", WType.I32 ] ty (
+        sequence [
+            wasmWhen (WExpr.Compare(WCompareOp.GeU, digits, i32Const (most + 1))) (raiseNet Net.ArgumentOutOfRange)
+            wasmWhen (WExpr.Compare(WCompareOp.GeU, mode, i32Const 5)) (raiseNet Net.Argument)
+            WExpr.If(WExpr.Compare(WCompareOp.LtS, unary WUnaryOp.Abs x, number limit),
+                     WExpr.LetMut("$r_p", number 1.0,
+                        WExpr.LetMut("$r_i", i32Const 0,
+                            sequence [
+                                whileLoop "$r_loop" (WExpr.Compare(WCompareOp.LtS, i, digits))
+                                    (sequence [ localSet "$r_p" (binary WBinaryOp.Mul power (number 10.0))
+                                                localSet "$r_i" (WExpr.Binary(WBinaryOp.Add, i, i32Const 1, WType.I32)) ])
+                                WExpr.LetMut("$r_v", binary WBinaryOp.Mul x power,
+                                             binary WBinaryOp.DivS rounded power)
+                            ])),
+                     x, ty)
+        ])
+
+let makeRoundF64Helper () : WFuncDecl = makeRound "$roundF64" WType.F64 (fun c -> WExpr.Const(WConst.F64 c)) 15 1e16
+let makeRoundF32Helper () : WFuncDecl = makeRound "$roundF32" WType.F32 (fun c -> WExpr.Const(WConst.F32 (float32 c))) 6 1e8
