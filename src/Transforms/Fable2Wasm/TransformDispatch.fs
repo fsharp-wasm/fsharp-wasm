@@ -560,7 +560,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             fun () -> tryBigIntInline ctx importStem sel wArgs (info.Args |> List.exists (fun a -> WasmGc.Util.FableQuery.isUnsignedInt a.Type) || WasmGc.Util.FableQuery.isUnsignedInt typ)
             fun () -> ResizeArrayOps.tryImport   eval ctx importStem sel info.Args typ
             fun () -> Array2DOps.tryImport       eval ctx sel info.Args typ
-            fun () -> ParseOps.tryImport         ctx importStem sel info.Args wArgs
+            fun () -> ParseOps.tryImport         ctx importStem sel info.Args wArgs ty
             fun () -> tryLibraryCall             ctx eval importInfo info typ
             // ── List combinators ────────────────────────────────────────────────────
             fun () -> tryListFoldInline           eval ctx sel info.Args
@@ -1091,19 +1091,6 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         let strRef = WType.Ref(StringTypeIdx, false)
         let emptyStr = WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)
         strJoin ctx emptyStr (stringifyItems ctx (List.last info.Args).Type arrExpr)
-    // Int/Long parse: LibCall(Int/Long/Int8/UInt8/..., "parse", [str; style; unsigned; bitsize])
-    // We dispatch to $parseInt regardless of style — basic decimal parsing only.
-    | "parse", str :: _, WType.I32 ->
-        WExpr.Call(ctx.UseHelper("$parseInt"), [str], WType.I32)
-    | "parse", str :: _, WType.I64 ->
-        // Parse as i32 then extend to i64 (sufficient for typical use)
-        WExpr.Unary(WUnaryOp.ExtendI32S,
-            WExpr.Call(ctx.UseHelper("$parseInt"), [str], WType.I32), WType.I64)
-    // Double/Float parse: LibCall(Double, "parse", [str])
-    | "parse", [str], WType.F64 ->
-        WExpr.Call(ctx.UseHelper("$parseFloat"), [str], WType.F64)
-    | "parse", [str], WType.F32 ->
-        WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$parseFloat"), [str], WType.F64), WType.F32)
     // ── downcast: runtime-safe cast used in `:? T as e` pattern bindings ──────
     // Fable emits `Call(Import("downcast","./Util.fs"), [obj])` when narrowing
     // an anyref/base-type catch variable to a concrete exception/DU type.

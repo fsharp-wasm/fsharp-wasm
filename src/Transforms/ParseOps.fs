@@ -1,7 +1,8 @@
-/// `Int32.TryParse`, `Int64.TryParse`, `UInt64.TryParse`, `Double.TryParse` and the other numbers' (every form: `match Int32.TryParse s with | true, n`, `let ok, n = …`, `Int32.TryParse(s, &n)`).
-/// The front end hands them over as `Int32.tryParse(text, style, unsigned, bitsize, out)` for the integers up to 32 bits, `Long.tryParse` for 64 bits and `Double.tryParse(text, out)` for the floats,
+/// `Parse` and `TryParse` of the numbers: `Int32`, `Int64`, `UInt64`, `Double` and the others, `int "…"` and `float "…"` (every form of TryParse: `match Int32.TryParse s with | true, n`, `let ok, n = …`, `Int32.TryParse(s, &n)`).
+/// The front end hands them over as `Int32.tryParse(text, style, unsigned, bitsize, out)` / `Int32.parse(text, style, unsigned, bitsize)` for the integers up to 32 bits, `Long.tryParse` for 64 bits and `Double.tryParse(text, out)` / `Double.parse(text)` for the floats,
 /// where `out` is the cell of the out variable.  This is what they become: a call of `ParseHelpers_isWhole` or `ParseHelpers_isNumber` of the base library (fsharp-wasm-core, `Math/ParseHelpers.fs`,
-/// pure F#), and when that says yes, a call of `ParseHelpers_wholeValue` or `ParseHelpers_numberValue` stored into the cell, narrowed to the width of the variable.  The names are the contract, as for MathHelpers.
+/// pure F#), and when that says yes, a call of `ParseHelpers_wholeValue` or `ParseHelpers_numberValue` narrowed to the width of the variable: stored into the cell, or the result of `Parse`, which raises FormatException or
+/// OverflowException (`ParseHelpers_isInteger`) where TryParse answers false.  The names are the contract, as for MathHelpers.
 /// What the base library accepts is what .NET accepts for the plain overload; the `NumberStyles` and the culture of the other overloads are ignored (the front end warns), except that the hexadecimal
 /// style is not taken: that call stays unmapped (WGC008) rather than answer something else.
 module WasmGc.Transforms.ParseOps
@@ -36,20 +37,33 @@ let private store (isOk: WExpr list -> WExpr) (value: WExpr -> WExpr) (text: WEx
         return ok
     }
 
-let tryImport (ctx: Ctx) (importStem: string) (sel: string) (args: Expr list) (wArgs: WExpr list) : WExpr option =
+/// The value of the text, or what `fault` raises when `isOk` says it is none.
+let private parsed (isOk: WExpr list -> WExpr) (value: WExpr -> WExpr) (fault: WExpr -> WExpr) (text: WExpr) (format: WExpr list) : WExpr =
+    wasm {
+        let! t = text
+        do! wasmWhen (WExpr.Unary(WUnaryOp.Eqz, isOk (t :: format), WType.I32)) (fault t)
+        return value t
+    }
+
+let tryImport (ctx: Ctx) (importStem: string) (sel: string) (args: Expr list) (wArgs: WExpr list) (result: WType) : WExpr option =
     let call name (a: WExpr list) ty = WExpr.Call("ParseHelpers_" + name, a, ty)
-    match importStem, sel, wArgs, outType ctx args with
-    // 8 to 32 bits (module Int32) and 64 bits (module Long): text, style, unsigned, bit size, out
-    | ("Int32" | "Long"), "tryParse", [ text; WExpr.Const(WConst.I32 style); unsigned; bits; cell ], Some target when style <> hexNumber ->
-        let whole t = call "wholeValue" [ t ] WType.I64
-        let value t =
-            match target with
-            | WType.I64 -> whole t
-            | _ -> WExpr.Unary(WUnaryOp.WrapI64, whole t, WType.I32)
-        Some(store (fun a -> call "isWhole" a WType.I32) value text cell [ unsigned; bits ])
-    // Float32 and Float64 (module Double): text, out
-    | "Double", "tryParse", [ text; cell ], Some target ->
-        let number t = call "numberValue" [ t ] WType.F64
-        let value t = if target = WType.F32 then WExpr.Unary(WUnaryOp.DemoteF64, number t, WType.F32) else number t
-        Some(store (fun a -> call "isNumber" a WType.I32) value text cell [])
+    let isWhole a = call "isWhole" a WType.I32
+    let isNumber a = call "isNumber" a WType.I32
+    let whole (target: WType) t =
+        let v = call "wholeValue" [ t ] WType.I64
+        if target = WType.I64 then v else WExpr.Unary(WUnaryOp.WrapI64, v, WType.I32)
+    let number (target: WType) t =
+        let v = call "numberValue" [ t ] WType.F64
+        if target = WType.F32 then WExpr.Unary(WUnaryOp.DemoteF64, v, WType.F32) else v
+    let badWhole t = WExpr.If(call "isInteger" [ t ] WType.I32, raiseNet Net.Overflow, raiseNet Net.Format, WType.Void)
+    match importStem, sel, wArgs with
+    // 8 to 32 bits (module Int32) and 64 bits (module Long): text, style, unsigned, bit size, and the out cell of TryParse
+    | ("Int32" | "Long"), "tryParse", [ text; WExpr.Const(WConst.I32 style); unsigned; bits; cell ] when style <> hexNumber ->
+        outType ctx args |> Option.map (fun target -> store isWhole (whole target) text cell [ unsigned; bits ])
+    | ("Int32" | "Long"), "parse", [ text; WExpr.Const(WConst.I32 style); unsigned; bits ] when style <> hexNumber ->
+        Some(parsed isWhole (whole result) badWhole text [ unsigned; bits ])
+    // Float32 and Float64 (module Double): text, and the out cell of TryParse
+    | "Double", "tryParse", [ text; cell ] ->
+        outType ctx args |> Option.map (fun target -> store isNumber (number target) text cell [])
+    | "Double", "parse", [ text ] -> Some(parsed isNumber (number result) (fun _ -> raiseNet Net.Format) text [])
     | _ -> None

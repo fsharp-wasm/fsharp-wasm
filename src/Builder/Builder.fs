@@ -112,6 +112,8 @@ module Net =
     let NullReference = "System.NullReferenceException"
     [<Literal>]
     let Overflow = "System.OverflowException"
+    [<Literal>]
+    let Format = "System.FormatException"
 
 /// Prefix of the helpers that raise: `$raise:System.ArgumentException`.
 [<Literal>]

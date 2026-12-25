@@ -5,7 +5,7 @@ open System
 open System.Collections.Generic
 
 // 1 ArgumentNull, 2 ArgumentOutOfRange, 3 Argument, 4 KeyNotFound, 5 InvalidOperation, 6 NotSupported, 7 IndexOutOfRange, 8 Overflow,
-// 10 NullReference, 9 only Exception; 0 nothing raised
+// 10 NullReference, 11 Format, 9 only Exception; 0 nothing raised
 let private kind (action: unit -> unit) : int =
     try
         action ()
@@ -20,6 +20,7 @@ let private kind (action: unit -> unit) : int =
     | :? IndexOutOfRangeException -> 7
     | :? OverflowException -> 8
     | :? NullReferenceException -> 10
+    | :? FormatException -> 11
     | _ -> 9
 
 let private none () : int list = []
@@ -119,6 +120,14 @@ let private cases () : (int * (unit -> unit)) list =
       9, fun () -> ignore (Math.Sign(nan))
       3, fun () -> ignore (Array.average ([||]: float[]))
       3, fun () -> ignore (Array.min (empty ()))
+      11, fun () -> ignore (Int32.Parse "x")
+      11, fun () -> ignore (Int64.Parse "12a")
+      11, fun () -> ignore (Double.Parse "1.2.3")
+      11, fun () -> ignore (int "")
+      11, fun () -> ignore (float "abc")
+      8, fun () -> ignore (Int32.Parse "99999999999")
+      8, fun () -> ignore (byte "256")
+      8, fun () -> ignore (uint32 "-1")
       0, fun () -> ignore (Seq.zip (one ()) (none ()) |> Seq.length)
       0, fun () -> ignore (Seq.map2 (+) (one ()) (none ()) |> Seq.length)
       0, fun () -> ignore (Seq.iter2 (fun a b -> ()) (one ()) (none ()))
@@ -143,6 +152,14 @@ let testExceptionAfterAnother () : int =
     let first = kind (fun () -> invalidArg "a" "b")
     let second = kind (fun () -> ignore (Array.find (fun x -> x > 5) (arr ())))
     first * 10 + second
+
+/// The values `Parse` and the conversions of a string answer: exact, to the last bit of each width; 0: all as on .NET, else the bits of the ones that differ.
+let testParseValues () : int =
+    (if int " -42 " = -42 && Int64.Parse "9223372036854775807" = Int64.MaxValue then 0 else 1)
+    + (if uint64 "18446744073709551615" = UInt64.MaxValue && uint32 "4000000000" = 4000000000u then 0 else 2)
+    + (if int16 "-32768" = -32768s && byte "255" = 255uy then 0 else 4)
+    + (if float " -2.25e1 " = -22.5 && float32 "1.5" = 1.5f && Double.Parse "1,5" = 15.0 then 0 else 8)
+    + (if Convert.ToInt32 "41" = 41 && Convert.ToDouble "0.5" = 0.5 then 0 else 16)
 
 let testInvalidArgMessage () : int =
     try invalidArg "a" "b" with :? ArgumentException as e -> (if e.Message = "b (Parameter 'a')" then 1 else 0)
