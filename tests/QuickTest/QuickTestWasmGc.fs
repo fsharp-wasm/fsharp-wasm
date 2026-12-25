@@ -6409,13 +6409,17 @@ let testUnicodeChars () : int =
     let bit (b: bool) = if b then 1 else 0
     let mutable h = 17
     let mix (v: int) = h <- h * 31 + v
+    // .NET takes the case pairs from the ICU of the operating system: the eight that Unicode 16 and 17 added differ from one machine to the next, and are left out
+    let newPair (i: int) =
+        i = 0x019B || i = 0x0264 || i = 0x1C89 || i = 0x1C8A || (i >= 0xA7CB && i <= 0xA7CF) || (i >= 0xA7D2 && i <= 0xA7D5) || (i >= 0xA7DA && i <= 0xA7DC)
     for i in 0 .. 0xFFFF do
         let c = char i
+        let cased (other: char) = if newPair i then i else int other
         mix (bit (System.Char.IsLetter c) + 2 * bit (System.Char.IsUpper c) + 4 * bit (System.Char.IsLower c) + 8 * bit (System.Char.IsDigit c)
              + 16 * bit (System.Char.IsLetterOrDigit c) + 32 * bit (System.Char.IsWhiteSpace c) + 64 * bit (System.Char.IsControl c) + 128 * bit (System.Char.IsSurrogate c))
-        mix (int (System.Char.ToUpper c))
-        mix (int (System.Char.ToLower c))
-        mix (int (System.Char.ToUpperInvariant c))
+        mix (cased (System.Char.ToUpper c))
+        mix (cased (System.Char.ToLower c))
+        mix (cased (System.Char.ToUpperInvariant c))
     h
 
 let testUnicodeStrings () : int =
