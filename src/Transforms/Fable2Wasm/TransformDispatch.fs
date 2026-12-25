@@ -25,29 +25,77 @@ module VT = WasmGc.Runtime.VTable
 // Sprint 5: Monomorphization — demand-driven generic specialization
 // ─────────────────────────────────────────────────────────────────
 
-/// The constructor function of a class: allocate its struct (parameters that name a field go in directly), then run
-/// Fable's constructor body on the new instance — that body is what initialises the fields (`let mutable n = start * 2`
-/// is `this.n <- start * 2`).  `instTy` is the struct type of the instance (one per instantiation for a generic class).
+/// The argument of a base constructor that `inherit` leaves out (`inherit Exception()`, `inherit ArgumentException(message)`): .NET's message for an exception,
+/// an empty text for another string, zero for a number.
+let private missingBaseArg (baseName: string) (derived: string) (position: int) (ty: WType) : WExpr =
+    match ty with
+    | WType.Ref(idx, _) when idx = StringTypeIdx ->
+        let text =
+            if position > 0 || not (baseName.StartsWith "System.") then ""
+            else netMessages |> Map.tryFind baseName |> Option.defaultWith (fun () -> $"Exception of type '{derived}' was thrown.")
+        WExpr.ArrayNewFixed(StringTypeIdx, [ for c in text -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
+    | WType.Ref(_, false) -> WExpr.Cast(WExpr.Const(WConst.Null ty), ty)
+    | WType.Ref(_, true) | WType.AnyRef -> WExpr.Const(WConst.Null ty)
+    | _ -> makeNumericZero ty
+
+/// `inherit Base(args)`: the base class initialises its part of the object.  An argument that does not fit its parameter (the inner exception where
+/// .NET has another overload) is left out.
+let private initBase (eval: Ctx -> Expr -> WExpr) (ctx: Ctx) (baseName: string) (derived: string) (baseCall: Expr) (self: WExpr) : WExpr option =
+    match baseCall, ctx.ClassInits.TryGetValue baseName with
+    | Call(_, info, _, _), (true, (init, paramTys)) ->
+        let args = info.Args |> List.map (eval ctx) |> List.filter (fun a -> exprWType a <> WType.Void)
+        // .NET's one-argument form of these two takes the name of the parameter, not the message
+        let args =
+            match baseName, args with
+            | ("System.ArgumentNullException" | "System.ArgumentOutOfRangeException"), [ name ] -> [ missingBaseArg baseName derived 0 paramTys.Head; name ]
+            | _ -> args
+        let argument i (ty: WType) =
+            match List.tryItem i args with
+            | Some a ->
+                match exprWType a, ty with
+                | have, want when have = want -> a
+                | WType.Ref(x, false), WType.Ref(y, true) when x = y -> a
+                | WType.Ref(x, true), WType.Ref(y, false) when x = y -> WExpr.Cast(a, ty)
+                | (WType.Ref _), WType.AnyRef -> a
+                | _ -> missingBaseArg baseName derived i ty
+            | None -> missingBaseArg baseName derived i ty
+        // the front end names the primary constructor of the base only: a class of the program that inherits another of its constructors is refused, not guessed
+        if not (baseName.StartsWith "System.") && (args.Length <> paramTys.Length || (args |> List.exists (fun a -> List.contains (exprWType a) paramTys |> not))) then
+            WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics $"'inherit' of a secondary constructor of '{baseName}'"
+                "Inherit its primary constructor (pass the values the secondary one would)."
+        Some(WExpr.Call(init, self :: List.mapi argument paramTys, WType.Void))
+    | _ -> None
+
+/// The two functions of a class's primary constructor: `name` allocates the object and initialises it, `name$init` initialises an object that
+/// exists, which is what a subclass calls (`inherit Base(args)`) for its base part.
 let buildClassCtor
         (eval: Ctx -> Expr -> WExpr)
         (ctx: Ctx)
+        (classFullName: string)
+        (baseClass: (string * Expr) option)
         (ctorDecl: MemberDecl)
         (instTy: WType)
         (ctorParams: (string * WType) list)
         (name: string)
-        : WFuncDecl =
+        : WFuncDecl list =
     let typeIdx = match instTy with WType.Ref(i, _) -> i | _ -> 0
-    let fieldDefs = match ctx.TypeDefs.[typeIdx].Def with WTypeDef.Struct(fs, _) -> fs | _ -> []
+    let fieldDefs, parentIdx = match ctx.TypeDefs.[typeIdx].Def with WTypeDef.Struct(fs, parent) -> fs, parent | _ -> [], None
+    let inherited = match parentIdx with Some i -> (match ctx.TypeDefs.[i].Def with WTypeDef.Struct(fs, _) -> fs.Length | _ -> 0) | None -> 0
     // Fable renames a parameter that shadows another name of the module (`label` → `label_1`); the field it is kept in still has the plain name
     let isRenamedParam (field: string) (param: string) =
         param.Length > field.Length + 1 && param.StartsWith(field + "_") && param.Substring(field.Length + 1) |> Seq.forall System.Char.IsDigit
+    // a parameter the class keeps in a field of its own (the inherited fields are the base constructor's)
+    let kept =
+        fieldDefs |> List.indexed |> List.skip inherited
+        |> List.choose (fun (i, fd) ->
+            ctorParams |> List.tryFind (fun (n, _) -> n = fd.Name)
+            |> Option.orElse (ctorParams |> List.tryFind (fun (n, _) -> isRenamedParam fd.Name n && not (fieldDefs |> List.exists (fun f -> f.Name = n))))
+            |> Option.map (fun (n, t) -> i, WExpr.LocalGet(n, t)))
+        |> Map.ofList
     let fieldValues =
-        fieldDefs |> List.map (fun fd ->
-            let param =
-                ctorParams |> List.tryFind (fun (n, _) -> n = fd.Name)
-                |> Option.orElse (ctorParams |> List.tryFind (fun (n, _) -> isRenamedParam fd.Name n && not (fieldDefs |> List.exists (fun f -> f.Name = n))))
-            match param with
-            | Some(n, t) -> WExpr.LocalGet(n, t)
+        fieldDefs |> List.mapi (fun i fd ->
+            match Map.tryFind i kept with
+            | Some value -> value
             | None ->
                 match fd.Type with
                 | WType.Ref(_, _) -> WExpr.Const(WConst.Null fd.Type)
@@ -56,18 +104,28 @@ let buildClassCtor
                 | WType.F64 -> WExpr.Const(WConst.F64 0.0)
                 | WType.F32 -> WExpr.Const(WConst.F32 0.0f)
                 | _ -> WExpr.Const(WConst.I32 0))
-    let allocate = WExpr.StructNew(typeIdx, fieldValues, instTy)
+    let self = WExpr.LocalGet("$this", instTy)
     let bodyCtx = ctorParams |> List.fold (fun (c: Ctx) (n, t) -> c.WithLocal(n, t)) (ctx.WithLocal("$this", instTy))
-    // the base-constructor call (an empty object expression) has no effect here
-    let initExpr =
-        match ctorDecl.Body with
+    let baseInit = baseClass |> Option.bind (fun (baseName, call) -> initBase eval bodyCtx baseName classFullName call self)
+    // the object expression at the head of the body is the call of `obj`'s constructor, which does nothing; `as this` puts the binding of the reference around it
+    let rec withoutObjectCtor (e: Expr) =
+        match e with
         | Sequential(ObjectExpr _ :: rest) -> Fable.Expr.Sequential rest
-        | b -> b
-    let init = eval bodyCtx initExpr
-    let body =
-        if init = WExpr.Nop then allocate
-        else WExpr.Let("$this", allocate, WExpr.Sequence [ init; WExpr.LocalGet("$this", instTy) ])
-    { Name = name; Params = ctorParams; Result = instTy; Locals = []; Body = body; Exported = false }
+        | Let(ident, value, rest) -> Fable.Expr.Let(ident, value, withoutObjectCtor rest)
+        | e -> e
+    let body = eval bodyCtx (withoutObjectCtor ctorDecl.Body)
+    let steps =
+        [ for KeyValue(i, value) in kept do yield WExpr.StructSet(self, i, value)
+          yield! Option.toList baseInit
+          if body <> WExpr.Nop then yield body ]
+    let init = name + "$init"
+    let initialise = WExpr.Call(init, self :: [ for n, t in ctorParams -> WExpr.LocalGet(n, t) ], WType.Void)
+    let allocate = WExpr.StructNew(typeIdx, fieldValues, instTy)
+    ctx.ClassInits.[classFullName] <- (init, List.map snd ctorParams)
+    [ { Name = name; Params = ctorParams; Result = instTy; Locals = []
+        Body = (if baseInit.IsNone && body = WExpr.Nop then allocate else WExpr.Let("$this", allocate, WExpr.Sequence [ initialise; self ]))
+        Exported = false }
+      { Name = init; Params = ("$this", instTy) :: ctorParams; Result = WType.Void; Locals = []; Body = WExpr.Sequence steps; Exported = false } ]
 
 /// Bind the type parameters of `declared` against the types `actual` of a call site (`'T` against `string`, …).
 /// Structural; a shape that does not match binds nothing.  The first binding of a name wins.
@@ -297,8 +355,8 @@ let private specializeCore
                     memberDecl.Args |> List.choose (fun a ->
                         let ty = mapTypeKnown ctx' a.Type
                         if ty = WType.Void then None else Some(a.Name, ty))
-                let ctorFunc = buildClassCtor eval ctx' memberDecl instTy ctorParams mangledName
-                ctx.Functions.Add(ctorFunc |> resolveLocals)
+                for func in buildClassCtor eval ctx' mangledName None memberDecl instTy ctorParams mangledName do
+                    ctx.Functions.Add(func |> resolveLocals)
                 Some(WExpr.Call(mangledName, wArgs, instTy))
             else
             // 10. Translate the specialized function body.

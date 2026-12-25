@@ -339,6 +339,9 @@ let rec dumpModule (decls: Declaration list) : string =
               match c.Constructor with
               | Some ctor -> yield "  " + (dumpFuncDecl ctor).Replace("\n", "\n  ").Replace("[Function]", "[Constructor]")
               | None -> ()
+              match c.BaseCall with
+              | Some call -> yield "  BaseCall:\n" + dumpExpr 4 call
+              | None -> ()
               for m in c.AttachedMembers do yield "  " + (dumpFuncDecl m).Replace("\n", "\n  ") ]
         | _ -> [])
     |> String.concat "\n\n"

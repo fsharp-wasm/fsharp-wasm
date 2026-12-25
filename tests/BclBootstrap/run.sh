@@ -58,6 +58,7 @@ const tests = [
   ['testInvalidArgMessage → 1',              () => e.testInvalidArgMessage(),             1],
   ['testParseValues → 0',                    () => e.testParseValues(),                   0],
   ['testCheckedValues → 0',                  () => e.testCheckedValues(),                 0],
+  ['testDerivedExceptions → 0',              () => e.testDerivedExceptions(),             0],
 ];
 
 let passed = 0, failed = 0;

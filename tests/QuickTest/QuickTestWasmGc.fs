@@ -6375,3 +6375,50 @@ let testStructuralOrdering () =
           (a <> b && a = a && [ a ] <> [ b ])
           OrdDerived() <> OrdDerived() ]
 
+// Constructors: `inherit Base(args)` initialises the base part with those arguments, `let` and `do` of every level run, and `as this` sees the object.
+type CtorBase(n: int) =
+    let doubled = n * 2
+    member _.Doubled = doubled
+    member _.N = n
+
+type CtorChild(n: int) =
+    inherit CtorBase(n * 10)
+    member _.Own = n
+
+type CtorGrandChild(x: int) =
+    inherit CtorChild(x + 1)
+    let mutable seen = x
+    do seen <- seen + 1
+    member _.Seen = seen
+
+type CtorBox<'T>(v: 'T) =
+    member _.V = v
+
+type CtorIntBox() =
+    inherit CtorBox<int>(5)
+
+type CtorNamed() =
+    member val Name = "" with get, set
+
+type CtorSelf() as this =
+    inherit CtorNamed()
+    do this.Name <- "self"
+
+type CtorCounts() as this =
+    let mutable n = 0
+    do this.Bump()
+    member _.Bump() = n <- n + 1
+    member _.Count = n
+
+let testBaseConstructors () =
+    let c = CtorChild(3)
+    let g = CtorGrandChild(2)
+    let asBase : CtorBase = g
+    bits
+        [ CtorBase(3).Doubled = 6
+          (c.N = 30 && c.Doubled = 60 && c.Own = 3)
+          (g.N = 30 && g.Own = 3 && g.Seen = 3 && asBase.Doubled = 60)
+          CtorIntBox().V = 5
+          CtorSelf().Name = "self"
+          CtorCounts().Count = 1 ]
+

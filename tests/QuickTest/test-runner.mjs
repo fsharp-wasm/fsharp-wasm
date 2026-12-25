@@ -1290,6 +1290,7 @@ check("equality of a tuple and an option that hold a unit", 11, exp.testUnitFiel
 check("Char predicates and case mappings of all 65536 units, as .NET", 1831432766, exp.testUnicodeChars());
 check("ToUpper, ToLower and OrdinalIgnoreCase beyond ASCII", 0, exp.testUnicodeStrings());
 check("ordering and equality of records, tuples, unions, options, lists and classes", 0, exp.testStructuralOrdering());
+check("constructors: inherit passes its arguments to the base, let and do run at every level, as this", 0, exp.testBaseConstructors());
 check("the functions of the String module (and Set.filter beside them)", 2047, exp.testStringModule());
 check("Math.Round: digits that are not constant, the MidpointRounding modes, float32, the ranges", 2047, exp.testRounding());
 

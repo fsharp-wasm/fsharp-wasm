@@ -228,6 +228,9 @@ type Ctx =
         /// The base structs of the unions that carry data.  A class with subclasses has the same shape of types; only a union is equal, ordered and hashed case by case.
         UnionBases: System.Collections.Generic.HashSet<int>
 
+        /// The classes a subclass can initialise, by full name: the function that runs the constructor on an object that exists (`$this`, then these parameters).
+        ClassInits: System.Collections.Generic.Dictionary<string, string * WType list>
+
         /// The types that override `Equals` and `GetHashCode`, by the index of their struct: the compiled functions (`Equals(self, other: eqref)`, `GetHashCode(self)`).  `=`, `hash`, a Dictionary key,
         /// `List.contains` and the fields of a record that is compared use them in place of the structure of the type.
         EqualityOverrides: System.Collections.Generic.Dictionary<int, string option * string option>
@@ -324,6 +327,7 @@ type Ctx =
             EqualityRegistry = System.Collections.Generic.Dictionary<int, string>()
             CompareRegistry = System.Collections.Generic.Dictionary<int, string>()
             UnionBases = System.Collections.Generic.HashSet<int>()
+            ClassInits = System.Collections.Generic.Dictionary<string, string * WType list>()
             HashRegistry = System.Collections.Generic.Dictionary<int, string>()
             GenericFuncRegistry = System.Collections.Generic.Dictionary<string, ICompilerCore * obj>()
             GenericFuncAliases = System.Collections.Generic.Dictionary<string, Map<string, string>>()

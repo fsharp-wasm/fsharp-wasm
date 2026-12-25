@@ -202,5 +202,34 @@ let testCheckedValues () : int =
     + (if Ops.toUInt64 18446744073709549568.0 = 18446744073709549568UL && Ops.toUInt64 -0.9 = 0UL && Ops.toInt64 -9223372036854775808.0 = Int64.MinValue then 0 else 16)
     + (if Ops.toInt -2147483648L = Int32.MinValue && Ops.toChar 65535 = '\uffff' then 0 else 32)
 
+// Classes of the program that derive from an exception: what `inherit` passes to the base constructor arrives.
+type Coded(name: string, code: int) =
+    inherit Exception("code " + name)
+    member _.Code = code
+
+type Missing'(name: string) =
+    inherit InvalidOperationException(name)
+
+type Defaulted() =
+    inherit InvalidOperationException()
+
+type BadParam(message: string) =
+    inherit ArgumentException(message, "p")
+
+type Deeper(n: int) =
+    inherit Coded(string n, n + 1)
+    member _.N = n
+
+/// 0: as on .NET, else the bits of the checks that differ.
+let testDerivedExceptions () : int =
+    let caught (make: unit -> exn) = try raise (make ()) with e -> e.Message
+    let coded = Coded("boom", 42)
+    let held : exn list = [ coded; Missing' "gone"; Defaulted() ]
+    (if coded.Message = "code boom" && coded.Code = 42 && caught (fun () -> coded) = "code boom" then 0 else 1)
+    + (if held |> List.map (fun e -> e.Message) = [ "code boom"; "gone"; "Operation is not valid due to the current state of the object." ] then 0 else 2)
+    + (if kind (fun () -> raise (Missing' "x")) = 5 && kind (fun () -> raise (Defaulted())) = 5 && kind (fun () -> raise (BadParam "m")) = 3 then 0 else 4)
+    + (if BadParam("bad").ParamName = "p" && BadParam("bad").Message.StartsWith "bad" then 0 else 8)
+    + (if Deeper(3).Message = "code 3" && Deeper(3).Code = 4 && Deeper(3).N = 3 then 0 else 16)
+
 let testInvalidArgMessage () : int =
     try invalidArg "a" "b" with :? ArgumentException as e -> (if e.Message = "b (Parameter 'a')" then 1 else 0)

@@ -436,6 +436,9 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
         | FieldSet fieldName ->
             // Mutable record field assignment (Phase 3)
             match _expr.Type with
+            // the `this` of `type C() as this` is kept in a reference cell, which the constructor fills
+            | Fable.Type.DeclaredType(entRef, _) when fieldName = "contents" && isRefCellEntity entRef.FullName ->
+                WExpr.StructSet(transformExpr ctx _expr, 0, transformExpr ctx value)
             | Fable.Type.DeclaredType(entRef, genArgs) ->
                 match declaredStructIdx ctx _expr.Type with
                 | Some typeIdx ->
