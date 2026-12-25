@@ -30,19 +30,22 @@ together (decided and measured 2026-11-29):
 A checkout stays usable for the person who changes two repositories at once: `FSHARP_WASM_CORE_DIR` names a checkout of the base library, and the libraries are
 then built against it (`FSharp.Math` imports its props file; the package reference is a matter of the pack only, `FSharpWasmCoreAsDependency`), never against both.
 
-## What is on nuget.org (read from the flat container and the search API on 2026-12-25)
+## What is on nuget.org (read from the flat container and the registration index on 2026-12-25, after the release)
 
-| packages | on nuget.org | in the repository (packable today) |
-| --- | --- | --- |
-| `FSharp.Wasm.Core`, `Data`, `Ui`, `Edit`, `Frame`, `Live`, `Graph`, `Icons`, `Actors`, `Design`, `Formula`, `Telemetry` | 0.1.0-preview and 0.1.1-preview (2026-11-28) | the same, and **`Persist`, `Store`, `Store.Files`, `Sim`, `Interop`** (and the libraries added since by the other sessions), which were never published: the pack script was a list kept by hand |
-| `FSharp.Math`, `FSharp.Graphics.Core`, `Primitives`, `Scene`, `SceneDsl`, `Render`, `Interact`, `Tea`, `Widgets`, `Canvas`, `Host`, `Charts`, `Icons`, and `GlyphAura` | 0.1.0-preview | 17 libraries; `Charts.Live`, `Diagrams`, `Plot`, `Plot.Live` were never published |
-| `FSharp.Gui`, `FSharp.Gui.Charts`, `FSharp.Gui.Brand` | **none** | packable, with a pack script, a smoke test and a release workflow (2026-12-25) |
-| `FSharpWasmRuntime`, `FSharpWasmRuntime.Store` (the runtime's F# bindings) | **none** | packable, with a pack script and the NuGet push in the runtime's release workflow (2026-12-25) |
-| `Wasmecto` | **none** | packable, with a pack script and a release workflow (2026-12-25) |
-| `FSharp.Wasm.Cli` (the compiler as a .NET tool), `FSharp.Wasm.Templates` | 0.1.0-preview and 0.1.1-preview | a release of the compiler at the version of the platform is part of it |
-| `@fsharp-wasm/runtime` (npm: the glue, `runtime/*.js`) | 0.1.0-preview | the next one carries what was written since and `@fsharp-wasm/runtime/testing` (the server and the browser of the end-to-end tests) |
+Released on 2026-12-25 at one version, in dependency order, by the release workflows of the repositories (each waits until the ones below it are on nuget.org): **0.2.0-preview** (packed on a runner with SDK 11: it asks
+for FSharp.Core 11.0.102, see finding 4 below; do not use it on SDK 10) and **0.2.1-preview** (FSharp.Core 10.0.100).
 
-So an application of today cannot be built from what is published: the packages are a month behind the repositories, and a third of what the applications use (the GUI layer, the stores, the test framework, the
+| packages | 0.2.1-preview |
+| --- | --- |
+| `FSharp.Wasm.*` of the base library: `Core`, `Interop`, `Data`, `Ui`, `Edit`, `Frame`, `Live`, `Graph`, `Persist`, `Store`, `Store.Files`, `Sim`, `Icons`, `Actors`, `Design`, `Formula` (and the libraries the other sessions added) | released (it was 0.1.1-preview of 2026-11-28 for twelve of them) |
+| `FSharp.Math`, `FSharp.Graphics.*` (17 libraries) and `GlyphAura` | released |
+| `FSharp.Gui`, `FSharp.Gui.Charts`, `FSharp.Gui.Brand` | released (first time) |
+| `FSharpWasmRuntime`, `FSharpWasmRuntime.Store` | released (first time) |
+| `Wasmecto` | released (first time) |
+| `@fsharp-wasm/runtime` (npm) | 0.2.1-preview under the tag `next` (the workflow keeps `latest` on 0.1.0-preview for a prerelease); it carries `@fsharp-wasm/runtime/testing` |
+| `FSharp.Wasm.Cli` (the compiler as a .NET tool), `FSharp.Wasm.Templates` | **not released yet**: 0.1.0-preview and 0.1.1-preview of 2026-11 are the newest; the compiler's CI on `develop` is green (`927af00`), its release is the next step |
+
+Until 2026-12-25 an application could not be built from what was published: the packages were a month behind the repositories, and a third of what the applications use (the GUI layer, the stores, the test framework, the
 runtime's bindings) was never packed at all. The graphics packages of 0.1.0-preview do not carry what was written since (the widgets' text editing, the interaction layer's changes, charts on the data graph).
 
 ## What was found when a program was built from packages (2026-11-29)
@@ -122,12 +125,11 @@ A layer that is not checked out is taken from nuget.org as the application would
 
 ## What is left, in the order it has to happen
 
-1. **Release the platform at one version, in dependency order** (each repository's release workflow waits until the ones below it are on nuget.org): `fsharp-wasm-core`, `fsharp-glyph-aura`, `fsharp-wasm-graphics`,
-   `fsharp-wasm-gui`, `fsharp-wasm-runtime` (NuGet and npm), `fsharp-wasmecto`, and the compiler's tool and templates. Dry runs (the workflow without a version: everything but the push, nothing published) on `develop`, 2026-12-25, all green: core `a06c1a1`, graphics `13e43df`, runtime `72b8a39`,
-   GlyphAura `2065bed`, the compiler `2f1c985`. Not run in CI: the GUI layer and Wasmecto (their pack and smoke test ran locally; a workflow can be started only once it is on `main`, and the GUI repository's
-   CI is red on `develop` since the core's `Zip.fs` meets its pinned compiler, which is not this change). **Publishing is the maintainer's to start** (a version on nuget.org cannot be taken back) and needs the secrets `NUGET_API_KEY` and `NPM_TOKEN` to be visible to the new repositories
-   (gui, wasmecto, runtime).
-2. **Move the applications** with `tools/fw/to-packages.mjs` (it lists what it leaves for hand work: the build scripts, the workflow, the README), one pull request per repository, each green in CI against nuget.org.
+1. **The compiler's release at the same version** (`release.yml` of this repository: the .NET tool `FSharp.Wasm.Cli` with the command `fsharp-wasm`, the templates, the binaries): its CI on `develop` is green; what is
+   missing is the pull request to `main` and the run, which the maintainer starts. Everything below it is released (see above); the dry runs of 2026-12-25 and the real runs are in the commits that say so.
+   An application's CI cannot drop the build of the compiler from source before this tool exists (a compiler of 2026-12-24 stops at `Math.Round` in `FSharp.Graphics.Canvas` of the released packages: measured with
+   the older build of the CLI on this disk, 2026-12-25; the current `develop` compiles the same application to a valid module).
+2. **Move the applications** (the SaaS application is done in a local commit: restored from the released 0.2.1-preview packages on SDK 10 with an empty cache, 77 suites under .NET, a module of 837 777 bytes that validates, 47 + 19 checks in Chromium; it waits for the tool above for its CI) with `tools/fw/to-packages.mjs` (it lists what it leaves for hand work: the build scripts, the workflow, the README), one pull request per repository, each green in CI against nuget.org.
    The three scripts of `build/` (`compile.sh`, `env.sh`, `test.sh`) shrink to what the compiler's tool does (`dotnet tool restore`, `dotnet fsharp-wasm <project> --outDir dist`); the runner of the suites compiled to
    WebAssembly (`tests/Wasm/run.mjs` of this repository, 21 lines) has to travel with Wasmecto for the applications that have such suites (the shop, the newsletter designer, workflow).
 3. The three projects of the graphics repository that take a project of the base library by a path (`Icons`, `Charts.Live`, and the `Interop` of `Canvas`) become package references once the base library is on nuget.org at
