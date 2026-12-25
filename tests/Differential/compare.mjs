@@ -53,7 +53,6 @@ for (const [name, fn] of Object.entries(reference)) {
     try { got = f(...args); } catch (e) { trap = e.message; }
     if ("error" in c) {
       if (trap !== null) { stats.bothFail++; continue; }
-      if (c.error === "Timeout") continue;                                      // reference gave up: nothing to compare
       bad.push(`${name}(${shown}): .NET raised ${c.error}, wasm = ${got}`);
     } else if (trap !== null) {
       bad.push(`${name}(${shown}): .NET = ${show(fn.returns, c.ok)}, wasm trap: ${trap}`);

@@ -41,6 +41,18 @@ let makeCharIsControlHelper () : WFuncDecl =
         <@ fun (c: int) ->
             if c < 32 || (c >= 127 && c < 160) then 1 else 0 @>
 
+/// Runtime helper: $charIsSurrogate(c) → 1 for the UTF-16 units that are half of a pair (U+D800..U+DFFF) else 0.
+let makeCharIsSurrogateHelper () : WFuncDecl =
+    q "$charIsSurrogate" <@ fun (c: int) -> if c >= 0xD800 && c <= 0xDFFF then 1 else 0 @>
+
+/// Runtime helper: $charIsHighSurrogate(c) → 1 for the first unit of a pair (U+D800..U+DBFF) else 0.
+let makeCharIsHighSurrogateHelper () : WFuncDecl =
+    q "$charIsHighSurrogate" <@ fun (c: int) -> if c >= 0xD800 && c <= 0xDBFF then 1 else 0 @>
+
+/// Runtime helper: $charIsLowSurrogate(c) → 1 for the second unit of a pair (U+DC00..U+DFFF) else 0.
+let makeCharIsLowSurrogateHelper () : WFuncDecl =
+    q "$charIsLowSurrogate" <@ fun (c: int) -> if c >= 0xDC00 && c <= 0xDFFF then 1 else 0 @>
+
 /// Runtime helper: $charToLower(c) → lowercase: A-Z → a-z, others unchanged.
 let makeCharToLowerHelper () : WFuncDecl =
     q "$charToLower"

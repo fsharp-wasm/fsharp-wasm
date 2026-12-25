@@ -179,6 +179,7 @@ let listIteri
 /// Side-effect traversal of two lists together, up to the end of the shorter one (.NET raises for lists of different lengths).  `body` gets the index
 /// (0 where `indexed` is false: the counter is only kept when it is asked for), and the two elements.
 let listIter2
+        (ends    : WExpr -> WExpr -> WExpr)                             // what is left of the lists after the walk
         (indexed : bool)
         (sX      : ListShape)
         (sY      : ListShape)
@@ -197,6 +198,7 @@ let listIter2
             | false -> ()
             do! xp.Set(sX.Tail xp.Val)
             do! yp.Set(sY.Tail yp.Val)
+        do! ends xp.Val yp.Val
     }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -365,29 +367,6 @@ let buildListSort
         // Rebuild list from array (right-to-left → forward order)
         return! arrayToListRev gen s arr len arrGet
     }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// listChoose — filter-map (map that can filter out None values)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Filter-map over a GC linked list (like List.choose).
-/// The mapper returns an option type; only Some values are included in the result.
-let listChoose
-        (gen    : LabelGen)
-        (s      : ListShape)       // source shape
-        (rs     : ListShape)       // result shape (element type is unwrapped from option)
-        (list   : WExpr)
-        (mapper : WExpr -> WExpr)  // srcElem → option<resElem>
-        : WExpr =
-    let rev =
-        listFold gen s list rs.Nil rs.BaseTy
-            (fun acc elem ->
-                let optVar = gen.Next "opt"
-                WExpr.Let(optVar, mapper elem,
-                    wasmIf (refIsNotNull (localGet optVar (WType.Ref(-1, true))))
-                        (rs.Cons (structGet (cast (localGet optVar (WType.Ref(-1, true))) rs.BaseTy) 0 rs.ElemTy) acc)
-                        acc))
-    listRevInPlace gen rs rev
 
 // ─────────────────────────────────────────────────────────────────────────────
 // listCollect — flatMap (map to list, then flatten)

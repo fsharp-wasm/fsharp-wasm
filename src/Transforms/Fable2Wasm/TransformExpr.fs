@@ -98,34 +98,77 @@ let private readGlobal (qn: string) (ty: WType) : WExpr =
     | WType.Ref(idx, false) -> WExpr.Cast(WExpr.GlobalGet(qn, WType.Ref(idx, true)), ty)
     | _ -> WExpr.GlobalGet(qn, ty)
 
-/// A let-bound generic lambda — `let mk id kind f = f (newNode id kind)` has the result of `f` as its type parameter `'a` —
-/// is compiled once, so its closure signature needs concrete types.  They are what its applications in `body` state
-/// (`mk 1 KLabel (fun n -> …)` returns a `Node`): read off those, the lambda is built with them.  A lambda that is not
-/// generic, or whose uses state nothing, is compiled as it is.
-let private lambdaInstantiation (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (body: Fable.Expr) : Ctx =
+/// A use of the local function `name`: the type it is used at, and the use again with another binder in its place (`inside` renames what its arguments use).
+let private lambdaUse (name: string) (e: Fable.Expr) : (Fable.Type * (Ident -> (Fable.Expr -> Fable.Expr) -> Fable.Expr)) option =
+    match e with
+    | Fable.Expr.CurriedApply(Fable.Expr.IdentExpr id, args, resultType, r) when id.Name = name ->
+        let applied = List.foldBack (fun (a: Fable.Expr) acc -> Fable.Type.LambdaType(a.Type, acc)) args resultType
+        Some(applied, fun binder inside -> Fable.Expr.CurriedApply(Fable.Expr.IdentExpr binder, List.map inside args, resultType, r))
+    // a lambda of several arguments is a delegate: its uses are plain calls
+    | Fable.Expr.Call(Fable.Expr.IdentExpr id, info, resultType, r) when id.Name = name ->
+        let applied = Fable.Type.DelegateType(info.Args |> List.map (fun a -> a.Type), resultType)
+        Some(applied, fun binder inside -> Fable.Expr.Call(Fable.Expr.IdentExpr binder, { info with Args = List.map inside info.Args }, resultType, r))
+    // the lambda as a value (`within at put roots`): the type of that occurrence is the instance the use asks for
+    | Fable.Expr.IdentExpr id when id.Name = name -> Some(id.Type, fun binder _ -> Fable.Expr.IdentExpr binder)
+    | _ -> None
+
+/// What the type parameters of a let-bound generic lambda are, where it is used at the type `applied`.
+let private instanceAt (ctx: Ctx) (ident: Ident) (applied: Fable.Type) : Map<string, WType> =
+    // an instance that names a type parameter of the enclosing function is as good as a concrete one in a specialisation: it is known there
+    let known (t: Fable.Type) = genericParamNames t |> List.forall ctx.TypeSubst.ContainsKey
+    unify ident.Type applied Map.empty
+    |> Map.filter (fun name t -> not (ctx.TypeSubst.ContainsKey name) && known t)
+    |> Map.map (fun _ t -> mapTypeKnown ctx t)
+
+/// Two instances that say the same about every parameter both of them name are one.
+let private agree (a: Map<string, WType>) (b: Map<string, WType>) =
+    a |> Map.forall (fun name t -> match Map.tryFind name b with Some other -> other = t | None -> true)
+
+/// A let-bound generic lambda — `let mk id kind f = f (newNode id kind)` has the result of `f` as its type parameter `'a` — has a closure signature of concrete
+/// types only.  They are what its uses in `body` state (`mk 1 KLabel (fun n -> …)` returns a `Node`): the instances they ask for, each with a type it is used at.
+/// Empty for a lambda that is not generic, or whose uses state nothing.
+let private lambdaInstances (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (body: Fable.Expr) : (Map<string, WType> * Fable.Type) list =
     match value with
     | (Fable.Expr.Lambda _ | Fable.Expr.Delegate _) when not ident.IsMutable && hasGenericParam ident.Type ->
-        let mutable bound : Map<string, Fable.Type> = Map.empty
+        let mutable instances : (Map<string, WType> * Fable.Type) list = []
         body
         |> Fable.Transforms.AST.visitFromInsideOut (fun e ->
-            match e with
-            | Fable.Expr.CurriedApply(Fable.Expr.IdentExpr id, args, resultType, _) when id.Name = ident.Name ->
-                let applied = List.foldBack (fun (a: Fable.Expr) acc -> Fable.Type.LambdaType(a.Type, acc)) args resultType
-                bound <- unify ident.Type applied bound
-            // a lambda of several arguments is a delegate: its uses are plain calls
-            | Fable.Expr.Call(Fable.Expr.IdentExpr id, info, resultType, _) when id.Name = ident.Name ->
-                bound <- unify ident.Type (Fable.Type.DelegateType(info.Args |> List.map (fun a -> a.Type), resultType)) bound
-            // the lambda as a value (`within at put roots`): the type of that occurrence is the instance the use asks for
-            | Fable.Expr.IdentExpr id when id.Name = ident.Name -> bound <- unify ident.Type id.Type bound
-            | _ -> ()
+            match lambdaUse ident.Name e with
+            | Some(applied, _) ->
+                let found = instanceAt ctx ident applied
+                if not found.IsEmpty then
+                    match instances |> List.tryFindIndex (fun (subst, _) -> agree found subst) with
+                    | Some k ->
+                        instances <-
+                            instances |> List.mapi (fun i (subst, at) ->
+                                if i = k then (found |> Map.fold (fun m name t -> Map.add name t m) subst), at else subst, at)
+                    | None -> instances <- instances @ [ found, applied ]
+            | None -> ()
             e)
         |> ignore
-        // an instance that names a type parameter of the enclosing function is as good as a concrete one in a specialisation: it is known there
-        let known (t: Fable.Type) = genericParamNames t |> List.forall ctx.TypeSubst.ContainsKey
-        let fresh = bound |> Map.filter (fun name t -> not (ctx.TypeSubst.ContainsKey name) && known t)
-        if fresh.IsEmpty then ctx
-        else { ctx with TypeSubst = fresh |> Map.fold (fun m name t -> Map.add name (mapTypeKnown ctx t) m) ctx.TypeSubst }
-    | _ -> ctx
+        instances
+    | _ -> []
+
+/// The context a lambda of that instance is compiled in.
+let private instantiated (ctx: Ctx) (subst: Map<string, WType>) : Ctx =
+    { ctx with TypeSubst = subst |> Map.fold (fun m name t -> Map.add name t m) ctx.TypeSubst }
+
+/// `let f = <generic lambda> in body` used at several instances (`styled (fun s -> s.Level)` and `styled (fun s -> s.List)`): a closure has one signature, so
+/// each instance is a binding of its own, and every use names the one it asks for.
+let private bindingPerInstance (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (body: Fable.Expr) (instances: (Map<string, WType> * Fable.Type) list)
+    : (Ident * Fable.Expr * Ctx) list * Fable.Expr =
+    let binders =
+        instances |> List.mapi (fun i (subst, at) -> { ident with Name = ident.Name + "~" + string i; Type = at }, subst)
+    let rec rename (e: Fable.Expr) : Fable.Expr =
+        e
+        |> Fable.Transforms.AST.visitFromOutsideIn (fun e ->
+            match lambdaUse ident.Name e with
+            | Some(applied, rebuilt) ->
+                let found = instanceAt ctx ident applied
+                let binder, _ = binders |> List.tryFind (fun (_, subst) -> agree found subst) |> Option.defaultValue binders.Head
+                Some(rebuilt binder rename)
+            | None -> None)
+    [ for binder, subst in binders -> binder, value, instantiated ctx subst ], rename body
 
 /// A let-bound value of a generic type — `let items = presets` where the binder is `'a list` because the local generic function it came from
 /// (`let pairs (items: 'a list) = …`, used once and inlined) kept its declared parameter type — is as concrete as the value it is bound to.
@@ -272,7 +315,21 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
     // ── Let bindings ──
     | Let(ident, value, body) ->
         let ctx = valueInstantiation ctx ident value
-        let wValue = transformExpr (lambdaInstantiation ctx ident value body) value
+        match lambdaInstances ctx ident value body with
+        | _ :: _ :: _ as instances ->
+            let bindings, body = bindingPerInstance ctx ident value body instances
+            let rec bind (ctx: Ctx) (rest: (Ident * Fable.Expr * Ctx) list) : WExpr =
+                match rest with
+                | [] -> transformExpr ctx body
+                | (binder, value, own) :: more ->
+                    let wValue = transformExpr { ctx with TypeSubst = own.TypeSubst } value
+                    let ty = mapTypeKnown own binder.Type
+                    WExpr.Let(binder.Name, wValue, bind (ctx.WithLocal(binder.Name, ty)) more)
+            bind ctx bindings
+        | instances ->
+        let wValue =
+            let own = match instances with [ subst, _ ] -> instantiated ctx subst | _ -> ctx
+            transformExpr own value
         // A non-unit binding whose value produced nothing keeps the local's default and later fails
         // validation as "uninitialized local".  (A plain Nop is already reported by transformExpr.)
         // (A binding whose declared type is a type parameter that this instantiation binds to `unit` — `let result = run ()` in a generic
@@ -410,11 +467,10 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
                 let elemFableType = match _expr.Type with | Fable.Type.Array(t, _) -> t | _ -> Fable.Type.Any
                 let elemT = mapTypeKnown ctx elemFableType
                 let (arrTypeIdx, _) = getOrAddResizeArrayTypeFor ctx elemFableType elemT
-                let arrRefT = WType.Ref(arrTypeIdx, true)
                 let wRav = transformExpr ctx _expr
                 let wIdx = transformExpr ctx idxExpr
                 let wVal = transformExpr ctx value
-                WExpr.ArraySet(WExpr.Cast(WExpr.StructGet(wRav, 0, arrRefT), WType.Ref(arrTypeIdx, false)), wIdx, wVal)
+                atElement arrTypeIdx wRav wIdx (fun data i -> WExpr.ArraySet(data, i, wVal))
             else
                 let wArr = transformExpr ctx _expr
                 let wIdx = transformExpr ctx idxExpr
@@ -468,10 +524,9 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
         // ResizeArray.[i] → array.get on the struct's data field
         let elemFableType = match expr.Type with | Fable.Type.Array(t, _) -> t | _ -> Fable.Type.Any
         let elemWT = mapTypeKnown ctx elemFableType
-        let (arrTypeIdx, ravTypeIdx) = getOrAddResizeArrayTypeFor ctx elemFableType elemWT
-        let arrRefT = WType.Ref(arrTypeIdx, true)
-        arrayGet (WExpr.Cast(WExpr.StructGet(transformExpr ctx expr, 0, arrRefT), WType.Ref(arrTypeIdx, false)))
-                 (transformExpr ctx idxExpr) (mapTypeKnown ctx typ)
+        let (arrTypeIdx, _) = getOrAddResizeArrayTypeFor ctx elemFableType elemWT
+        let elemT = mapTypeKnown ctx typ
+        atElement arrTypeIdx (transformExpr ctx expr) (transformExpr ctx idxExpr) (fun data i -> arrayGet data i elemT)
 
     // ── Array length and indexing ──────────────────────────
     | Fable.Expr.Get(expr, GetKind.FieldGet fi, _, _)
@@ -886,10 +941,7 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
     // ── Import as value ─────────────────────────────────────────
     | Fable.Expr.Import(info, typ, _) ->
         let ty = mapTypeKnown ctx typ
-        let pLow = info.Path.ToLowerInvariant()
-        let isLocalFile = pLow.EndsWith(".fs") || pLow.EndsWith(".fsi")
-        let isFableLib = pLow.Contains("fable-library")
-        if not isLocalFile && not isFableLib && info.Selector <> "" then
+        if Q.isHostImport info then
             let callName = ctx.RegisterExternFunc(info.Path, info.Selector, [], ty) 
             WExpr.FuncRef callName
         else

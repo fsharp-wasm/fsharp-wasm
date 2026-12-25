@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile core/FSharp.Wasm.Core/Exception.fs (fsharp-wasm-core) through our WasmGC backend and run tests.
+# Compile the base library (fsharp-wasm-core) through our WasmGC backend and run its exception and Math tests.
 
 set -x 
 set -euo pipefail
@@ -53,6 +53,9 @@ const tests = [
   ['testThrowCatchArgumentException → 42',   () => e.testThrowCatchArgumentException(),  42],
   ['testDiscriminateExcType → 1',            () => e.testDiscriminateExcType(),           1],
   ['testCatchAllMessage → 1111',             () => e.testCatchAllMessage(),            1111],
+  ['testExceptionKinds → 0 (first mismatch)', () => e.testExceptionKinds(),              0],
+  ['testExceptionAfterAnother → 34',         () => e.testExceptionAfterAnother(),        34],
+  ['testInvalidArgMessage → 1',              () => e.testInvalidArgMessage(),             1],
 ];
 
 let passed = 0, failed = 0;

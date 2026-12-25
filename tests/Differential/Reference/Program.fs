@@ -83,7 +83,11 @@ let private run (m: MethodInfo) (args: obj[]) : IDictionary<string, obj> =
     let task = Task.Run(fun () -> m.Invoke(null, args))
     let argsJson = args |> Array.map encode |> box
     try
-        if not (task.Wait 2000) then dict [ "args", argsJson; "error", box "Timeout" ]
+        // A call that was given up keeps running and allocating on its thread until it takes the machine with it (2026-12-25: `[ 1 .. Int32.MaxValue ]`
+        // ended the CI runner).  So it ends the run, with its name.
+        if not (task.Wait 10000) then
+            eprintfn "%s(%s): no answer in 10 s on .NET; bound what the function does with its arguments" m.Name (args |> Array.map string |> String.concat ", ")
+            exit 1
         else dict [ "args", argsJson; "ok", encode task.Result ]
     with e ->
         let rec inner (e: exn) = match e with
@@ -122,5 +126,4 @@ let main argv =
     File.WriteAllText(out, JsonSerializer.Serialize(dict functions, JsonSerializerOptions(WriteIndented = false)))
     let calls = functions |> Array.sumBy (fun (_, f) -> (f.["cases"] :?> IDictionary<string, obj>[]).Length)
     printfn "reference: %d functions, %d calls (seed %d)" functions.Length calls seed
-    Environment.Exit 0   // a timed-out call may still be running on a pool thread
     0

@@ -113,4 +113,36 @@ let private lowerNode (e: WExpr) : WExpr option =
 let lowerExpr (e: WExpr) : WExpr = rewrite lowerNode e
 
 let lowerFunc   (f: WFuncDecl) : WFuncDecl = { f with Body = lowerExpr f.Body }
-let lowerModule (wmod: WModule) : WModule   = { wmod with Functions = List.map lowerFunc wmod.Functions }
+// ─────────────────────────────────────────────────────────────────
+// Fields of type unit
+// ─────────────────────────────────────────────────────────────────
+
+/// A record, tuple or union leaves a `unit` field out.  Where a struct still has one (the head of a `unit list`, whose tail has to stay field 1; a generic struct instantiated with unit)
+/// it is an i32 nobody reads: the type says so, a `struct.new` puts 0 there after the expression was run, and a read of it is dropped.  (The encoders would write no field at all, and
+/// every later index would be wrong.)
+let private unitFieldType (td: WTypeDeclEntry) : WTypeDeclEntry =
+    match td.Def with
+    | WTypeDef.Struct(fields, super) when fields |> List.exists (fun f -> f.Type = WType.Void) ->
+        { td with Def = WTypeDef.Struct(fields |> List.map (fun f -> if f.Type = WType.Void then { f with Type = WType.I32 } else f), super) }
+    | _ -> td
+
+let private fillUnitFields (fieldCounts: Map<int, int>) (expr: WExpr) : WExpr option =
+    match expr with
+    | WExpr.StructNew(typeIdx, args, ty) when
+        args |> List.exists (fun a -> exprWType a = WType.Void) && Map.tryFind typeIdx fieldCounts = Some args.Length ->
+        let filled =
+            args |> List.map (fun a -> if exprWType a = WType.Void then WExpr.Sequence [ a; WExpr.Const(WConst.I32 0) ] else a)
+        Some(WExpr.StructNew(typeIdx, filled, ty))
+    | WExpr.StructGet(obj, fieldIdx, WType.Void) -> Some(WExpr.Sequence [ WExpr.StructGet(obj, fieldIdx, WType.I32); WExpr.Nop ])
+    | _ -> None
+
+let lowerModule (wmod: WModule) : WModule =
+    let fieldCounts =
+        wmod.Types
+        |> List.mapi (fun i td -> match td.Def with WTypeDef.Struct(fields, _) -> Some(i, fields.Length) | _ -> None)
+        |> List.choose id
+        |> Map.ofList
+    let lower (f: WFuncDecl) =
+        let low = lowerFunc f
+        { low with Body = rewrite (fillUnitFields fieldCounts) low.Body }
+    { wmod with Types = List.map unitFieldType wmod.Types; Functions = List.map lower wmod.Functions }

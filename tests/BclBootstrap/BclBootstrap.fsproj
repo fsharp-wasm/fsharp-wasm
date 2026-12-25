@@ -8,13 +8,15 @@
     <NoWarn>$(NoWarn);NU1900;NETSDK1188</NoWarn>
   </PropertyGroup>
 
+  <!-- the base library as a program takes it, every group: Exception hierarchy, Math, collections -->
+  <PropertyGroup>
+    <FSharpWasmCoreOnly>Interop;Bcl;Option;Result;Collections;Lists;Math</FSharpWasmCoreOnly>
+  </PropertyGroup>
+  <Import Project="$(FSharpWasmCoreDir)/FSharp.Wasm.Core.props" />
+
   <ItemGroup>
-    <!-- Fable.Core stubs (Import attribute, nativeOnly) -->
-    <Compile Include="$(FSharpWasmCoreDir)/Interop.fs" />
-    <!-- BCL bootstrap: Exception hierarchy + Math -->
-    <Compile Include="$(FSharpWasmCoreDir)/Exception.fs" />
-    <Compile Include="$(FSharpWasmCoreDir)/Math.fs" />
-    <!-- Test driver -->
+    <!-- Test drivers -->
+    <Compile Include="ExceptionKindsTests.fs" />
     <Compile Include="BclBootstrapTests.fs" />
   </ItemGroup>
 

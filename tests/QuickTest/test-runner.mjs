@@ -374,6 +374,8 @@ check("arrayLastHead: Array.last and Array.head of int, float32 and string array
 check("failwithfMessage: failwithf formats the message of the exception", 12, exp.testFailwithfMessage());
 check("failwithfUnit: failwithf in a unit function, with a hole and without", 1205, exp.testFailwithfUnit());
 check("arrayCountBy: Array.countBy counts by key in order of first appearance", 2214032, exp.testArrayCountBy());
+check("listCountBy: List.countBy counts by key in order of first appearance", 214032, exp.testListCountBy());
+check("listSeqExactlyOne: List/Seq.exactlyOne and tryExactlyOne", 1428216476, exp.testListSeqExactlyOne());
 check("unitClosureByPartialApplication: send c = fun () -> …, partially applied, used as a callback", 210, exp.testUnitClosureByPartialApplication());
 check("arrayReduceBackReplicate: Array.reduceBack folds from the right, Array.replicate, Array.sortInPlaceWith", -662924878, exp.testArrayReduceBackReplicate());
 check("arrayTryHeadExactlyOne: Array.tryHead, exactlyOne, tryExactlyOne", -746938089, exp.testArrayTryHeadExactlyOne());
@@ -929,6 +931,13 @@ check("property of an interface value", 73, exp.testInterfaceProperty());
 check("string option equality", 1101, exp.testStringOptionEquality());
 check("let-bound generic lambda", 1030, exp.testLocalGenericLambda());
 check("StringBuilder.Append(char / int) and ToString", 4 * 100 + 55, exp.testStringBuilderCharAndInt());
+check("a generic local lambda at several instances", 73261, exp.testLocalGenericAtSeveralInstances());
+check("Encoding.UTF8 round trip and a range", 1114, exp.testUtf8RoundTrip());
+check("Encoding.UTF8 of what is not text", 6, exp.testUtf8Invalid());
+check("Encoding.Unicode and an encoding kept in a value", 8111, exp.testUtf16AndKeptEncoding());
+check("Stack and Queue of elements without equality", 21041, exp.testCollectionsWithoutEquality());
+check("char overloads of the string methods", 31112231, exp.testStringCharOverloads());
+check("StringBuilder indexer", 298205000, exp.testStringBuilderCharAt());
 check("out argument of a reference type", 35, exp.testOutArgReference());
 check("module-level value is evaluated once and shared", 340, exp.testModuleValueIsShared());
 check("Stack(seq), TryPop and TryPeek", 320, exp.testStackTryPopAndSeqCtor());
@@ -1276,6 +1285,14 @@ check("a local bound to a value with an unresolved type argument: an option", 10
 check("a local generic function used at two types: int and string, three uses", 111, exp.testGenericLocalTwoTypes());
 check("the same with its arguments given together", 11, exp.testGenericLocalTwoTypesUncurried());
 check("a local generic function used at two types in a copy of a record", 11, exp.testGenericLocalInRecordCopy());
+check("a unit list: its cells keep the tail as field 1 (map, rev, append, cons, equality)", 36331, exp.testUnitList(3));
+check("equality of a tuple and an option that hold a unit", 11, exp.testUnitFieldEquality());
+check("the functions of the String module (and Set.filter beside them)", 2047, exp.testStringModule());
+check("Math.Round: digits that are not constant, the MidpointRounding modes, float32, the ranges", 2047, exp.testRounding());
+
+check("choose of a partial application: an int option and a string option", 37087, exp.testChooseOfFunctionValue());
+
+check("a list of unit, built, walked, reversed, appended, mapped and compared", 603366, exp.testUnitListWalked());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

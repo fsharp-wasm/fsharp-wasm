@@ -23,6 +23,8 @@ type ListShape = {
     Nil       : WExpr
     /// Cast a nullable base ref to the non-nullable cons ref.
     CastNN    : WExpr -> WExpr
+    /// The cons cell of a list that has to have one (`List.head`, `List.max`, …): the empty list raises ArgumentException.
+    NonEmpty  : WExpr -> WExpr
     /// Extract the head element from a nullable base-ref cursor.
     /// Casts internally — caller need not cast before calling.
     Head      : WExpr -> WExpr
@@ -48,6 +50,7 @@ let mkListShape (elemT: WType) (consIdx: int) : ListShape =
         NonNullTy = nonNullTy
         Nil       = nil
         CastNN    = castNN
+        NonEmpty  = fun list -> whenNonNull Net.Argument list nonNullTy castNN
         Head      = fun n -> WExpr.StructGet(castNN n, 0, elemT)
         Tail      = fun n -> WExpr.StructGet(castNN n, 1, baseTy)
         Cons      = fun elem tail -> WExpr.StructNew(consIdx, [elem; tail], baseTy)

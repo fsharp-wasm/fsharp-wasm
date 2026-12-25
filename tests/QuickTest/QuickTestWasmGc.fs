@@ -1160,6 +1160,15 @@ let testArrayCountBy () : int =
     let (_, nx) = names.[0]
     parity.Length * 100000 + k0 * 10000 + n0 * 1000 + k1 * 100 + n1 * 10 + nx + words.Length * 1000000 + none.Length
 
+/// Test: List.countBy counts by key, in the order the keys first appear (the same as Array.countBy)
+let testListCountBy () : int =
+    let parity = [ 1; 2; 3; 4; 5; 6; 7 ] |> List.countBy (fun x -> x % 2)      // [ (1, 4); (0, 3) ]
+    let words = [ "a"; "bb"; "a" ] |> List.countBy id                          // [ ("a", 2); ("bb", 1) ]
+    let none = ([] : int list) |> List.countBy id
+    match parity, words with
+    | [ (k0, n0); (k1, n1) ], (_, na) :: _ -> words.Length * 100000 + k0 * 10000 + n0 * 1000 + k1 * 100 + n1 * 10 + na + none.Length
+    | _ -> -1
+
 /// Test: a function that returns a `unit -> unit` closure, partially applied and handed on as a callback (`let send c = fun () -> …`; the closure's
 /// unit parameter has no slot, and its body once still named it: an unknown local `a0`)
 let testUnitClosureByPartialApplication () : int =
@@ -1202,6 +1211,20 @@ let testArrayTryHeadExactlyOne () : int =
     let t2 = Array.tryExactlyOne [| 7; 8 |] |> Option.defaultValue -1
     let ts = Array.tryExactlyOne [| "abc" |] |> Option.map String.length |> Option.defaultValue -1
     mixInts [ h1; h0; hs; e1; e2; e0; t1; t2; ts ]
+
+/// Test: List.exactlyOne / tryExactlyOne for 0, 1 and 2 elements, and Seq's over a list, a filtered seq, an array and a string
+let testListSeqExactlyOne () : int =
+    let l1 = List.exactlyOne [ 4 ]
+    let l2 = raises (fun () -> List.exactlyOne [ 1; 2 ])
+    let l0 = raises (fun () -> List.exactlyOne ([] : int list))
+    let t1 = List.tryExactlyOne [ "abc" ] |> Option.map String.length |> Option.defaultValue -1
+    let t2 = List.tryExactlyOne [ 1; 2 ] |> Option.defaultValue -1
+    let t0 = List.tryExactlyOne ([] : int list) |> Option.defaultValue -1
+    let s1 = [ 1; 2; 3 ] |> Seq.filter (fun x -> x = 2) |> Seq.exactlyOne
+    let s2 = Seq.exactlyOne [| 7 |]
+    let s3 = Seq.tryExactlyOne "x" |> Option.map int |> Option.defaultValue -1
+    let s4 = Seq.tryExactlyOne [| 1; 2 |] |> Option.defaultValue -1
+    mixInts [ l1; l2; l0; t1; t2; t0; s1; s2; s3; s4 ]
 
 /// Test: Array.takeWhile, skipWhile, splitAt (also at both ends and past the end)
 let testArrayTakeWhileSplitAt () : int =
@@ -3982,6 +4005,53 @@ let testStringBuilderCharAndInt () : int =
     let s = sb.ToString()
     s.Length * 100 + int s.[2]
 
+// ── a let-bound generic lambda used at several instances is a closure for each ──
+
+type AskStyle = { Level: int option; Marker: (string * int) option; Mono: bool }
+
+let private askFirst (styles: AskStyle list) (ask: AskStyle -> 'a option) : 'a option = List.tryPick ask styles
+
+/// `ask` is generic in what the question answers, and asked three different things: an int, a tuple and a bool: 200 + 60 + 1.
+/// `pair` takes two arguments (a delegate) and is used at strings and at ints, once inside another lambda: 3 * 1000 + 70000
+let testLocalGenericAtSeveralInstances () : int =
+    let styles = [ { Level = None; Marker = None; Mono = false }; { Level = Some 2; Marker = Some("ab", 3); Mono = true } ]
+    let ask question = askFirst styles question
+    let level = match ask (fun s -> s.Level) with Some n -> n | None -> 0
+    let marker = match ask (fun s -> s.Marker) with Some(name, n) -> name.Length * n | None -> 0
+    let mono = if ask (fun s -> if s.Mono then Some true else None) = Some true then 1 else 0
+    let pair a b = [ a; b ]
+    let text = (pair "x" "yz").Head.Length + (pair "x" "yz").Length
+    let numbers = [ 1 ] |> List.sumBy (fun k -> List.sum (pair (k * 3) 4))
+    level * 100 + marker * 10 + mono + text * 1000 + numbers * 10000
+
+/// `Encoding.UTF8` there and back, one to four bytes a character: 14 bytes, the text again, and a range of them ("ä")
+let testUtf8RoundTrip () : int =
+    let text = "aä€😀 end"
+    let bytes = System.Text.Encoding.UTF8.GetBytes text
+    (if System.Text.Encoding.UTF8.GetString bytes = text then 1000 else 0)
+    + (if System.Text.Encoding.UTF8.GetString(bytes, 1, 2) = "ä" then 100 else 0)
+    + bytes.Length
+
+/// what is not text is U+FFFD, once for each longest prefix that cannot be completed (truncated, overlong, a surrogate, a stray byte, a lone surrogate written)
+let testUtf8Invalid () : int =
+    let decodes (bytes: byte[]) (expected: string) = if System.Text.Encoding.UTF8.GetString bytes = expected then 1 else 0
+    decodes [| 0xE2uy; 0x82uy |] "\uFFFD"
+    + decodes [| 0xC0uy; 0xAFuy |] "\uFFFD\uFFFD"
+    + decodes [| 0xEDuy; 0xA0uy; 0x80uy |] "\uFFFD\uFFFD\uFFFD"
+    + decodes [| 0x61uy; 0x80uy; 0xF0uy; 0x9Fuy; 0x61uy |] "a\uFFFD\uFFFDa"
+    + (let written = System.Text.Encoding.UTF8.GetBytes(System.String [| '\uD800'; 'x' |])
+       if written.Length = 4 && written.[0] = 0xEFuy && written.[3] = 0x78uy then 1 else 0)
+    + decodes [||] ""
+
+/// `Encoding.Unicode` (UTF-16, little-endian), also when the encoding is kept in a value; an odd byte at the end is U+FFFD
+let testUtf16AndKeptEncoding () : int =
+    let wide = System.Text.Encoding.Unicode.GetBytes "a€😀"
+    let kept = System.Text.Encoding.UTF8
+    (if System.Text.Encoding.Unicode.GetString wide = "a€😀" then 100 else 0)
+    + (if System.Text.Encoding.Unicode.GetString [| 0x61uy; 0uy; 0x62uy |] = "a\uFFFD" then 10 else 0)
+    + (if kept.GetString(kept.GetBytes "kept ß") = "kept ß" then 1 else 0)
+    + wide.Length * 1000
+
 /// `TryGetValue` of a reference type: the `out` cell starts null (a miss leaves it so) and holds the value after a hit
 let testOutArgReference () : int =
     let d = System.Collections.Generic.Dictionary<int, int[]>()
@@ -6107,3 +6177,144 @@ let testGenericLocalInRecordCopy () : int =
     queue.Value <- []
     for a in waiting do a ()
     seen.Value
+
+// ── Collections take any element, as the BCL's do ─────────────────────────────
+
+/// A function makes the record one without equality.
+type private Frame = { Run: int -> int; Depth: int }
+type private Spot = { Row: int; Column: int }
+
+/// Stack, Queue and Dictionary ask no equality of their elements: 40 + 1 + 1000; and `Contains` is still structural: + 20000
+let testCollectionsWithoutEquality () : int =
+    let saved = System.Collections.Generic.Stack<Frame>()
+    saved.Push { Run = (fun x -> x + 1); Depth = 1 }
+    saved.Push { Run = (fun x -> x * 10); Depth = 2 }
+    let top = saved.Pop()
+    let waiting = System.Collections.Generic.Queue<Frame>()
+    waiting.Enqueue top
+    let spots = System.Collections.Generic.Stack<Spot>()
+    spots.Push { Row = 1; Column = 2 }
+    let found = if spots.Contains { Row = 1; Column = 2 } && not (spots.Contains { Row = 2; Column = 1 }) then 20000 else 0
+    top.Run 4 + waiting.Dequeue().Depth / 2 + saved.Peek().Depth * 1000 + found
+
+/// `sb.[i]` reads and writes a character: "bcd" read back as 98 + 99 + 100, and the first one replaced by 'x' (120)
+let testStringBuilderCharAt () : int =
+    let text = System.Text.StringBuilder()
+    text.Append("bcd") |> ignore
+    let mutable sum = 0
+    for i in 0 .. text.Length - 1 do sum <- sum + int text.[i]
+    text.[0] <- 'x'
+    let past = try int text.[3] with _ -> 5000
+    sum * 1000000 + int (text.ToString().[0]) * 10000 + past
+
+// ── The `char` overloads of the string methods ────────────────────────────────
+
+/// Replace, Contains, StartsWith, EndsWith, IndexOf, LastIndexOf, Split and Trim by a character: "a\nb" is 3 long, the rest one digit each
+let testStringCharOverloads () : int =
+    let text = "a\rb".Replace('\r', '\n')
+    let digit (place: int) (holds: bool) = if holds then place else 0
+    text.Length * 10000000
+    + digit 1000000 (text.[1] = '\n')
+    + digit 100000 (text.Contains 'b' && not (text.Contains 'z'))
+    + digit 10000 (text.StartsWith 'a' && text.EndsWith 'b')
+    + text.IndexOf('b') * 1000 + "abab".LastIndexOf('a') * 100
+    + "x,y,z".Split(',').Length * 10
+    + "--v--".Trim('-').Length
+
+// ── `choose` with a function value ────────────────────────────────────────────
+
+/// List.choose and Seq.choose of a partial application, which is no lambda literal: an `int option` (a struct around the number) and a
+/// `string option` (the string itself): (7 + 30) * 1000 + (2 + 3) * 10 + (7 + 30)
+let private wheneverPositive (factor: int) (n: int) : int option = if n > 0 then Some(n * factor) else None
+let private nonEmpty (suffix: string) (s: string) : string option = if s = "" then None else Some(s + suffix)
+
+let testChooseOfFunctionValue () : int =
+    let numbers = [ 7; -1; 30 ]
+    let words = [ "a"; ""; "bc" ]
+    (numbers |> List.choose (wheneverPositive 1) |> List.sum) * 1000
+    + (words |> List.choose (nonEmpty "!") |> List.sumBy (fun s -> s.Length)) * 10
+    + (numbers |> Seq.choose (wheneverPositive 1) |> Seq.sum)
+
+// ── A list of `unit` ──────────────────────────────────────────────────────────
+
+/// A `unit list` has cells with nothing in them: built directly and by a generic function, walked, reversed, appended, mapped and compared
+let private eachThen (work: int -> ('b -> unit) -> unit) (items: int list) (finished: 'b list -> unit) =
+    let rec go (done': 'b list) (rest: int list) =
+        match rest with
+        | [] -> finished (List.rev done')
+        | x :: others -> work x (fun y -> go (y :: done') others)
+    go [] items
+
+let testUnitListWalked () : int =
+    let mutable n = 0
+    eachThen (fun x next -> n <- n + x; next ()) [ 1; 2; 3 ] (fun (all: unit list) -> n <- n * 100 + all.Length)
+    let units = [ (); (); () ]
+    let mutable seen = 0
+    for () in List.rev units do seen <- seen + 1
+    let same = if units = [ (); (); () ] && units <> [ () ] then 0 else 1000000
+    n * 1000 + seen * 100 + (List.append units units).Length * 10 + (units |> List.map (fun () -> 2) |> List.sum) + same
+
+// A struct field of type unit that cannot be left out (the head of a `unit list`, whose tail stays field 1; the value of a generic struct at unit): the WAT had a field of no
+// type, the parser wrote no field, and every later index was wrong, so the module did not validate
+let private unitOfPositive (n: int) : Result<unit, string> = if n > 0 then Ok () else Error "not positive"
+
+let testUnitList (n: int) : int =
+    // the Differential suite calls this with every `int` up to Int32.MaxValue: the lists must stay small
+    let n = min n 64
+    let rec collect acc rest =
+        match rest with
+        | [] -> Ok(List.rev acc)
+        | x :: more ->
+            match unitOfPositive x with
+            | Ok u -> collect (u :: acc) more
+            | Error e -> Error e
+    let xs = [ 1 .. n ] |> List.map ignore
+    let heads = match () :: xs with () :: rest -> rest.Length | [] -> -1
+    let collected = match collect [] [ 1 .. n ] with Ok us -> us.Length | Error _ -> -1
+    List.length (List.rev xs) * 10000 + List.length (List.append xs xs) * 1000 + heads * 100 + collected * 10 + (if n = 3 && xs = [ (); (); () ] then 1 else 0)
+
+let testUnitFieldEquality () : int =
+    let pair = ((), 1)
+    (if pair = ((), 1) then 10 else 0) + (if Some () = Some () then 1 else 0)
+
+// The functions of F#'s `String` module that have no replacement of their own were resolved by their name alone: `String.filter` became `Set.filter` of the core
+// library (an invalid module).  Each of them on a string, one bit each; `Set.filter` beside them stays what it is.
+let testStringModule () : int =
+    let s = "Lusaka 25"
+    let seen = System.Text.StringBuilder()
+    String.iter (fun c -> seen.Append c |> ignore) "ab"
+    String.iteri (fun i c -> seen.Append(i).Append(c) |> ignore) "cd"
+    let checks =
+        [ String.filter System.Char.IsDigit s = "25"
+          String.filter (fun _ -> false) s = ""
+          String.exists (fun c -> c = 'k') s && not (String.exists (fun c -> c = 'z') s)
+          String.forall System.Char.IsLetter "Lusaka" && not (String.forall System.Char.IsLetter s) && String.forall (fun _ -> false) ""
+          String.map System.Char.ToUpperInvariant "ab" = "AB"
+          String.mapi (fun i c -> if i = 0 then 'X' else c) "ab" = "Xb"
+          String.collect (fun c -> string c + string c) "ab" = "aabb"
+          String.init 3 (fun i -> string i) = "012" && String.init 0 (fun _ -> "x") = ""
+          seen.ToString() = "ab0c1d"
+          (set [ 'a'; 'b' ] |> Set.filter (fun c -> c = 'b') |> Set.count) = 1
+          String.length s = 9 && String.replicate 2 "ab" = "abab" && String.concat "-" [ "a"; "b" ] = "a-b" ]
+    checks |> List.mapi (fun i ok -> if ok then 1 <<< i else 0) |> List.sum
+
+// `Math.Round` with digits that are not a constant kept none of them, every `MidpointRounding` mode but the default was ignored or taken as the digits, and
+// digits together with a mode threw.  The expected values are .NET's.  One bit each.
+let testRounding () : int =
+    let digits = [| 0; 1; 2; 3 |]
+    let near (a: float) (b: float) = a = b
+    let outOfRange (round: unit -> float) =
+        try round () |> ignore; false with _ -> true   // the class needs the base library, which this program does not have
+    let checks =
+        [ near (System.Math.Round(1234.5678, digits.[2])) 1234.57 && near (System.Math.Round(0.6000000000000001, digits.[3])) 0.6
+          near (System.Math.Round(2.5, digits.[0])) 2.0 && near (System.Math.Round(-2.5, digits.[1])) -2.5
+          near (System.Math.Round(2.5, System.MidpointRounding.AwayFromZero)) 3.0 && near (System.Math.Round(-2.5, System.MidpointRounding.AwayFromZero)) -3.0
+          near (System.Math.Round(2.5, System.MidpointRounding.ToEven)) 2.0
+          near (System.Math.Round(1.25, 1, System.MidpointRounding.AwayFromZero)) 1.3 && near (System.Math.Round(-1.25, digits.[1], System.MidpointRounding.AwayFromZero)) -1.3
+          near (System.Math.Round(1.25, 1, System.MidpointRounding.ToEven)) 1.2
+          near (System.Math.Round(2.7, System.MidpointRounding.ToZero)) 2.0 && near (System.Math.Round(-2.7, System.MidpointRounding.ToZero)) -2.0
+          near (System.Math.Round(2.2, System.MidpointRounding.ToPositiveInfinity)) 3.0 && near (System.Math.Round(-2.2, System.MidpointRounding.ToNegativeInfinity)) -3.0
+          near (float (System.MathF.Round(2.5f, System.MidpointRounding.AwayFromZero))) 3.0 && near (float (System.MathF.Round(1234.5678f, digits.[1]))) (float 1234.6f)
+          near (System.Math.Round(1e17, digits.[2])) 1e17 && System.Double.IsNaN(System.Math.Round(nan, digits.[2]))
+          outOfRange (fun () -> System.Math.Round(1.0, digits.[3] * 6)) && outOfRange (fun () -> System.Math.Round(1.0, digits.[0] - 1)) ]
+    checks |> List.mapi (fun i ok -> if ok then 1 <<< i else 0) |> List.sum

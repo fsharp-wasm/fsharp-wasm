@@ -34,7 +34,7 @@ let dispatchMathCall (name: string) (wArgs: WExpr list) (ty: WType) (unsigned: b
             let! tmp = arg
             return wasmIf (ltS tmp (i32Const 0))
                        (wasmIf (WExpr.Compare(WCompareOp.Eq, tmp, i32Const System.Int32.MinValue))
-                               (WExpr.Throw WExpr.Nop) (sub (i32Const 0) tmp))
+                               (raiseNet Net.Overflow) (sub (i32Const 0) tmp))
                        tmp
         }
     | "abs", [arg], WType.I64 ->
@@ -66,8 +66,6 @@ let dispatchMathCall (name: string) (wArgs: WExpr list) (ty: WType) (unsigned: b
             WExpr.If(WExpr.Compare(WCompareOp.LtS, WExpr.Unary(WUnaryOp.Abs, x, WType.F64), WExpr.Const(WConst.F64 1e16)),
                      WExpr.Binary(WBinaryOp.DivS, WExpr.Unary(WUnaryOp.Nearest, WExpr.Binary(WBinaryOp.Mul, x, p10, WType.F64), WType.F64), p10, WType.F64),
                      x, WType.F64))
-    | ("round" | "nearest"), [arg; _], WType.F64 -> WExpr.Unary(WUnaryOp.Nearest, arg, WType.F64)
-    | ("round" | "nearest"), [arg; _], WType.F32 -> WExpr.Unary(WUnaryOp.Nearest, arg, WType.F32)
     // min
     | "min", [a; b], WType.F64 -> WExpr.Binary(WBinaryOp.Min, a, b, WType.F64)
     | "min", [a; b], WType.F32 -> WExpr.Binary(WBinaryOp.Min, a, b, WType.F32)
@@ -91,7 +89,7 @@ let dispatchMathCall (name: string) (wArgs: WExpr list) (ty: WType) (unsigned: b
         wasm {
             let! tlo = lo
             let! thi = hi
-            return wasmIf (WExpr.Compare(WCompareOp.GtS, tlo, thi)) (WExpr.Throw WExpr.Nop)
+            return wasmIf (WExpr.Compare(WCompareOp.GtS, tlo, thi)) (raiseNet Net.Argument)
                        (WExpr.Binary(WBinaryOp.Min, WExpr.Binary(WBinaryOp.Max, v, tlo, ty), thi, ty))
         }
     | "clamp", [v; lo; hi], (WType.I32 | WType.I64) ->
@@ -101,7 +99,7 @@ let dispatchMathCall (name: string) (wArgs: WExpr list) (ty: WType) (unsigned: b
             let! tv = v
             let! tlo = lo
             let! thi = hi
-            return wasmIf (gt tlo thi) (WExpr.Throw WExpr.Nop)
+            return wasmIf (gt tlo thi) (raiseNet Net.Argument)
                        (wasmIf (lt tv tlo) tlo (wasmIf (gt tv thi) thi tv))
         }
     // sign of a float: -1 / 0 / 1; NaN raises (ArithmeticException on .NET)
@@ -110,7 +108,7 @@ let dispatchMathCall (name: string) (wArgs: WExpr list) (ty: WType) (unsigned: b
             let! tmp = arg
             let zero = if exprWType arg = WType.F32 then WExpr.Const(WConst.F32 0.0f) else WExpr.Const(WConst.F64 0.0)
             return wasmIf (WExpr.Compare(WCompareOp.Ne, tmp, tmp))
-                       (WExpr.Throw WExpr.Nop)
+                       (raiseNet Net.Exception)
                        (wasmIf (WExpr.Compare(WCompareOp.GtS, tmp, zero)) (i32Const 1)
                                (wasmIf (WExpr.Compare(WCompareOp.LtS, tmp, zero)) (i32Const (-1)) (i32Const 0)))
         }
@@ -137,8 +135,7 @@ let dispatchMathCall (name: string) (wArgs: WExpr list) (ty: WType) (unsigned: b
                 | _ -> WExpr.Compare(WCompareOp.Eq, WExpr.Unary(WUnaryOp.Abs, x, t), infinity System.Double.PositiveInfinity)
         }
     // Transcendentals: software implementations in FSharp.Wasm.Core/Math/MathHelpers.fs (repository fsharp-wasm-core).
-    // Emitted as plain calls; if MathHelpers.fs is not part of the compiled project the module
-    // fails WAT/WASM validation (unknown function) instead of silently computing wrong values.
+    // Emitted as plain calls; a program that does not compile MathHelpers.fs is refused (WGC012) instead of silently computing wrong values.
     | ("exp" | "asin" | "acos" | "atan" | "atan2" | "sinh" | "cosh" | "tanh"), _, (WType.F64 | WType.F32) ->
         let call args = WExpr.Call("MathHelpers_" + name, args, WType.F64)
         // MathF: the double helper on the promoted arguments, its result demoted (as sin, cos and log do in TransformDispatch)

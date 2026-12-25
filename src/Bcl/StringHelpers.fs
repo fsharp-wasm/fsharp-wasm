@@ -221,6 +221,31 @@ let makeStrTrimEndHelper () : WFuncDecl =
             wsCopy res 0 src 0 e
             res @>
 
+/// Runtime helper: $strTrimSet(s, set, atStart, atEnd) → strip the characters of `set` from the ends asked for (`s.Trim('a', 'b')`);
+/// an empty set means white space, as .NET has it.
+let makeStrTrimSetHelper () : WFuncDecl =
+    q "$strTrimSet"
+        <@ fun (src: WasmStr) (set: WasmStr) (atStart: int) (atEnd: int) ->
+            let len = wsLen src
+            let n = wsLen set
+            let mutable s = 0
+            let mutable e = len
+            let mutable go = atStart
+            while go = 1 && s < e do
+                let c = wsGet src s
+                let mutable i = 0
+                while i < n && wsGet set i <> c do i <- i + 1
+                if i < n || (n = 0 && c <= 32) then s <- s + 1 else go <- 0
+            go <- atEnd
+            while go = 1 && e > s do
+                let c = wsGet src (e - 1)
+                let mutable i = 0
+                while i < n && wsGet set i <> c do i <- i + 1
+                if i < n || (n = 0 && c <= 32) then e <- e - 1 else go <- 0
+            let res = wsCreate (e - s)
+            wsCopy res 0 src s (e - s)
+            res @>
+
 /// Runtime helper: $strTrimChar(s, c) → strip leading and trailing occurrences of the character c (`s.Trim('x')`).
 let makeStrTrimCharHelper () : WFuncDecl =
     q "$strTrimChar"
@@ -415,7 +440,7 @@ let makeStrRepeatHelper () : WFuncDecl =
     let emptyStr = WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)
     makeFunc "$strRepeat" [("$sr_s", strRef); ("$sr_n", WType.I32)] strRef (
         wasmIf (ltS nGet (i32Const 0))
-            (WExpr.Throw WExpr.Nop)
+            (raiseNet Net.Argument)
             (WExpr.LetMut("$sr_res", emptyStr,
              WExpr.LetMut("$sr_i", i32Const 0,
                 sequence [

@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- an assembly that is not named after its project file: the compiler must still find the project behind the reference -->
+    <AssemblyName>QuickTest.Second</AssemblyName>
     <LangVersion>preview</LangVersion>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>

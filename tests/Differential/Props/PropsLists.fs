@@ -176,3 +176,26 @@ let prop_f_impureStage (a: int) (n: int) : int =
     let log = ref 0
     let r = [ 1 .. abs (n % 10) ] |> List.map (fun v -> log.Value <- log.Value * 31 + v; v + a) |> List.map (fun v -> log.Value <- log.Value * 17 + v; v) |> List.sum
     r + log.Value                                   // not fused: the stage runs completely before the next one (strict lists)
+
+// ── Seq.pick / Seq.tryPick over every kind of sequence (a ResizeArray is one) ──────────────────
+let private grown (a: int) (b: int) : ResizeArray<int> =
+    let r = ResizeArray<int>()
+    for i in 0 .. abs (a % 7) do r.Add(abs ((b + i * 13) % 31))
+    r
+let private over (limit: int) (x: int) : int option = if x > limit then Some(x * 2) else None
+let prop_l_seqTryPickResize (a: int) (b: int) : int = defaultArg (Seq.tryPick (over 15) (grown a b)) -1
+let prop_l_seqPickResize (a: int) (b: int) : int =
+    let r = grown a b
+    r.Add 100
+    Seq.pick (over 20) r
+let prop_l_seqTryPickList (a: int) (b: int) : int = defaultArg (Seq.tryPick (over 15) (List.ofSeq (grown a b))) -1
+let prop_l_seqTryPickArray (a: int) (b: int) : int = defaultArg (Seq.tryPick (over 15) ((grown a b).ToArray())) -1
+let prop_l_seqPickSeq (a: int) (b: int) : int = Seq.pick (over 5) (seq { yield! grown a b; yield 99 })
+let prop_l_seqTryFindResize (a: int) (b: int) : int = defaultArg (Seq.tryFind (fun x -> x > 15) (grown a b)) -1
+let prop_l_seqFindResize (a: int) (b: int) : int =
+    let r = grown a b
+    r.Add 100
+    Seq.find (fun x -> x > 20) r
+let prop_l_listPick (a: int) (b: int) : int =
+    let l = List.ofSeq (grown a b) @ [ 100 ]
+    List.pick (over 20) l
