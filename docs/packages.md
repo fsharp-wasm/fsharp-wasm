@@ -116,8 +116,9 @@ A layer that is not checked out is taken from nuget.org as the application would
 ## What is left, in the order it has to happen
 
 1. **Release the platform at one version, in dependency order** (each repository's release workflow waits until the ones below it are on nuget.org): `fsharp-wasm-core`, `fsharp-glyph-aura`, `fsharp-wasm-graphics`,
-   `fsharp-wasm-gui`, `fsharp-wasm-runtime` (NuGet and npm), `fsharp-wasmecto`, and the compiler's tool and templates. Every one of them has a dry run (the workflow without a version: everything but the push); the dry
-   runs of 2026-12-25 are in the commit that says so. **Publishing is the maintainer's to start** (a version on nuget.org cannot be taken back) and needs the secrets `NUGET_API_KEY` and `NPM_TOKEN` to be visible to the new repositories
+   `fsharp-wasm-gui`, `fsharp-wasm-runtime` (NuGet and npm), `fsharp-wasmecto`, and the compiler's tool and templates. Dry runs (the workflow without a version: everything but the push, nothing published) on `develop`, 2026-12-25, all green: core `a06c1a1`, graphics `13e43df`, runtime `72b8a39`,
+   GlyphAura `2065bed`, the compiler `2f1c985`. Not run in CI: the GUI layer and Wasmecto (their pack and smoke test ran locally; a workflow can be started only once it is on `main`, and the GUI repository's
+   CI is red on `develop` since the core's `Zip.fs` meets its pinned compiler, which is not this change). **Publishing is the maintainer's to start** (a version on nuget.org cannot be taken back) and needs the secrets `NUGET_API_KEY` and `NPM_TOKEN` to be visible to the new repositories
    (gui, wasmecto, runtime).
 2. **Move the applications** with `tools/fw/to-packages.mjs` (it lists what it leaves for hand work: the build scripts, the workflow, the README), one pull request per repository, each green in CI against nuget.org.
    The three scripts of `build/` (`compile.sh`, `env.sh`, `test.sh`) shrink to what the compiler's tool does (`dotnet tool restore`, `dotnet fsharp-wasm <project> --outDir dist`); the runner of the suites compiled to
