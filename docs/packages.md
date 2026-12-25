@@ -99,6 +99,13 @@ What this found and fixed:
 3. **Three layers were not packages at all** (the GUI layer, the runtime's bindings, Wasmecto), and the runtime kept its own copy of `Interop.fs` beside the library of the interop attributes that every other layer references;
    the copy is removed and both ways (a checkout of the core, the package) compile the counter demo to the same 34 364 bytes.
 
+4. **The packages of 0.2.0-preview asked for FSharp.Core 11.0.102.** They were packed by the release workflows on a runner whose default SDK is 11, so every nuspec says `FSharp.Core (>= 11.0.102)`. The SaaS
+   application restored from the real nuget.org on SDK 10.0.303 (FSharp.Core 10.1.303) built with a downgrade warning (NU1605) and stopped at run time with a `FileNotFoundException` for FSharp.Core 11.0.0.0
+   (2026-12-25, an hour after the release). The pack scripts give `-p:FSharpCoreImplicitPackageVersion=10.0.100` now, as a property of the pack (it reaches every project of the pack, the layers below
+   included); as a line in `Directory.Build.props` it made the CI of graphics and gui red, because a repository built with FSharp.Core 10.0.100 next to submodules built with 11 has two versions in one
+   process. Measured: the six layers packed so (47 packages) carry FSharp.Core 10.0.100, and the SaaS application restored from that feed on SDK 10.0.303 with an empty cache passes its 77 suites. The
+   0.2.0-preview packages stay on nuget.org (a version cannot be taken back; unlisting them is the maintainer's) and are replaced by 0.2.1-preview.
+
 An application states a package and no version; the one version of the platform is a property (`FwVersion`) in the application's `Directory.Build.targets`, which `to-packages.mjs` writes with a `nuget.config` that reads
 nuget.org and nothing else.
 
