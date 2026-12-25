@@ -298,7 +298,7 @@ let tryListCollectInline
             | None -> None
         | _ -> None
     // TODO: obsolete or still useful? 
-    | "partition", [(Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)); listArg] ->
+    | "partition", [UnaryLambda(farg, fbody); listArg] ->
         match seqElemType listArg.Type with
         | Some elemFableT ->
             match tryListTypeInfo ctx listArg with
@@ -446,6 +446,31 @@ let tryListSumByInline
                     (fun acc elem ->
                         checkedAdd acc (WExpr.Let(farg.Name, elem, wProj)) resultT))
         | None -> None
+    // `average` / `averageBy` of a list (or of a `seq`, which is one here): the checked sum divided by the count; ArgumentException when there is nothing
+    | ("average" | "averageBy"), first :: rest ->
+        let projection, listArg =
+            match first, rest with
+            | UnaryLambda(x, body), listArg :: _ when selector = "averageBy" -> Some(x, body), listArg
+            | _ -> None, first
+        let resultT = mapTypeKnown ctx resultFableType
+        match tryListTypeInfo ctx listArg, resultT with
+        | Some(elemT, consIdx), (WType.F64 | WType.F32) ->
+            let s = mkListShape elemT consIdx
+            let gen = LabelGen("avg")
+            let term =
+                match projection with
+                | Some(x, body) ->
+                    let wBody = transform (ctx.WithLocal(x.Name, elemT)) body
+                    fun elem -> WExpr.Let(x.Name, elem, wBody)
+                | None -> id
+            Some(wasm {
+                let! lst = transform ctx listArg
+                let! len = listLength gen s lst
+                do! wasmWhen (ltS len (i32Const 1)) (raiseNet Net.Argument)
+                let! total = listFold gen s lst (makeNumericZero resultT) resultT (fun acc elem -> checkedAdd acc (term elem) resultT)
+                return WExpr.Binary(WBinaryOp.DivS, total, WExpr.Unary(WUnaryOp.ConvertI32S, len, resultT), resultT)
+            })
+        | _ -> None
     | _ -> None
 
 let tryListMinMaxByInline
@@ -774,7 +799,7 @@ let tryListCountByInline
         (fableArgs: Fable.Expr list)
         (resultFableType: Fable.Type) : WExpr option =
     match selector, fableArgs with
-    | ("countBy" | "List_countBy"), ((Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)) :: listArg :: _) ->
+    | ("countBy" | "List_countBy"), (UnaryLambda(farg, fbody) :: listArg :: _) ->
         match tryListTypeInfo ctx listArg with
         | None -> None
         | Some(elemWT, inConsIdx) ->
@@ -847,7 +872,7 @@ let tryListGroupByInline
         (fableArgs: Fable.Expr list)
         (resultFableType: Fable.Type) : WExpr option =
     match selector, fableArgs with
-    | ("groupBy" | "List_groupBy"), ((Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)) :: listArg :: _) ->
+    | ("groupBy" | "List_groupBy"), (UnaryLambda(farg, fbody) :: listArg :: _) ->
         match tryListTypeInfo ctx listArg with
         | None -> None
         | Some(elemWT, inConsIdx) ->
@@ -970,7 +995,7 @@ let tryListDistinctByInline
         (fableArgs: Fable.Expr list)
         (resultFableType: Fable.Type) : WExpr option =
     match selector, fableArgs with
-    | "List_distinctBy", ((Fable.Expr.Lambda(farg, fbody, _) | Fable.Expr.Delegate([farg], fbody, _, _)) :: listArg :: _) ->
+    | "List_distinctBy", (UnaryLambda(farg, fbody) :: listArg :: _) ->
         match tryListTypeInfo ctx listArg with
         | None -> None
         | Some(elemWT, inConsIdx) ->

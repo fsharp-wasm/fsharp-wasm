@@ -1305,6 +1305,12 @@ check("Char predicates and case mappings of all 65536 units, as .NET", 183143276
 check("ToUpper, ToLower and OrdinalIgnoreCase beyond ASCII", 0, exp.testUnicodeStrings());
 check("ordering and equality of records, tuples, unions, options, lists and classes", 0, exp.testStructuralOrdering());
 check("constructors: inherit passes its arguments to the base, let and do run at every level, as this", 0, exp.testBaseConstructors());
+check("List by index: insertAt, removeAt, updateAt, insertManyAt, removeManyAt, splitAt, and what each raises", 412186589, exp.testListIndexEditing());
+check("List from the back, scan, map3, unzip3, permute, average, averageBy", 197209444, exp.testListBackScanAverage());
+check("Array insertManyAt, removeManyAt, map3, permute, except", -19469065, exp.testArrayManyMapPermuteExcept());
+check("the Seq functions that had no mapping, over a list, an array, a range and a pipeline", -1449876696, exp.testSeqMissingFunctions());
+check("functions handed on as values to countBy, distinctBy, fold2, groupBy, map2, sortWith", 198819033, exp.testFunctionValuesAsArguments());
+check("a module function is its own module's: mapFoldBack, contains, transpose and the rest of Seq", 2098466898, exp.testNamesakeFunctions());
 check("the functions of the String module (and Set.filter beside them)", 2047, exp.testStringModule());
 check("Math.Round: digits that are not constant, the MidpointRounding modes, float32, the ranges", 2047, exp.testRounding());
 

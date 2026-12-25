@@ -6518,3 +6518,91 @@ let testBaseConstructors () =
           CtorSelf().Name = "self"
           CtorCounts().Count = 1 ]
 
+// ── the functions of List, Array and Seq that had no mapping at all: by index, from the back, three collections, permutations, averages ──
+
+let private digits (xs: seq<int>) : int = Seq.fold (fun a n -> a * 31 + n) 7 xs
+/// 1 for an ArgumentException, 2 for an InvalidOperationException, 3 for a KeyNotFoundException, 0 for none
+let private thrown (f: unit -> unit) : int =
+    try
+        f ()
+        0
+    with
+    | :? System.ArgumentException -> 1
+    | :? System.InvalidOperationException -> 2
+    | :? System.Collections.Generic.KeyNotFoundException -> 3
+
+let testListIndexEditing () : int =
+    let x = [ 1; 2; 3 ]
+    mixInts
+        [ digits (List.insertAt 0 9 x); digits (List.insertAt 3 9 x); digits (List.removeAt 1 x); digits (List.updateAt 2 9 x)
+          digits (List.insertManyAt 1 [ 7; 8 ] x); digits (List.insertManyAt 3 [| 7 |] x); digits (List.removeManyAt 1 2 x); digits (List.removeManyAt 1 -1 x); digits (List.removeManyAt 3 0 x)
+          (let a, b = List.splitAt 2 x in digits a * 7 + digits b); (let a, b = List.splitAt 3 x in digits a * 7 + digits b)
+          thrown (fun () -> List.insertAt 4 9 x |> ignore); thrown (fun () -> List.removeAt 3 x |> ignore); thrown (fun () -> List.updateAt -1 9 x |> ignore)
+          thrown (fun () -> List.removeManyAt 2 2 x |> ignore); thrown (fun () -> List.removeManyAt 5 -1 x |> ignore)
+          thrown (fun () -> List.splitAt 4 x |> ignore); thrown (fun () -> List.splitAt -1 x |> ignore) ]
+
+let testListBackScanAverage () : int =
+    let x = [ 5; 3; 8; 3 ]
+    let a, b, c = List.unzip3 [ (1, "a", true); (2, "bb", false) ]
+    mixInts
+        [ digits (List.where (fun n -> n > 3) x); digits (List.scan (fun s n -> s * 2 + n) 1 x); digits (List.scan (+) 4 [])
+          List.reduceBack (fun n s -> n - s) x; List.findBack (fun n -> n < 5) x; defaultArg (List.tryFindBack (fun n -> n > 8) x) -1
+          List.findIndexBack (fun n -> n = 3) x; defaultArg (List.tryFindIndexBack (fun n -> n = 5) x) -1
+          digits (List.map3 (fun p q r -> p * 100 + q * 10 + r) [ 1; 2 ] [ 3; 4 ] [ 5; 6 ])
+          digits a; (b |> List.sumBy (fun s -> s.Length)); (if c = [ true; false ] then 1 else 0)
+          digits (List.permute (fun i -> (i + 1) % 4) x)
+          int (List.average [ 1.0; 2.0; 6.0 ] * 10.0); int (List.average [ 1.0f; 2.0f; 4.5f ] * 100.0f); int (List.averageBy (fun (s: string) -> float s.Length) [ "a"; "abc"; "abcde" ] * 10.0)
+          thrown (fun () -> List.average ([] : float list) |> ignore); thrown (fun () -> List.reduceBack (+) ([] : int list) |> ignore)
+          thrown (fun () -> List.findBack (fun n -> n = 0) x |> ignore); thrown (fun () -> List.map3 (fun p q r -> p + q + r) x x [] |> ignore)
+          thrown (fun () -> List.permute (fun _ -> 0) x |> ignore) ]
+
+let testArrayManyMapPermuteExcept () : int =
+    let x = [| 1; 2; 3; 2 |]
+    mixInts
+        [ digits (Array.insertManyAt 1 [ 7; 8 ] x); digits (Array.insertManyAt 4 [||] x); digits (Array.removeManyAt 1 2 x)
+          digits (Array.map3 (fun p q r -> p + q * r) x x x); digits (Array.permute (fun i -> 3 - i) x); digits (Array.except [ 2 ] x); digits (Array.except x [| 4; 4; 5 |])
+          thrown (fun () -> Array.insertManyAt 5 [ 1 ] x |> ignore); thrown (fun () -> Array.removeManyAt 3 2 x |> ignore)
+          thrown (fun () -> Array.map3 (fun p q r -> p + q + r) x x [||] |> ignore); thrown (fun () -> Array.permute (fun i -> i + 1) x |> ignore) ]
+
+let private seqSurface (x: seq<int>) : int list =
+    [ digits (Seq.where (fun n -> n > 1) x); digits (Seq.map fst (Seq.indexed x)); digits (Seq.scan (+) 0 x); digits (Seq.permute (fun i -> 3 - i) x)
+      digits (Seq.cache x); digits (Seq.readonly x); digits (Seq.removeAt 1 x); digits (Seq.removeManyAt 1 2 x); digits (Seq.updateAt 0 9 x); digits (Seq.insertAt 4 9 x)
+      digits (Seq.insertManyAt 1 [ 7 ] x); digits (Seq.except [ 2 ] x); digits (Seq.distinctBy (fun n -> n % 2) x); Seq.reduceBack (fun n s -> n - s) x
+      Seq.findBack (fun n -> n < 3) x; defaultArg (Seq.tryFindBack (fun n -> n > 3) x) -1; Seq.findIndexBack (fun n -> n = 2) x; defaultArg (Seq.tryFindIndexBack (fun n -> n = 1) x) -1
+      digits (Seq.map3 (fun p q r -> p + q + r) x x [ 1; 1 ]); Seq.transpose [ x; Seq.truncate 2 x ] |> Seq.map digits |> digits
+      int (Seq.average (Seq.map float x) * 100.0); int (Seq.averageBy (fun n -> float n) x * 100.0) ]
+
+/// A seq that is a list, an array, a range and a pipeline at the call
+let testSeqMissingFunctions () : int =
+    mixInts (seqSurface [ 1; 2; 3; 2 ] @ seqSurface [| 1; 2; 3; 2 |] @ seqSurface (seq { 1 .. 4 }) @ seqSurface (Seq.map (fun n -> n % 4) (Seq.init 4 ((+) 1))))
+
+// The handlers look into a lambda; a function handed on as a value is expanded to one.  And a function one module has is never taken for another's.
+
+let private handedOn (p: int -> int) (eq: int -> int) (add3: int -> int -> int -> int) (add: int -> int -> int) (cmp: int -> int -> int) (x: int list) : int list =
+    let a = List.toArray x
+    let s = List.toSeq x
+    let pairs (kv: (int * int) seq) = kv |> Seq.map (fun (k, n) -> k * 10 + n) |> digits
+    [ pairs (List.countBy p x); pairs (Seq.countBy p s); digits (List.distinctBy eq x); digits (Seq.distinctBy eq s)
+      List.fold2 add3 0 x x; Array.fold2 add3 0 a a; Seq.fold2 add3 0 s s
+      List.groupBy p x |> List.sumBy (fun (k, g) -> k * 100 + digits g); Seq.groupBy p s |> Seq.sumBy (fun (k, g) -> k * 100 + digits g)
+      digits (List.map2 add x x); digits (Seq.map2 add s s); digits (List.sortWith cmp x); digits (Seq.sortWith cmp s) ]
+
+let testFunctionValuesAsArguments () : int =
+    mixInts (handedOn (fun n -> n % 2) (fun n -> n % 3) (fun c a b -> c * 7 + a - b * 2) (fun a b -> a * 10 + b) (fun a b -> b - a) [ 4; 1; 4; 2; 9 ])
+
+let testNamesakeFunctions () : int =
+    let x = [ 1; 2; 3 ]
+    let s = List.toSeq x
+    let step n acc = n * 2, acc * 10 + n
+    let listMapped, listState = List.mapFoldBack step x 0
+    let seqMapped, seqState = Seq.mapFoldBack step s 0
+    let folded, total = Seq.mapFold (fun acc n -> n * 3, acc + n) 0 s
+    let columns = Array.transpose [ [| 1; 2; 3 |]; [| 4; 5; 6 |] ]
+    mixInts
+        [ digits listMapped; listState; digits seqMapped; seqState; digits folded; total
+          (if Seq.contains 2 s && not (Seq.contains 7 s) then 1 else 0); digits (Array.singleton 5); columns.Length; columns |> Array.sumBy (fun c -> digits c)
+          thrown (fun () -> Array.transpose [ [| 1 |]; [| 1; 2 |] ] |> ignore)
+          digits (Seq.map (fun (a, b) -> a * 10 + b) (Seq.allPairs s s)); Seq.compareWith compare s (Seq.truncate 2 s); digits (Seq.scanBack (+) s 0)
+          digits (Seq.mapi2 (fun i a b -> i * 100 + a * 10 + b) s [ 4; 5 ]); Seq.foldBack2 (fun a b acc -> acc * 100 + a * 10 + b) s [ 4; 5 ] 0
+          digits (Seq.map (fun (a, b, c) -> a * 100 + b * 10 + c) (Seq.zip3 s [ 4; 5; 6 ] [ 7; 8 ])) ]
+

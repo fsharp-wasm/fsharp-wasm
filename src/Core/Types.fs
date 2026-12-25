@@ -143,8 +143,8 @@ type Ctx =
         GenericDeclsByFile: System.Collections.Generic.Dictionary<string * string, ICompilerCore * obj * Map<string, string>>
 
         /// Cache of already-emitted or in-progress specializations.
-        /// Key = mangled name (e.g. "MyModule.swap|i32,ref1"); Value = same mangled name (sentinel).
-        MonoCache: System.Collections.Generic.Dictionary<string, string>
+        /// Key = mangled name (e.g. "MyModule.swap|i32,ref1"); Value = the declaration it was made from (set before its body is compiled, for recursion).
+        MonoCache: System.Collections.Generic.Dictionary<string, obj>
 
         /// Active type substitution during specialized translation.
         /// Empty outside generic function bodies.
@@ -332,7 +332,7 @@ type Ctx =
             GenericFuncRegistry = System.Collections.Generic.Dictionary<string, ICompilerCore * obj>()
             GenericFuncAliases = System.Collections.Generic.Dictionary<string, Map<string, string>>()
             GenericDeclsByFile = System.Collections.Generic.Dictionary<string * string, ICompilerCore * obj * Map<string, string>>()
-            MonoCache = System.Collections.Generic.Dictionary<string, string>()
+            MonoCache = System.Collections.Generic.Dictionary<string, obj>()
             TypeSubst = Map.empty
             BoxedLocals = Map.empty
             Compiler = com

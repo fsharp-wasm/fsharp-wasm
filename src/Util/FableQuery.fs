@@ -69,7 +69,8 @@ let private binaryShape (f: Expr) =
     match f with
     | Lambda(a1, Lambda(a2, body, _), _)
     | Delegate([a1; a2], body, _, _)
-    | Lambda(a1, Delegate([a2], body, _, _), _) -> Some([ a1; a2 ], body)
+    | Lambda(a1, Delegate([a2], body, _, _), _)
+    | Delegate([a1], Lambda(a2, body, _), _, _) -> Some([ a1; a2 ], body)
     | _ -> None
 
 /// A function that is not written as a lambda and cannot be seen as one: the result of a call (`makeAdder 3`), a conditional (`if c then f else g`),
@@ -129,11 +130,12 @@ let (|ComparerLambda|_|) (e: Expr) =
     | BinaryLambda(a, b, body) -> Some(a, b, body)
     | _ -> None
 
-/// Curried 3-arg lambda or 3-element delegate.
-let (|TernaryLambda|_|) = function
+/// Curried 3-arg lambda or 3-element delegate (or a function value, eta-expanded).
+let (|TernaryLambda|_|) (f: Expr) =
+    match f with
     | Lambda(a1, Lambda(a2, Lambda(a3, body, _), _), _)
-    | Delegate([a1; a2; a3], body, _, _)             -> Some(a1, a2, a3, body)
-    | _                                              -> None
+    | Delegate([a1; a2; a3], body, _, _) -> Some(a1, a2, a3, body)
+    | _ -> etaExpand 3 f |> Option.map (fun (ids, body) -> ids.[0], ids.[1], ids.[2], body)
 
 /// N-arg curried lambda (arbitrary depth).
 let (|NaryLambda|_|) (n: int) (expr: Expr) : (Ident list * Expr) option =

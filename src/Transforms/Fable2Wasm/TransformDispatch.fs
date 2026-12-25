@@ -280,7 +280,13 @@ let private specializeCore
         let paramNames, wTypeArgs = List.unzip named
 
         // 4. Compute the mangled name for this specialization.
-        let mangledName = mangleGenericName uniqueName wTypeArgs
+        // the registry of plain names grows file by file, so a name that was unique when it was given out may be asked for again by another declaration
+        // (`contains` of a Set, then of a Seq): a specialisation belongs to the declaration it was made from
+        let mangledName =
+            let plain = mangleGenericName uniqueName wTypeArgs
+            match ctx.MonoCache.TryGetValue plain with
+            | true, owner when not (obj.ReferenceEquals(owner, regObj)) -> mangleGenericName (FileKeys.keyOf ctx declCom.CurrentFile + "_" + funcName) wTypeArgs
+            | _ -> plain
 
         // 5. Pre-evaluate call arguments under the OUTER (non-specialized) ctx.
         //    An instance member's receiver comes in `ThisArg`; the compiled function takes it as its first parameter.
@@ -326,7 +332,7 @@ let private specializeCore
             Some(WExpr.Call(mangledName, wArgs, retTy))
         else
             // 7. Register sentinel early to handle recursive specializations.
-            ctx.MonoCache.[mangledName] <- mangledName
+            ctx.MonoCache.[mangledName] <- regObj
 
             // 8. Build TypeSubst: generic param name → concrete WType.
             let subst = List.zip paramNames wTypeArgs |> Map.ofList
@@ -581,7 +587,10 @@ let collectionBindings (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (collection: WExp
         | _ -> None
     | _ -> None
 
-/// The functions that the base library defines for a module of F# (FSharp.Wasm.Core/Collections: Map.fs, Set.fs, List.fs, Array.fs, and Seq2.fs, where the front end keeps `except`): a call of `Map.find`, `Set.contains`, `List.zip3`, a member of
+/// The files of the base library that are a module of F#'s collections.
+let private collectionModules = set [ "Map"; "Set"; "List"; "Array"; "Seq"; "Seq2" ]
+
+/// The functions that the base library defines for a module of F# (FSharp.Wasm.Core/Collections: Map.fs, Set.fs, List.fs, Array.fs, and Seq.fs, and Seq2.fs, where the front end keeps `except`): a call of `Map.find`, `Set.contains`, `List.zip3`, a member of
 /// `Map<_,_>` or `Set<_>` (`m.Count`, `m.[k]`, `s.Contains x`, `s1 + s2`) is a call of the library's function, instantiated for the types of the call as any generic function.  The file a call's
 /// import names is the file that defines the function: a function the library does not declare is none of this one's business (the inline handlers after it, or an error).  Fable appends the
 /// comparison to the calls that make a collection (`ofList`, `empty`, `singleton`) and the library takes it first; two names of the Map differ (`Map.map` is `mapValues` there, `iterate` is `iter`).
@@ -590,7 +599,7 @@ let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: 
     // "./Set.fs" and "./Map.fs" are the paths of the calls the normalisation makes itself (a `for x in set`), which name the library by its file
     let isLibrary = isCoreLibraryPath ctx importInfo.Path || importInfo.Path = "./Set.fs" || importInfo.Path = "./Map.fs"
     // only these files: the others (the portable System.Collections.Generic classes among them) are instantiated by the rules of their own
-    if not isLibrary || not (List.contains stem [ "Map"; "Set"; "List"; "Array"; "Seq2" ]) then None
+    if not isLibrary || not (collectionModules.Contains stem) then None
     else
         let name, args =
             match stem, importInfo.Selector, info.Args with
@@ -598,8 +607,10 @@ let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: 
             | ("Map" | "Set"), "empty", [ comparer ] -> "empty", [ comparer ]
             | "Map", "map", _ -> "mapValues", info.Args
             | ("Map" | "Set"), "iterate", _ -> "iter", info.Args
-            // `except` is handed the equality of its element type as a third argument: the library's uses `=`, which is the structural one
-            | _, ("List_except" | "Array_except" as sel), [ excluded; xs; _equality ] -> sel, [ excluded; xs ]
+            // `except`, `Seq.contains` and `Seq.distinctBy` are handed the equality of a type as a third argument: the library's use `=`, which is the structural one
+            | _, ("List_except" | "Array_except" | "except" as sel), [ excluded; xs; _equality ] -> sel, [ excluded; xs ]
+            | "Seq2", "distinctBy", [ projection; xs; _equality ] -> "distinctBy", [ projection; xs ]
+            | "Seq", "contains", [ value; xs; _equality ] -> "contains", [ value; xs ]
             | _, sel, _ -> sel, info.Args
         if not (ctx.GenericDeclsByFile.ContainsKey((stem, name))) then None
         else
@@ -1208,7 +1219,13 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         // a member or constructor of a generic CLASS (`Queue$1__Enqueue_…`, `Queue$1_$ctor`) is instantiated even when it
         // lives in the core library: its name is the class's, there is no plain-name collision to fear
         let isClassMember = selector.Contains "$"
-        match (if isLibraryFunc && not isClassMember then None else trySpecializeCall ctx eval selector (Some (resolveImportPath ctx importInfo.Path)) info typ) with
+        // the collection modules name their functions alike (`mapFoldBack` of List, Array and Seq): a call of one is its own file's function or none, never a
+        // function of the same name from another file
+        let isNamesake =
+            let stem = FileKeys.keyOfImport ctx importInfo.Path
+            isCoreLibraryPath ctx importInfo.Path && collectionModules.Contains stem && not (isClassMember || selector.Contains "__")
+            && not (ctx.GenericDeclsByFile.ContainsKey((stem, selector)))
+        match (if isNamesake || (isLibraryFunc && not isClassMember) then None else trySpecializeCall ctx eval selector (Some (resolveImportPath ctx importInfo.Path)) info typ) with
         | Some specialised -> specialised
         | None ->
         // Use the import path to find the module-qualified function name.
