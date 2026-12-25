@@ -70,7 +70,7 @@ module private InlineFns =
         | WExpr.Const _ | WExpr.LocalGet _ | WExpr.GlobalGet _ | WExpr.Nop -> true
         | WExpr.Let _ | WExpr.LetMut _ | WExpr.Assign _ | WExpr.GlobalSet _
         | WExpr.Call _ | WExpr.StructNew _ | WExpr.StructGet _ | WExpr.StructSet _
-        | WExpr.ArrayNew _ | WExpr.ArrayNewFixed _ | WExpr.ArrayGet _ | WExpr.ArraySet _ | WExpr.ArrayLen _
+        | WExpr.ArrayNew _ | WExpr.ArrayNewFixed _ | WExpr.ArrayNewData _ | WExpr.ArrayGet _ | WExpr.ArraySet _ | WExpr.ArrayLen _
         | WExpr.If _ | WExpr.Sequence _ | WExpr.Cast _ | WExpr.RefIsNull _ | WExpr.RefTest _ | WExpr.TagOf _
         | WExpr.Unary _ | WExpr.Binary _ | WExpr.Compare _ -> List.forall plain (children e)
         | _ -> false

@@ -6360,3 +6360,19 @@ let testSeqConcatOfArrays () : int =
     let mutable walked = 0
     for x in Seq.concat arrays do walked <- walked * 10 + x
     walked * 100000 + summed * 10000 + List.sum listed * 1000 + Array.sum resized * 10 + lists
+
+// ── Literals longer than `array.new_fixed` takes (V8: 10 000 elements) ─────────
+
+[<Literal>]
+let private Ten = "0123456789"
+[<Literal>]
+let private Hundred = Ten + Ten + Ten + Ten + Ten + Ten + Ten + Ten + Ten + Ten
+[<Literal>]
+let private Thousand = Hundred + Hundred + Hundred + Hundred + Hundred + Hundred + Hundred + Hundred + Hundred + Hundred
+[<Literal>]
+let private Long = Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand
+
+/// A literal of 11 000 characters: the module validated and did not instantiate
+let testLongStringLiteral () : int =
+    let text = Long
+    text.Length * 100 + int text.[10999] - int '0'

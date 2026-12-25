@@ -17,7 +17,7 @@ open WasmGc.Core.AST
 let children (expr: WExpr) : WExpr list =
     match expr with
     | WExpr.Const _ | WExpr.LocalGet _ | WExpr.GlobalGet _ | WExpr.FuncRef _
-    | WExpr.Nop | WExpr.MemorySize -> []
+    | WExpr.ArrayNewData _ | WExpr.Nop | WExpr.MemorySize -> []
     | WExpr.GlobalSet(_, v) | WExpr.Assign(_, v) -> [ v ]
     | WExpr.Let(_, v, b) | WExpr.LetMut(_, v, b) -> [ v; b ]
     | WExpr.Call(_, args, _) | WExpr.TailCall(_, args, _) -> args
@@ -55,7 +55,7 @@ let mapChildren (f: WExpr -> WExpr) (expr: WExpr) : WExpr =
     let fs = List.map f
     match expr with
     | WExpr.Const _ | WExpr.LocalGet _ | WExpr.GlobalGet _ | WExpr.FuncRef _
-    | WExpr.Nop | WExpr.MemorySize -> expr
+    | WExpr.ArrayNewData _ | WExpr.Nop | WExpr.MemorySize -> expr
     | WExpr.GlobalSet(n, v) -> WExpr.GlobalSet(n, f v)
     | WExpr.Assign(n, v) -> WExpr.Assign(n, f v)
     | WExpr.Let(n, v, b) -> WExpr.Let(n, f v, f b)

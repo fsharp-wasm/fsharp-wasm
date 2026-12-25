@@ -263,6 +263,9 @@ let rec dumpExpr (indent: int) (expr: WExpr) : string =
             $"{p})"
         ]
 
+    | WExpr.ArrayNewData(typeIdx, bytes, n, ty) ->
+        $"{p}(array.new_data t{typeIdx} {n} ({bytes.Length} bytes) : {wTypeToString ty})"
+
     | WExpr.ArrayNewFixed(typeIdx, elems, ty) ->
         let es = elems |> List.map d
         joinLines (

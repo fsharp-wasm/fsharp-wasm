@@ -98,6 +98,7 @@ let rec shapeTag = function
     | WExpr.ArrayLen _                 -> "array.len"
     | WExpr.ArrayNew _                 -> "array.new"
     | WExpr.ArrayNewFixed(_, fs, _)    -> sprintf "array.new_fixed[%d]" fs.Length
+    | WExpr.ArrayNewData(_, _, n, _)   -> sprintf "array.new_data[%d]" n
     | WExpr.StructGet(_, f, _)         -> sprintf "struct.get(%d)" f
     | WExpr.StructSet(_, f, _)         -> sprintf "struct.set(%d)" f
     | WExpr.StructNew(ti, fs, _)       -> sprintf "struct.new(ti=%d,f=%d)" ti fs.Length

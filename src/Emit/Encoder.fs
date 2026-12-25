@@ -411,6 +411,11 @@ let rec encodeInstr (buf: ResizeArray<byte>) (instr: Instr) =
         buf.Add(0xFBuy); encodeLEB128Unsigned buf 7u
         encodeLEB128Unsigned buf (uint32 typeIdx)
 
+    | Instr.ArrayNewData(typeIdx, dataIdx) ->
+        buf.Add(0xFBuy); encodeLEB128Unsigned buf 9u
+        encodeLEB128Unsigned buf (uint32 typeIdx)
+        encodeLEB128Unsigned buf (uint32 dataIdx)
+
     | Instr.ArrayNewFixed(typeIdx, length) ->
         buf.Add(0xFBuy); encodeLEB128Unsigned buf 8u
         encodeLEB128Unsigned buf (uint32 typeIdx)
@@ -831,6 +836,27 @@ let encodeElementSection (buf: ResizeArray<byte>) (funcIdxs: int list) =
             encodeLEB128Unsigned content (uint32 idx)
         writeSection buf SectionId.Element content
 
+/// The data segments (section 11) and, before the code that names them, their count (section 12).
+let encodeDataCountSection (buf: ResizeArray<byte>) (count: int) =
+    let content = ResizeArray<byte>()
+    encodeLEB128Unsigned content (uint32 count)
+    writeSection buf SectionId.DataCount content
+
+let encodeDataSection (buf: ResizeArray<byte>) (segments: WDataSegment list) =
+    let content = ResizeArray<byte>()
+    encodeLEB128Unsigned content (uint32 segments.Length)
+    for segment in segments do
+        match segment.Offset with
+        | None -> encodeLEB128Unsigned content 1u                       // passive
+        | Some offset ->
+            encodeLEB128Unsigned content 0u                             // active, memory 0
+            content.Add 0x41uy                                          // i32.const offset
+            encodeLEB128Signed content offset
+            content.Add 0x0Buy
+        encodeLEB128Unsigned content (uint32 segment.Bytes.Length)
+        content.AddRange segment.Bytes
+    writeSection buf SectionId.Data content
+
 // ─────────────────────────────────────────────────────────────────
 // Top-level: WasmModule → byte[]
 // ─────────────────────────────────────────────────────────────────
@@ -886,9 +912,17 @@ let encodeModuleWith (stripNames: bool) (wmod: Emit.WasmModule) : byte array =
     if not (List.isEmpty wmod.DeclaredFuncRefs) then
         encodeElementSection buf wmod.DeclaredFuncRefs
 
+    // Section 12: Data count
+    if not (List.isEmpty wmod.DataSegments) then
+        encodeDataCountSection buf wmod.DataSegments.Length
+
     // Section 10: Code (function bodies)
     if not (List.isEmpty wmod.Functions) then
         encodeCodeSection buf wmod.Functions
+
+    // Section 11: Data
+    if not (List.isEmpty wmod.DataSegments) then
+        encodeDataSection buf wmod.DataSegments
 
     // Custom section: Name (for debugging)
     if not stripNames && not (List.isEmpty wmod.Functions) then

@@ -207,6 +207,7 @@ let rec private exprType (expr: WExpr) : WType =
     | WExpr.StructSet _          -> WType.Void
     | WExpr.ArrayNew(_, _, _, t) -> t
     | WExpr.ArrayNewFixed(_, _, t) -> t
+    | WExpr.ArrayNewData(_, _, _, t) -> t
     | WExpr.ArrayGet(_, _, t)    -> t
     | WExpr.ArraySet _           -> WType.Void
     | WExpr.ArrayLen _           -> WType.I32
@@ -406,6 +407,8 @@ let private watFloat (formatted: string) (v: float) : string =
 /// Parameters of the join points currently being emitted (label → parameter locals).
 /// Scoped: set while the join point's continuation is emitted, restored afterwards.
 let private joinParams = System.Collections.Generic.Dictionary<string, (string * WType) list>()
+/// The bytes of the literals that come from data segments, `$lit0` first; written at the end of the module.
+let private literals = ResizeArray<byte array>()
 
 /// Determines one level of indentation string.
 let private ind (depth: int) = System.String(' ', depth * 2)
@@ -557,6 +560,13 @@ let rec private emitExpr (typeNames: Map<int, string>) (arrayElemTypes: Map<int,
         emit size
         let name = typeNames |> Map.tryFind typeIdx |> Option.defaultValue (sprintf "%d" typeIdx)
         w $"array.new {watId name}"
+
+    | WExpr.ArrayNewData(typeIdx, bytes, length, _) ->
+        let name = typeNames |> Map.tryFind typeIdx |> Option.defaultValue (sprintf "%d" typeIdx)
+        w "i32.const 0"
+        w $"i32.const {length}"
+        w $"array.new_data {watId name} $lit{literals.Count}"
+        literals.Add bytes
 
     | WExpr.ArrayNewFixed(typeIdx, elems, _) ->
         for e in elems do emit e
@@ -1016,6 +1026,7 @@ let private collectClosureFuncNames (funcs: WFuncDecl list) : string list =
         | WExpr.StructSet(obj, _, value) -> scan obj; scan value
         | WExpr.ArrayNew(_, sz, init, _) -> scan sz; scan init
         | WExpr.ArrayNewFixed(_, elems, _) -> for e in elems do scan e
+        | WExpr.ArrayNewData _ -> ()
         | WExpr.ArrayGet(arr, idx, _) -> scan arr; scan idx
         | WExpr.ArraySet(arr, idx, value) -> scan arr; scan idx; scan value
         | WExpr.ArrayLen arr -> scan arr
@@ -1074,6 +1085,7 @@ let moduleToWat (wmod: WModule) : string =
             | _ -> m) Map.empty
     let arrayElemTypes = buildArrayElemTypes wmod.Types
     let sb = StringBuilder()
+    literals.Clear()
 
     sb.AppendLine("(module") |> ignore
 
@@ -1157,6 +1169,12 @@ let moduleToWat (wmod: WModule) : string =
         sb.AppendLine("  ;; ── Globals ─────────────────────────────────────────") |> ignore
         for g in wmod.Globals do
             sb.AppendLine(globalToWat typeNames arrayElemTypes g) |> ignore
+
+    // ── Data (the long literals the functions above name) ──
+    for i in 0 .. literals.Count - 1 do
+        sb.Append($"  (data $lit{i} \"") |> ignore
+        for b in literals.[i] do sb.Append('\\').Append(b.ToString("x2")) |> ignore
+        sb.AppendLine("\")") |> ignore
 
     sb.AppendLine(")") |> ignore
     sb.ToString()

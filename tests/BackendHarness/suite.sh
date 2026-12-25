@@ -35,6 +35,7 @@ chk e5_div_neg        run=-7         "run => -1"
 chk e6_nan_i64        nan=0          "nan => NaN"
 chk e6_nan_i64        ltu=0          "ltu => 1"
 chk e7_forward_types  run=9          "run => 9"
+chk e8_long_literals  run=7          "run => 139688"
 # e4: finally must run: normal=5 then count must be 1; thrown() must report 2
 for path in wasm wat; do
   if [ $path = wasm ]; then f=$D/e4_try_finally.wasm; else python3 wat2wasm.py $D/e4_try_finally.wat /tmp/e4.wat.wasm >/dev/null 2>&1; f=/tmp/e4.wat.wasm; fi

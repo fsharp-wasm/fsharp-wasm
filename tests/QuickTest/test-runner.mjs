@@ -1297,6 +1297,7 @@ check("a list of unit, built, walked, reversed, appended, mapped and compared", 
 check("a while in an array and in a list comprehension", 11155, exp.testWhileInComprehension(5));
 check("TrueForAll of a ResizeArray: empty, all, not all", 110, exp.testResizeArrayTrueForAll(5));
 check("Seq.concat of arrays, ResizeArrays and lists", 12476235, exp.testSeqConcatOfArrays());
+check("a string literal longer than array.new_fixed takes", 1100009, exp.testLongStringLiteral());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
