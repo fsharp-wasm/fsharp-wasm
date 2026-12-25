@@ -129,6 +129,10 @@ let private cases () : (int * (unit -> unit)) list =
       0, fun () -> ignore (Array.skip 1 (arr ()))
       0, fun () -> ignore (ResizeArray<int>([ 1; 2 ]).RemoveRange(1, 1))
       0, fun () -> ignore (ResizeArray<int>([ 1 ]).Insert(1, 2))
+      // more digits than a float (15) or a float32 (6) has, and a mode that is none (2026-12-25)
+      2, fun () -> ignore (Math.Round(1.5, (arr ()).[0] * 16))
+      2, fun () -> ignore (MathF.Round(1.5f, (arr ()).[0] * 7))
+      3, fun () -> ignore (Math.Round(1.5, enum<MidpointRounding> ((arr ()).[0] * 9)))
     ]
 
 /// The number of the first case that raises something else than on .NET (from 1); 0: none.
