@@ -128,16 +128,17 @@ A layer that is not checked out is taken from nuget.org as the application would
 1. **Done, 2026-12-25: the compiler's release** (`FSharp.Wasm.Cli` 0.2.1-preview). The first application on it is the SaaS application (`fsharp-wasm-saas` `d83b028`): no submodules, the compiler is the tool of
    `.config/dotnet-tools.json`; from an empty home and an empty NuGet cache `bash build/build.sh` builds the module in 42 s (837 777 bytes, validates), the 77 suites pass under .NET and 47 + 19 checks pass in Chromium;
    its CI on that commit is green (both jobs) and no longer builds the compiler from source.
-   **Measured 2026-12-25, all applications** (a clone of each `develop` with `to-packages.mjs --apply`, every project built with `dotnet build` against the released 0.2.1-preview packages, SDK 10.0.303, empty packages
-   folder; the WebAssembly side and the end-to-end tests were run for the SaaS application only): the SaaS application, the newsletter designer, SCADA (8 projects of 8 tried), the shop, medical and Lumen build;
-   **the widget editor and the workflow editor stop** at one error each (`WidgetEditor/View.fs(37,59)`: `Surface.view` is a `Scene` there; `Workflow.Editor/View.fs(288,46)`: expected `Msg`, found `Keyed`): both were
-   pinned to older layers than the packages carry, and the newer `FSharp.Gui` names something the application's own module or union case also names (not verified which; F# reports the first error of a file). Each is an
-   adaptation of the application, one by one, not a fault of the packages. Accounting was not touched (another session works there). The suites compiled to WebAssembly (shop, newsletter, workflow, medical, Lumen)
-   need the runner of this repository (`tests/Wasm/run.mjs` with the host of `tests/HostInterop/host.mjs`) next to them; it is the compiler's own ABI, so it belongs with the compiler's release (an npm package), not copied into
-   Wasmecto: not built yet.
-2. **Move the other applications** (the SaaS application is done, above) with `tools/fw/to-packages.mjs` (it lists what it leaves for hand work: the build scripts, the workflow, the README), one pull request per repository, each green in CI against nuget.org.
-   The three scripts of `build/` (`compile.sh`, `env.sh`, `test.sh`) shrink to what the compiler's tool does (`dotnet tool restore`, `dotnet fsharp-wasm <project> --outDir dist`); the runner of the suites compiled to
-   WebAssembly (`tests/Wasm/run.mjs` of this repository, 21 lines) has to travel with Wasmecto for the applications that have such suites (the shop, the newsletter designer, workflow).
+2. **The applications.** Moved to packages on 2026-12-25, each with the tool (`tools/fw/to-packages.mjs` of the core), measured on the released 0.2.1-preview packages and tool (SDK 10.0.303, an empty packages
+   folder), CI green on the full SHA, develop merged to `main` by pull request: **SaaS** (77 suites; module 837 777 bytes; 47 + 19 checks in Chromium), **medical** (35 suites under .NET and as WebAssembly GC),
+   **Lumen** (30 + 30 suites; 35, 51 and 19 checks in Chromium; the committed `public/lumen.wasm` rebuilt with the released tool), **the shop** (35 + 35 and 23 suites; module 556 139 bytes; 31 checks),
+   **workflow** (77 + 77 suites; module 716 482 bytes; 46 checks), **SCADA** (145 + 145 suites; three demos of 104 006, 411 085 and 1 117 342 bytes), **the widget editor** (the scripted session's 103 checks; module
+   758 434 bytes; 73 + 53 checks in Chromium). The tool lists what is left for hand work, which was the README and, twice, a name: the newer layers carry names that an opened namespace puts in front of an
+   application's own (`FSharp.Wasm.Edit.Keyed.Moved` against the workflow editor's `Moved`; the module `FSharp.Gui.Surface` against the widget editor's `Surface`, renamed `DesignSurface`). **The newsletter
+   designer** is moved and tested but not pushed: its module did not validate with the compiler of the 0.2.1-preview release (a package function named `append` was taken for the list's, closed on `develop`
+   on 2026-12-25, see STATUS.md), and its tool pin waits for the next release of the compiler. Not moved: the accounting grid (another session works there), the backend (it carries the compiler and the F# fork
+   as submodules), and the repositories started on 2026-12-24 and 25 (teach, logistic, plan editor). The WebAssembly suites need the runner of this repository (`tests/Wasm/run.mjs`, `tests/HostInterop/host.mjs`): the
+   applications' CI takes it by a sparse checkout of the release tag, and `bash build/test.sh wasm` by `FSHARP_WASM_DIR` (a checkout of this repository); a `fsharp-wasm test` command of the tool that carries
+   its own runner would remove that and is not built.
 3. The three projects of the graphics repository that take a project of the base library by a path (`Icons`, `Charts.Live`, and the `Interop` of `Canvas`) become package references once the base library is on nuget.org at
    the same version.
 4. The compiler as a release binary or the dotnet tool instead of the `tools/fsharp-wasm` submodule: after that `fsharp-wasm-graphics` has no submodule of the compiler and the F# fork.
