@@ -163,28 +163,6 @@ let makeStrSubstringHelper () : WFuncDecl =
             wsCopy res 0 src start len
             res @>
 
-/// Runtime helper: $strToLower(s) → ASCII-only case fold (A-Z → a-z).
-let makeStrToLowerHelper () : WFuncDecl =
-    q "$strToLower"
-        <@ fun (s: WasmStr) ->
-            let len = wsLen s
-            let res = wsCreate len
-            for i = 0 to len - 1 do
-                let c = wsGet s i
-                wsSet res i (if c >= 65 && c <= 90 then c + 32 else c)
-            res @>
-
-/// Runtime helper: $strToUpper(s) → ASCII-only case fold (a-z → A-Z).
-let makeStrToUpperHelper () : WFuncDecl =
-    q "$strToUpper"
-        <@ fun (s: WasmStr) ->
-            let len = wsLen s
-            let res = wsCreate len
-            for i = 0 to len - 1 do
-                let c = wsGet s i
-                wsSet res i (if c >= 97 && c <= 122 then c - 32 else c)
-            res @>
-
 /// Runtime helper: $strTrim(s) → strip leading/trailing whitespace (chars ≤ 32).
 let makeStrTrimHelper () : WFuncDecl =
     q "$strTrim"

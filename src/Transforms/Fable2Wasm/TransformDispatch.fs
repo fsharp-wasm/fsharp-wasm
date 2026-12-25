@@ -827,7 +827,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             let! n = needle
             let! c = comparison
             let ignoreCase = WExpr.Binary(WBinaryOp.And, c, i32One, WType.I32)
-            let fold (e: WExpr) = WExpr.If(ignoreCase, WExpr.Call(ctx.UseHelper "$strToLower", [ e ], strT), e, strT)
+            let fold (e: WExpr) = WExpr.If(ignoreCase, WExpr.Call(ctx.UseHelper "$strToUpper", [ e ], strT), e, strT)
             return searchString ctx op (fold s) (fold n) (List.tryHead rest) |> Option.defaultValue WExpr.Nop
         }
     // String.indexOf(str, needle) → $strIndexOf, startsWith, endsWith
@@ -1407,28 +1407,8 @@ let private transformCallCore
             when (match charExpr.Type with | Fable.Type.Char -> true | _ -> false) ->
             let wChar = eval ctx charExpr
             match fi.Name with
-            | ("toLocaleLowerCase" | "toLower" | "toLowerCase") ->
-                // Char.ToLower: if A-Z then c+32 else c
-                let tmp = "$chcl2"
-                WExpr.Let(tmp, wChar,
-                    WExpr.If(
-                        WExpr.Binary(WBinaryOp.And,
-                            WExpr.Compare(WCompareOp.GeS, WExpr.LocalGet(tmp, WType.I32), i32Const 65),
-                            WExpr.Compare(WCompareOp.LeS, WExpr.LocalGet(tmp, WType.I32), i32Const 90),
-                            WType.I32),
-                        WExpr.Binary(WBinaryOp.Add, WExpr.LocalGet(tmp, WType.I32), i32Const 32, WType.I32),
-                        WExpr.LocalGet(tmp, WType.I32), WType.I32))
-            | ("toLocaleUpperCase" | "toUpper" | "toUpperCase") ->
-                // Char.ToUpper: if a-z then c-32 else c
-                let tmp = "$chcu2"
-                WExpr.Let(tmp, wChar,
-                    WExpr.If(
-                        WExpr.Binary(WBinaryOp.And,
-                            WExpr.Compare(WCompareOp.GeS, WExpr.LocalGet(tmp, WType.I32), i32Const 97),
-                            WExpr.Compare(WCompareOp.LeS, WExpr.LocalGet(tmp, WType.I32), i32Const 122),
-                            WType.I32),
-                        WExpr.Binary(WBinaryOp.Sub, WExpr.LocalGet(tmp, WType.I32), i32Const 32, WType.I32),
-                        WExpr.LocalGet(tmp, WType.I32), WType.I32))
+            | ("toLocaleLowerCase" | "toLower" | "toLowerCase") -> WExpr.Call(ctx.UseHelper "$charToLower", [ wChar ], WType.I32)
+            | ("toLocaleUpperCase" | "toUpper" | "toUpperCase") -> WExpr.Call(ctx.UseHelper "$charToUpper", [ wChar ], WType.I32)
             | _ ->
                 eprintfn "[WasmGc] WARNING: unhandled char method '%s' — returning char unchanged" fi.Name
                 wChar

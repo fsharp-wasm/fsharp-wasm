@@ -6318,3 +6318,28 @@ let testRounding () : int =
           near (System.Math.Round(1e17, digits.[2])) 1e17 && System.Double.IsNaN(System.Math.Round(nan, digits.[2]))
           outOfRange (fun () -> System.Math.Round(1.0, digits.[3] * 6)) && outOfRange (fun () -> System.Math.Round(1.0, digits.[0] - 1)) ]
     checks |> List.mapi (fun i ok -> if ok then 1 <<< i else 0) |> List.sum
+
+// `Char` and the case mappings for every unit of the BMP, and what folds with them: the hash is what .NET 10 gives, so one wrong character of 65536 shows
+let testUnicodeChars () : int =
+    let bit (b: bool) = if b then 1 else 0
+    let mutable h = 17
+    let mix (v: int) = h <- h * 31 + v
+    for i in 0 .. 0xFFFF do
+        let c = char i
+        mix (bit (System.Char.IsLetter c) + 2 * bit (System.Char.IsUpper c) + 4 * bit (System.Char.IsLower c) + 8 * bit (System.Char.IsDigit c)
+             + 16 * bit (System.Char.IsLetterOrDigit c) + 32 * bit (System.Char.IsWhiteSpace c) + 64 * bit (System.Char.IsControl c) + 128 * bit (System.Char.IsSurrogate c))
+        mix (int (System.Char.ToUpper c))
+        mix (int (System.Char.ToLower c))
+        mix (int (System.Char.ToUpperInvariant c))
+    h
+
+let testUnicodeStrings () : int =
+    let s = "straße ÜBER Ǆ éàç ΑΒΓ дом ﬀ İı ſ K"
+    [ s.ToUpper() = "STRAßE ÜBER Ǆ ÉÀÇ ΑΒΓ ДОМ ﬀ İı S K"
+      s.ToLowerInvariant() = "straße über ǆ éàç αβγ дом ﬀ İı ſ k"
+      System.String.Equals("ÄÖü", "äöÜ", System.StringComparison.OrdinalIgnoreCase)
+      "Über uns".StartsWith("über", System.StringComparison.OrdinalIgnoreCase)
+      "Grüße".IndexOf("SS", System.StringComparison.OrdinalIgnoreCase) = -1
+      System.Char.ToUpper 'ä' = 'Ä' && System.Char.ToLower 'É' = 'é' ]
+    |> List.mapi (fun i ok -> if ok then 0 else 1 <<< i)
+    |> List.sum

@@ -518,6 +518,7 @@ let buildWModule (ctx: Ctx) : WModule =
                   Mutable = true
                   Exported = false }
             [ yield carrierGlobal
+              yield! BclReg.globals ctx
               yield! ctx.VTableGlobals
               yield! ctx.GlobalDecls ]
         Exports =
