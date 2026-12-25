@@ -109,6 +109,7 @@ case "$WHAT" in
     need "$SC/tests/Scada.WasmTests" fsharp-wasm-scada "$SC" FSHARP_SCADA_DIR
     [ -d "$SC/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] && [ -d "$SC/lib/runtime/src" ] && [ -d "$SC/lib/wasmecto/src" ] \
       || { echo "the submodules of $SC are empty: git submodule update --init" >&2; exit 2; }
+    unset FSHARP_GRAPHICS_DIR                 # as for the widget editor: the layers under lib/ are scada's own
     source "$SC/build/env.sh"                 # FSHARP_WASM_CORE_DIR = its lib/fsharp-wasm-core
     dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
     echo "==> Compiling the suites of FSharp.Wasm.Plc, FSharp.Wasm.Telemetry and the mining control room..."
@@ -134,6 +135,7 @@ case "$WHAT" in
     need "$IDE/src/WidgetEditor.Browser" fsharp-wasm-ide "$IDE" FSHARP_IDE_DIR
     [ -d "$IDE/lib/graphics/src" ] && [ -d "$IDE/lib/gui/src" ] && [ -d "$IDE/lib/runtime/runtime" ] && [ -d "$IDE/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] \
       || { echo "the submodules of $IDE are empty: git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core" >&2; exit 2; }
+    unset FSHARP_GRAPHICS_DIR                 # graphics-libs' variable: env.sh would keep it, and lib/gui would take that graphics beside the editor's: every module twice
     source "$IDE/build/env.sh"                # FSHARP_WASM_CORE_DIR = its lib/fsharp-wasm-core
     dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
     echo "==> Compiling the widget editor (FSharp.Gui, Scene, Tea, Canvas, as one module)..."
