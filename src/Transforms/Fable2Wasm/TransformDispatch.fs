@@ -520,6 +520,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     if isRecordConstructorCall ctx importInfo.Selector info typ then recordDefault ctx typ wArgs else
     let ty = mapTypeKnown ctx typ
     let path = importInfo.Path
+    // ── External Wasm FFI — [<Import("name","module")>] on nativeOnly, before anything that matches by name ──
+    if WasmGc.Util.FableQuery.isHostImport importInfo then HostInterop.call ctx path importInfo.Selector info wArgs typ ty else
     let importStem = FileKeys.keyOfImport ctx importInfo.Path
     // A function of the compiled program (or of a referenced library such as a runtime) that happens to be named like
     // an F# core function — `append`, `iter`, `clear`, … — is that function, not the core one: the replacements below
@@ -1160,21 +1162,12 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
                 eprintfn "[WasmGc] WARNING: unknown wasm:memory intrinsic '%s'" unknown
                 WExpr.Nop
         else
-        // ── External Wasm FFI — [<Import("name","module")>] on nativeOnly ──────────
-        // When the path has no .fs extension and no fable-library, treat as a Wasm import.
-        // The import is registered once; subsequent calls reuse the same declaration.
-        let pLow = path.ToLowerInvariant()
-        let isLocalFile = pLow.EndsWith(".fs") || pLow.EndsWith(".fsi")
-        let isFableLib = pLow.Contains("fable-library")
-        if not isLocalFile && not isFableLib && selector <> "" then
-            HostInterop.call ctx path selector info wArgs typ ty
-        else
-            // Try stdlib import replacements before giving up
-            match FSharpCoreReplacements.tryHandleStdlibImport ctx selector wArgs ty with
-            | Some result -> result
-            | None ->
-                WasmGc.Core.Diagnostics.unhandledImport ctx.Diagnostics selector path ctx.CurrentFunc
-                WExpr.Nop
+        // Try stdlib import replacements before giving up
+        match FSharpCoreReplacements.tryHandleStdlibImport ctx selector wArgs ty with
+        | Some result -> result
+        | None ->
+            WasmGc.Core.Diagnostics.unhandledImport ctx.Diagnostics selector path ctx.CurrentFunc
+            WExpr.Nop
 
     // TODO: already handled above in the more specific match arm for wasm:memory imports, but we need to check if there are any other cases that might be missed by the current patterns.
     // | _ ->

@@ -1160,6 +1160,15 @@ let testArrayCountBy () : int =
     let (_, nx) = names.[0]
     parity.Length * 100000 + k0 * 10000 + n0 * 1000 + k1 * 100 + n1 * 10 + nx + words.Length * 1000000 + none.Length
 
+/// Test: List.countBy counts by key, in the order the keys first appear (the same as Array.countBy)
+let testListCountBy () : int =
+    let parity = [ 1; 2; 3; 4; 5; 6; 7 ] |> List.countBy (fun x -> x % 2)      // [ (1, 4); (0, 3) ]
+    let words = [ "a"; "bb"; "a" ] |> List.countBy id                          // [ ("a", 2); ("bb", 1) ]
+    let none = ([] : int list) |> List.countBy id
+    match parity, words with
+    | [ (k0, n0); (k1, n1) ], (_, na) :: _ -> words.Length * 100000 + k0 * 10000 + n0 * 1000 + k1 * 100 + n1 * 10 + na + none.Length
+    | _ -> -1
+
 /// Test: a function that returns a `unit -> unit` closure, partially applied and handed on as a callback (`let send c = fun () -> …`; the closure's
 /// unit parameter has no slot, and its body once still named it: an unknown local `a0`)
 let testUnitClosureByPartialApplication () : int =
@@ -1202,6 +1211,20 @@ let testArrayTryHeadExactlyOne () : int =
     let t2 = Array.tryExactlyOne [| 7; 8 |] |> Option.defaultValue -1
     let ts = Array.tryExactlyOne [| "abc" |] |> Option.map String.length |> Option.defaultValue -1
     mixInts [ h1; h0; hs; e1; e2; e0; t1; t2; ts ]
+
+/// Test: List.exactlyOne / tryExactlyOne for 0, 1 and 2 elements, and Seq's over a list, a filtered seq, an array and a string
+let testListSeqExactlyOne () : int =
+    let l1 = List.exactlyOne [ 4 ]
+    let l2 = raises (fun () -> List.exactlyOne [ 1; 2 ])
+    let l0 = raises (fun () -> List.exactlyOne ([] : int list))
+    let t1 = List.tryExactlyOne [ "abc" ] |> Option.map String.length |> Option.defaultValue -1
+    let t2 = List.tryExactlyOne [ 1; 2 ] |> Option.defaultValue -1
+    let t0 = List.tryExactlyOne ([] : int list) |> Option.defaultValue -1
+    let s1 = [ 1; 2; 3 ] |> Seq.filter (fun x -> x = 2) |> Seq.exactlyOne
+    let s2 = Seq.exactlyOne [| 7 |]
+    let s3 = Seq.tryExactlyOne "x" |> Option.map int |> Option.defaultValue -1
+    let s4 = Seq.tryExactlyOne [| 1; 2 |] |> Option.defaultValue -1
+    mixInts [ l1; l2; l0; t1; t2; t0; s1; s2; s3; s4 ]
 
 /// Test: Array.takeWhile, skipWhile, splitAt (also at both ends and past the end)
 let testArrayTakeWhileSplitAt () : int =
@@ -6115,6 +6138,46 @@ let testGeneralisedLocalOption () : int =
     let xs : (int * string) option list = [ a; None ]
     xs |> List.sumBy (fun o -> match o with Some(n, _) -> n | None -> 100)
 
+// A local generic function that is used at several types.  The backend compiled it once, with one instance for its type parameter, so the closure of the second instance did not fit
+// the signature of the first: `illegal cast` when it was called.  Each instance is a copy with its own types now.
+type DelayedOps =
+    { DLoad: string -> (Result<string option, string> -> unit) -> unit
+      DSave: string -> string -> (Result<unit, string> -> unit) -> unit }
+
+let testGenericLocalTwoTypes () : int =
+    let queue : (unit -> unit) list ref = ref []
+    let delayed (k: 'a -> unit) : 'a -> unit = fun r -> queue.Value <- queue.Value @ [ (fun () -> k r) ]
+    let seen = ref 0
+    let f1 = delayed (fun (r: int) -> seen.Value <- seen.Value + r)
+    let f2 = delayed (fun (r: string) -> seen.Value <- seen.Value + r.Length * 10)
+    f1 1
+    f2 "a"
+    f1 100
+    for a in queue.Value do a ()
+    seen.Value
+
+let testGenericLocalTwoTypesUncurried () : int =
+    let queue : (unit -> unit) list ref = ref []
+    let delayed (k: 'a -> unit) (r: 'a) : unit = queue.Value <- queue.Value @ [ (fun () -> k r) ]
+    let seen = ref 0
+    delayed (fun (r: int) -> seen.Value <- seen.Value + r) 1
+    delayed (fun (r: string) -> seen.Value <- seen.Value + r.Length * 10) "a"
+    for a in queue.Value do a ()
+    seen.Value
+
+let testGenericLocalInRecordCopy () : int =
+    let queue : (unit -> unit) list ref = ref []
+    let delayed (k: 'a -> unit) : 'a -> unit = fun r -> queue.Value <- queue.Value @ [ (fun () -> k r) ]
+    let inner : DelayedOps = { DLoad = (fun key k -> k (Ok(Some key))); DSave = (fun key text k -> k (Ok())) }
+    let wrapped = { inner with DLoad = (fun key k -> inner.DLoad key (delayed k)); DSave = (fun key text k -> inner.DSave key text (delayed k)) }
+    let seen = ref 0
+    wrapped.DLoad "a" (fun r -> match r with Ok(Some s) -> seen.Value <- seen.Value + s.Length | _ -> ())
+    wrapped.DSave "a" "b" (fun r -> match r with Ok() -> seen.Value <- seen.Value + 10 | _ -> ())
+    let waiting = queue.Value
+    queue.Value <- []
+    for a in waiting do a ()
+    seen.Value
+
 // ── Collections take any element, as the BCL's do ─────────────────────────────
 
 /// A function makes the record one without equality.
@@ -6216,3 +6279,57 @@ let testStringSearchIsLinear () : int =
     for _ in 1 .. 100000 do
         if not (text.StartsWith "b") then starts <- starts + 1
     hits + starts + text.Split(' ').Length
+
+// ── `choose` with a function value ────────────────────────────────────────────
+
+/// List.choose and Seq.choose of a partial application, which is no lambda literal: an `int option` (a struct around the number) and a
+/// `string option` (the string itself): (7 + 30) * 1000 + (2 + 3) * 10 + (7 + 30)
+let private wheneverPositive (factor: int) (n: int) : int option = if n > 0 then Some(n * factor) else None
+let private nonEmpty (suffix: string) (s: string) : string option = if s = "" then None else Some(s + suffix)
+
+let testChooseOfFunctionValue () : int =
+    let numbers = [ 7; -1; 30 ]
+    let words = [ "a"; ""; "bc" ]
+    (numbers |> List.choose (wheneverPositive 1) |> List.sum) * 1000
+    + (words |> List.choose (nonEmpty "!") |> List.sumBy (fun s -> s.Length)) * 10
+    + (numbers |> Seq.choose (wheneverPositive 1) |> Seq.sum)
+
+// ── A list of `unit` ──────────────────────────────────────────────────────────
+
+/// A `unit list` has cells with nothing in them: built directly and by a generic function, walked, reversed, appended, mapped and compared
+let private eachThen (work: int -> ('b -> unit) -> unit) (items: int list) (finished: 'b list -> unit) =
+    let rec go (done': 'b list) (rest: int list) =
+        match rest with
+        | [] -> finished (List.rev done')
+        | x :: others -> work x (fun y -> go (y :: done') others)
+    go [] items
+
+let testUnitListWalked () : int =
+    let mutable n = 0
+    eachThen (fun x next -> n <- n + x; next ()) [ 1; 2; 3 ] (fun (all: unit list) -> n <- n * 100 + all.Length)
+    let units = [ (); (); () ]
+    let mutable seen = 0
+    for () in List.rev units do seen <- seen + 1
+    let same = if units = [ (); (); () ] && units <> [ () ] then 0 else 1000000
+    n * 1000 + seen * 100 + (List.append units units).Length * 10 + (units |> List.map (fun () -> 2) |> List.sum) + same
+
+// A struct field of type unit that cannot be left out (the head of a `unit list`, whose tail stays field 1; the value of a generic struct at unit): the WAT had a field of no
+// type, the parser wrote no field, and every later index was wrong, so the module did not validate
+let private unitOfPositive (n: int) : Result<unit, string> = if n > 0 then Ok () else Error "not positive"
+
+let testUnitList (n: int) : int =
+    let rec collect acc rest =
+        match rest with
+        | [] -> Ok(List.rev acc)
+        | x :: more ->
+            match unitOfPositive x with
+            | Ok u -> collect (u :: acc) more
+            | Error e -> Error e
+    let xs = [ 1 .. n ] |> List.map ignore
+    let heads = match () :: xs with () :: rest -> rest.Length | [] -> -1
+    let collected = match collect [] [ 1 .. n ] with Ok us -> us.Length | Error _ -> -1
+    List.length (List.rev xs) * 10000 + List.length (List.append xs xs) * 1000 + heads * 100 + collected * 10 + (if n = 3 && xs = [ (); (); () ] then 1 else 0)
+
+let testUnitFieldEquality () : int =
+    let pair = ((), 1)
+    (if pair = ((), 1) then 10 else 0) + (if Some () = Some () then 1 else 0)

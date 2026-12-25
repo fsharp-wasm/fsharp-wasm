@@ -90,7 +90,8 @@ let total () : int =
 ```
 
 `fsharp-wasm . --outDir out` restores the package, takes its sources (they are in the package under `fable/`, next to the dll that .NET uses) into `out/fable_modules/` and compiles them with your code; `total ()` is 19.
-The libraries of the platform are packages in this way: `FSharp.Wasm.Core`, `Data`, `Ui`, `Edit`, `Frame`, `Graph`, `Live`, `FSharp.Graphics.*` (charts, diagrams, widgets) and `GlyphAura`.
+The libraries of the platform are packages in this way: `FSharp.Wasm.Core`, `Data`, `Ui`, `Edit`, `Frame`, `Graph`, `Live`, `FSharp.Graphics.*` (charts, diagrams, widgets) and `GlyphAura`. (State 2026-12-25: the
+versions on nuget.org are those of 2026-11; the libraries added since, the GUI layer, the stores and Wasmecto are packable and wait for a release, see [packages.md](packages.md).)
 
 ## 5. In the browser, with a canvas
 
@@ -98,6 +99,22 @@ The runtime is an npm package (`@fsharp-wasm/runtime`: the Elmish loop, the `Bro
 [charts](https://fsharp-wasm.github.io/fsharp-wasm-runtime/demos/charts/) (400 000 points, a live histogram on the data graph, contours, a diagram of the graph itself),
 [widget editor](https://fsharp-wasm.github.io/fsharp-wasm-runtime/demos/widget-editor/), [accounting grid](https://fsharp-wasm.github.io/fsharp-wasm-runtime/demos/accounting-grid/)
 (a million lines), [WasmOS](https://fsharp-wasm.github.io/fsharp-wasm-runtime/demos/wasmos/); each is a few hundred kilobytes of WebAssembly.
+
+## 6. An application of the platform
+
+The applications (the widget editor, the newsletter designer, the accounting grid, the SaaS demo, workflow, SCADA, the shop) are repositories of their own.
+**State 2026-12-25:** each carries the layers it stands on (core, graphics, gui, runtime, Wasmecto) as git submodules under `lib/`, so a clone needs them:
+
+```bash
+git clone --recurse-submodules https://github.com/fsharp-wasm/fsharp-wasm-saas.git && cd fsharp-wasm-saas
+bash build/test.sh dotnet           # the suites under .NET   (the compiler: FSHARP_WASM_BIN or FSHARP_WASM_DIR, see the README of the application)
+bash build/build.sh                 # compiles dist/SaasApp.wasm
+bash build/serve.sh                 # the page
+```
+
+The move to packages is prepared and was measured on the SaaS application (restored from packages into an empty NuGet folder: 77 suites under .NET, a valid module, 47 + 19 end-to-end checks in Chromium); it
+waits for the release of the platform at one version (see [packages.md](packages.md), "What is left"). After it a clone is `git clone`, `dotnet tool restore`, `dotnet test`, `dotnet fsharp-wasm src/App --outDir dist`,
+`npm install`: no submodules and no environment variables. A contributor who changes a layer and an application at once builds the layer into a local feed (`tools/fw/feed.sh` of `fsharp-wasm-core`).
 
 ## When something does not work
 

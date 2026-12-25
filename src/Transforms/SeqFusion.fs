@@ -30,7 +30,7 @@ let rec private strip (e: Fable.Expr) = match e with TypeCast(inner, _) -> strip
 /// A call into one of the collection modules: (module, selector, args).
 let private (|StreamCall|_|) (e: Fable.Expr) =
     match e with
-    | Call(Import({ Selector = sel; Path = path }, _, _), info, _, _) ->
+    | Call(Import(({ Selector = sel; Path = path } as import), _, _), info, _, _) when not (isHostImport import) ->
         (match System.IO.Path.GetFileNameWithoutExtension path with
          | "Seq" | "List" | "Array" as stem -> Some(stem, sel, info.Args)
          | _ -> None)
@@ -121,7 +121,7 @@ let private direction (signed: bool) (step: Fable.Expr) =
     | _ -> None
 
 /// `step = 0` raises ArgumentException in .NET.
-let private rejectZeroStep (work: WType) (stp: WExpr) = wasmWhen (cmp WCompareOp.Eq stp (makeNumericZero work)) (WExpr.Throw WExpr.Nop)
+let private rejectZeroStep (work: WType) (stp: WExpr) = wasmWhen (cmp WCompareOp.Eq stp (makeNumericZero work)) (raiseNet Net.Argument)
 
 /// Counted in the type `work` (i64 for the narrow integers, the float type itself for the floats): the loop variable is moved in and out of it.
 let private counted (transform: TransformFn) (ctx: Ctx) (yieldTo: Yield) signed (work: WType) (enter: WExpr -> WExpr) (leave: WExpr -> WExpr) start step stop : WExpr =

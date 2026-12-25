@@ -203,14 +203,11 @@ let tryArrayInline
             let elemT = mapTypeKnown ctx elemFableT
             let wArr = if arrWArgIdx = 0 then w0 else w1
             let wIdx = if idxWArgIdx = 0 then w0 else w1
-            let wArrFinal =
-                match arrFableArg.Type with
-                | ResizeArrayOf _ ->
-                    let (arrTypeIdx, _) = getOrAddResizeArrayTypeFor ctx elemFableT elemT
-                    let arrRefT = WType.Ref(arrTypeIdx, true)
-                    cast (structGet wArr 0 arrRefT) (WType.Ref(arrTypeIdx, false))
-                | _ -> wArr
-            Some(arrayGet wArrFinal wIdx elemT)
+            match arrFableArg.Type with
+            | ResizeArrayOf _ ->
+                let (arrTypeIdx, _) = getOrAddResizeArrayTypeFor ctx elemFableT elemT
+                Some(atElement arrTypeIdx wArr wIdx (fun data i -> arrayGet data i elemT))
+            | _ -> Some(arrayGet wArr wIdx elemT)
         | _ -> None
     // ResizeArray.[idx] <- v → Array.setItem(ar, idx, value)
     | "setItem" ->
@@ -224,8 +221,7 @@ let tryArrayInline
                     match arrArg.Type with
                     | ResizeArrayOf _ ->
                         let (arrTypeIdx, _) = getOrAddResizeArrayTypeFor ctx elemFableT elemT
-                        let arrRefT = WType.Ref(arrTypeIdx, true)
-                        Some(arraySet (cast (structGet wArr 0 arrRefT) (WType.Ref(arrTypeIdx, false))) wIdx wVal)
+                        Some(atElement arrTypeIdx wArr wIdx (fun data i -> arraySet data i wVal))
                     | _ ->
                         Some(arraySet wArr wIdx wVal)
                 | _ -> None
@@ -444,13 +440,17 @@ let tryArrayInline
             | Some elemFableT ->
                 let elemT = mapTypeKnown ctx elemFableT
                 let arrTypeIdx = getOrAddArrayTypeFor ctx elemFableT elemT
-                let outOfRange n len = wasmOr (ltS n (i32Const 0)) (gtS n len)
+                let checks n len =
+                    match selector with
+                    | "take" -> [ wasmWhen (ltS n i32Zero) (raiseNet Net.Argument); wasmWhen (gtS n len) (raiseNet Net.InvalidOperation) ]
+                    | "skip" -> [ wasmWhen (gtS n len) (raiseNet Net.ArgumentOutOfRange) ]
+                    | _ -> []
                 Some(wasm {
                     // skip: a count <= 0 keeps the whole array
                     let! n = if selector = "skip" then wasmIf (ltS wN (i32Const 0)) (i32Const 0) wN else wN
                     let! src = wSrc
                     let! len = arrayLen src
-                    do! wasmWhen (if selector = "truncate" then WExpr.Const(WConst.I32 0) else outOfRange n len) (WExpr.Throw WExpr.Nop)
+                    do! WExpr.Sequence(checks n len)
                     let! count =
                         match selector with
                         | "take" -> n
@@ -478,7 +478,7 @@ let tryArrayInline
                     let optT, some, none = optionRepr ctx elemT
                     Some(search (LabelGen "atry") a (transform ctx arrArg) optT found (fun _ e -> some e) none)
                 else
-                    Some(search (LabelGen "afind") a (transform ctx arrArg) elemT found (fun _ e -> e) (WExpr.Throw WExpr.Nop))
+                    Some(search (LabelGen "afind") a (transform ctx arrArg) elemT found (fun _ e -> e) (raiseNet Net.KeyNotFound))
             | None -> None
         | _ -> None
     // ── Array.tryPick: the first `Some` the callback returns (once per element, the result is kept) ──
@@ -505,7 +505,7 @@ let tryArrayInline
                 Some(wasm {
                     let! src = wSrc
                     let! len = arrayLen src
-                    do! wasmWhen (ltS len (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (ltS len (i32Const 1)) (raiseNet Net.Argument)
                     return a.Get(src, (if selector = "last" then sub len (i32Const 1) else i32Const 0))
                 })
             | None -> None
@@ -538,7 +538,7 @@ let tryArrayInline
                 if selector = "exactlyOne" then
                     Some(wasm {
                         let! src = wSrc
-                        do! wasmWhen (ne (arrayLen src) (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                        do! wasmWhen (ne (arrayLen src) (i32Const 1)) (raiseNet Net.Argument)
                         return a.Get(src, i32Zero)
                     })
                 else
@@ -582,7 +582,8 @@ let tryArrayInline
                     let! n = wN
                     let! src = wSrc
                     let! len = arrayLen src
-                    do! wasmWhen (wasmOr (ltS n i32Zero) (gtS n len)) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (ltS n i32Zero) (raiseNet Net.Argument)
+                    do! wasmWhen (gtS n len) (raiseNet Net.InvalidOperation)
                     let! first = arrayNew acc.TypeIdx n acc.Default acc.RefT
                     do! arrayCopy first i32Zero src i32Zero n
                     let! rest = arrayNew acc.TypeIdx (sub len n) acc.Default acc.RefT
@@ -640,7 +641,7 @@ let tryArrayInline
             Some(wasm {
                 let! src = transform ctx arr
                 let! len = arrayLen src
-                do! wasmWhen (ltS len (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                do! wasmWhen (ltS len (i32Const 1)) (raiseNet Net.Argument)
                 let! total = arrayFold (LabelGen "aavg") a src (makeNumericZero ty) ty (fun acc elem -> checkedAdd acc (term elem) ty)
                 return WExpr.Binary(WBinaryOp.DivS, total, WExpr.Unary(WUnaryOp.ConvertI32S, len, ty), ty)
             })
@@ -658,7 +659,7 @@ let tryArrayInline
                 | WType.Ref(optIdx, _) as resTy ->
                     Some(wasm {
                         let! r = arrayPick (LabelGen "apicku") a (transform ctx arrArg) resTy (fun elem -> WExpr.Let(farg.Name, elem, wBody)) (WExpr.Const(WConst.Null resTy))
-                        do! wasmWhen (refIsNull r) (WExpr.Throw WExpr.Nop)
+                        do! wasmWhen (refIsNull r) (raiseNet Net.KeyNotFound)
                         return WasmGc.Transforms.OptionResultTransforms.unwrapSome r optIdx ty
                     })
                 | _ -> None
@@ -697,9 +698,8 @@ let tryArrayInline
                     let! src = wSrc
                     let! start = wStart
                     let! count = wCount
-                    do! wasmWhen
-                            (wasmOr (ltS start (i32Const 0)) (wasmOr (ltS count (i32Const 0)) (ltS (sub (arrayLen src) start) count)))
-                            (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (wasmOr (ltS start i32Zero) (ltS count i32Zero)) (raiseNet Net.Argument)
+                    do! wasmWhen (ltS (sub (arrayLen src) start) count) (raiseNet Net.ArgumentOutOfRange)
                     let! dst = arrayNew arrTypeIdx count (makeNumericZero elemT) (WType.Ref(arrTypeIdx, false))
                     do! arrayCopy dst (i32Const 0) src start count
                     return dst
@@ -919,7 +919,7 @@ let tryArrayInline
                     let! size = wSize
                     let! src = wSrc
                     let! len = arrayLen src
-                    do! wasmWhen (leS size i32Zero) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (leS size i32Zero) (raiseNet Net.Argument)
                     let! n = wasmIf (gtS size len) i32Zero (add (sub len size) i32One)
                     return! arrayBuiltBy resArrIdx (WType.Ref(resArrIdx, false)) n (fun w ->
                                 wasm {
@@ -941,7 +941,7 @@ let tryArrayInline
                     let! size = wSize
                     let! src = wSrc
                     let! len = arrayLen src
-                    do! wasmWhen (leS size i32Zero) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (leS size i32Zero) (raiseNet Net.Argument)
                     return! arrayBuiltBy resArrIdx (WType.Ref(resArrIdx, false)) (div_ (add len (sub size i32One)) size) (fun c ->
                                 wasm {
                                     let! start = mul c size
@@ -964,7 +964,7 @@ let tryArrayInline
                     let! count = wCount
                     let! src = wSrc
                     let! len = arrayLen src
-                    do! wasmWhen (leS count i32Zero) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (leS count i32Zero) (raiseNet Net.Argument)
                     let! pieces = wasmIf (gtS count len) len count
                     let! whole = div_ len (wasmIf (eq pieces i32Zero) i32One pieces)
                     let! extra = sub len (mul whole pieces)
@@ -993,7 +993,7 @@ let tryArrayInline
                     let! a = wX
                     let! b = wY
                     let! c = wZ
-                    do! wasmWhen (wasmOr (ne (arrayLen a) (arrayLen b)) (ne (arrayLen a) (arrayLen c))) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (wasmOr (ne (arrayLen a) (arrayLen b)) (ne (arrayLen a) (arrayLen c))) (raiseNet Net.Argument)
                     return! arrayBuiltBy resArrIdx (WType.Ref(resArrIdx, false)) (arrayLen a) (fun i ->
                                 structNew tupleIdx [ arrayGet a i xT; arrayGet b i yT; arrayGet c i zT ] tupleRefT)
                 })
@@ -1036,7 +1036,7 @@ let tryArrayInline
                     Some(wasm {
                         let! a = transform ctx xs
                         let! b = transform ctx ys
-                        do! wasmWhen (ne (arrayLen a) (arrayLen b)) (WExpr.Throw WExpr.Nop)
+                        do! wasmWhen (ne (arrayLen a) (arrayLen b)) (raiseNet Net.Argument)
                         do! Wasm.for_ (arrayLen a) (fun i -> call i (arrayGet a i xT) (arrayGet b i yT))
                     })
                 else
@@ -1045,7 +1045,7 @@ let tryArrayInline
                         let! a = transform ctx xs
                         let! b = transform ctx ys
                         let! n = arrayLen a
-                        do! wasmWhen (ne n (arrayLen b)) (WExpr.Throw WExpr.Nop)
+                        do! wasmWhen (ne n (arrayLen b)) (raiseNet Net.Argument)
                         let! dst = arrayNew res.TypeIdx n res.Default res.RefT
                         do! Wasm.for_ n (fun i -> res.Write dst i (call i (arrayGet a i xT) (arrayGet b i yT)))
                         return dst
@@ -1064,7 +1064,7 @@ let tryArrayInline
                     let! i = wI
                     let! src = wSrc
                     let! len = arrayLen src
-                    do! wasmWhen (wasmOr (ltS i i32Zero) (geS i len)) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (wasmOr (ltS i i32Zero) (geS i len)) (raiseNet Net.Argument)
                     let! dst = arrayNew elem.TypeIdx (sub len i32One) elem.Default elem.RefT
                     do! arrayCopy dst i32Zero src i32Zero i
                     do! arrayCopy dst i src (add i i32One) (sub (sub len i) i32One)
@@ -1076,7 +1076,7 @@ let tryArrayInline
                     let! v = List.item 1 wArgs
                     let! src = wSrc
                     let! len = arrayLen src
-                    do! wasmWhen (wasmOr (ltS i i32Zero) (gtS i len)) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (wasmOr (ltS i i32Zero) (gtS i len)) (raiseNet Net.Argument)
                     let! dst = arrayNew elem.TypeIdx (add len i32One) elem.Default elem.RefT
                     do! arrayCopy dst i32Zero src i32Zero i
                     do! elem.Write dst i v
@@ -1089,7 +1089,7 @@ let tryArrayInline
                     let! v = List.item 1 wArgs
                     let! src = wSrc
                     let! len = arrayLen src
-                    do! wasmWhen (wasmOr (ltS i i32Zero) (geS i len)) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (wasmOr (ltS i i32Zero) (geS i len)) (raiseNet Net.Argument)
                     let! dst = arrayNew elem.TypeIdx len elem.Default elem.RefT
                     do! arrayCopy dst i32Zero src i32Zero len
                     do! elem.Write dst i v
@@ -1126,7 +1126,7 @@ let tryArrayInline
             let arrIdx = getOrAddArrayTypeFor ctx eFT eT
             Some(wasm {
                 let! n = wN
-                do! wasmWhen (ltS n i32Zero) (WExpr.Throw WExpr.Nop)
+                do! wasmWhen (ltS n i32Zero) (raiseNet Net.Argument)
                 return! arrayNew arrIdx n wX (WType.Ref(arrIdx, false))
             })
         | _ -> None
@@ -1166,7 +1166,7 @@ let tryArrayInline
                 Some(wasm {
                     let! src = wArr
                     let! len = arrayLen src
-                    do! wasmWhen (ltS len (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                    do! wasmWhen (ltS len (i32Const 1)) (raiseNet Net.Argument)
                     let! acc = mutTy elemT (arrayGet src (if back then sub len (i32Const 1) else i32Const 0) elemT)
                     let! i = mut (if back then sub len (i32Const 2) else i32Const 1)
                     while! (if back then geS i.Val (i32Const 0) else ltS i.Val len) do
@@ -1236,7 +1236,8 @@ let tryArrayInline
             Some(wasm {
                 let! src = transform ctx arr
                 let! len = arrayLen src
-                let! best = mutTy elemT (a.Get(src, i32Const 0))        // an empty array traps, as .NET raises
+                do! wasmWhen (eq len i32Zero) (raiseNet Net.Argument)
+                let! best = mutTy elemT (a.Get(src, i32Const 0))
                 let! bestKey = mutTy keyT (key best.Val)
                 let! i = mut (i32Const 1)
                 while! (ltS i.Val len) do
@@ -1291,6 +1292,7 @@ let tryArrayInline
                 Some(wasm {
                     let! a1 = wArr1
                     let! a2 = wArr2
+                    do! equalLengths a1 a2
                     return! arrayBuiltBy resArrIdx resArrRefT (arrayLen a1) (fun idx ->
                                 structNew tupleIdx [arrayGet a1 idx e1T; arrayGet a2 idx e2T] tupleRefT)
                 })
@@ -1391,11 +1393,12 @@ let tryArrayInline
                 let arr2ArrIdx = getOrAddArrayTypeFor ctx e2FT e2T
                 let wArr1 = transform ctx arr1Arg
                 let wArr2 = transform ctx arr2Arg
-                let wBody = transform ctx fbody
+                let wBody = transform (ctx.WithLocal(farg1.Name, e1T).WithLocal(farg2.Name, e2T)) fbody
                 let gen = LabelGen("am2")
                 Some(wasm {
                     let! a1 = wArr1
                     let! a2 = wArr2
+                    do! equalLengths a1 a2
                     let! n = arrayLen a1
                     let! res = arrayNew resArrIdx n (makeNumericZero resultET) resArrRefT
                     do! Wasm.for_ n (fun idx ->
@@ -1407,7 +1410,7 @@ let tryArrayInline
                 })
             | _ -> None
         | _ -> None
-    // ── Array.fold2 / forAll2 / exists2 / iter2 over two arrays: in lockstep up to the shorter one; forall2 / exists2 stop at the first pair that decides ──
+    // ── Array.fold2 / forAll2 / exists2 / iter2 over two arrays of one length (ArgumentException otherwise); forall2 / exists2 stop at the first pair that decides ──
     | "fold2" | "forAll2" | "exists2" | "iterate2" ->
         let shape =
             match selector, fableArgs with
@@ -1442,15 +1445,15 @@ let tryArrayInline
                 Some(wasm {
                     let! a = transform ctx xs
                     let! b = transform ctx ys
-                    let! la = arrayLen a
-                    let! lb = arrayLen b
-                    let! n = wasmIf (ltS la lb) la lb
+                    do! equalLengths a b
+                    let! n = arrayLen a
                     let! st = mutTy stateT init
                     let! i = mut (i32Const 0)
                     while! (wasmAnd (continues st.Val) (ltS i.Val n)) do
                         do! st.Set(next st.Val (arrayGet a i.Val xT) (arrayGet b i.Val yT))
                         do! i.Set(add i.Val (i32Const 1))
-                    return st.Val
+                    // iter2 is unit: nothing stays on the stack
+                    return! (if selector = "iterate2" then WExpr.Nop else st.Val)
                 })
             | _ -> None
     // ── Array.sortWith cmp arr — insertion sort with inline comparator ──
@@ -1577,7 +1580,7 @@ let tryArrayInline
                     let! i = index
                     let missing = ltS i (i32Const 0)
                     return! (if isTry then wasmIf missing (WExpr.Const(WConst.Null ty)) (structNew optionIdx [ i ] ty)
-                             else wasmIf missing (WExpr.Throw WExpr.Nop) i)
+                             else wasmIf missing (raiseNet Net.KeyNotFound) i)
                 })
             | None -> None
         | _ -> None
@@ -1902,7 +1905,7 @@ let tryArrayInstanceCall
             Some(wasm {
                 let! src = wArr
                 let! len = arrayLen src
-                do! wasmWhen (ltS len (i32Const 1)) (WExpr.Throw WExpr.Nop)
+                do! wasmWhen (ltS len (i32Const 1)) (raiseNet Net.Argument)
                 let! acc = mutTy elemT (arrayGet src (if back then sub len (i32Const 1) else i32Const 0) elemT)
                 let! i = mut (if back then sub len (i32Const 2) else i32Const 1)
                 while! (if back then geS i.Val (i32Const 0) else ltS i.Val len) do

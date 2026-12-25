@@ -129,6 +129,20 @@ let private getOrAddExnType (ctx: Ctx) (fullName: string) : int =
         ctx.GenericDuRegistry.[key] <- idx
         idx
 
+/// The exception object of a .NET class with this message.
+///
+/// A program that has the base library (`Exception.fs`) has these as classes, and `failwith`, `Exception(msg)` and the back end's own raises make that
+/// struct: a handler that reads `e.Message` of whatever was thrown then reads one layout, and `with :? T` sees one type.  A second struct of the same
+/// shape would be another type, and the cast to the class would fail where the program catches what the library threw.
+let exceptionObject (ctx: Ctx) (fullName: string) (message: WExpr) : WExpr =
+    let typeIdx = Map.tryFind fullName ctx.TypeRegistry |> Option.defaultWith (fun () -> getOrAddExnType ctx fullName)
+    // the fields after the message (an ArgumentException's parameter name) start empty
+    let rest =
+        match ctx.TypeDefs.[typeIdx].Def with
+        | WTypeDef.Struct(_ :: fields, _) -> fields |> List.map (fun f -> makeNumericZero f.Type)
+        | _ -> []
+    structNew typeIdx (message :: rest) (WType.Ref(typeIdx, false))
+
 let tryHandleException (ctx: Ctx) (selector: string) (wArgs: WExpr list) (ty: WType) : WExpr option =
     // `KeyNotFoundException(msg)` arrives as `KeyNotFoundException_$ctor_Z721C83C5`: the overload hash is not part of the type
     let typeName = match selector.IndexOf "_$ctor" with -1 -> selector | i -> selector.Substring(0, i)
@@ -151,26 +165,10 @@ let tryHandleException (ctx: Ctx) (selector: string) (wArgs: WExpr list) (ty: WT
         | "KeyNotFoundException"       -> Some "System.Collections.Generic.KeyNotFoundException"
         | _                            -> None
 
-    match exnFullName with
-    | None -> None
-    | Some fullName ->
-        // A program that has the base library (`Exception.fs`) has these as classes, and `failwith` and `Exception(msg)` make that struct: a handler
-        // that reads `e.Message` of whatever was thrown then reads one layout.  A second struct of the same shape would be another type, and the
-        // cast to the class would fail where the program catches what the library threw.
-        let typeIdx = Map.tryFind fullName ctx.TypeRegistry |> Option.defaultWith (fun () -> getOrAddExnType ctx fullName)
-        // Argument normalisation: exception constructors may receive a message
-        // string, no args (parameterless), or additional args.  Normalise to
-        // always produce a struct with exactly one field: message.
-        let msgArg =
-            match wArgs with
-            | []        -> WExpr.ArrayNewFixed(StringTypeIdx, [], WType.Ref(StringTypeIdx, false)) // ""
-            | msg :: _  -> msg   // first arg is always the message
-        // the fields after the message (an ArgumentException's parameter name) start empty
-        let rest =
-            match ctx.TypeDefs.[typeIdx].Def with
-            | WTypeDef.Struct(_ :: fields, _) -> fields |> List.map (fun f -> makeNumericZero f.Type)
-            | _ -> []
-        Some(structNew typeIdx (msgArg :: rest) (WType.Ref(typeIdx, false)))
+    exnFullName
+    |> Option.map (fun fullName ->
+        // the first argument is the message; no argument, the empty one
+        exceptionObject ctx fullName (List.tryHead wArgs |> Option.defaultWith (fun () -> WExpr.ArrayNewFixed(StringTypeIdx, [], WType.Ref(StringTypeIdx, false)))))
 
 /// `e.Message` of an exception whose class is not part of the program (there is no base library, so no `System.Exception` class): its struct is
 /// the one that `failwith`, `failwithf` and `Exception(msg)` make, and the message is its first field.  The cast holds for what those make; an
@@ -193,9 +191,7 @@ let throwObject (exn: WExpr) : WExpr =
 
 /// `failwith message`, for a message that is already a string: what `failwithf` does with the string it has formatted.
 let throwMessage (ctx: Ctx) (message: WExpr) : WExpr =
-    match tryHandleException ctx "Exception" [ message ] (WType.Ref(StringTypeIdx, false)) with
-    | Some exn -> throwObject exn
-    | None -> WExpr.Throw(WExpr.Nop)
+    throwObject (exceptionObject ctx Net.Exception message)
 
 // ─────────────────────────────────────────────────────────────────
 // Main dispatcher for FSharp.Core imports

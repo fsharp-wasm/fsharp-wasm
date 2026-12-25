@@ -400,7 +400,7 @@ let makeStrRepeatHelper () : WFuncDecl =
     let resGet   = localGet "$sr_res" strRef
     makeFunc "$strRepeat" [("$sr_s", strRef); ("$sr_n", WType.I32)] strRef (
         wasmIf (ltS nGet (i32Const 0))
-            (WExpr.Throw WExpr.Nop)
+            (raiseNet Net.Argument)
             (WExpr.LetMut("$sr_res", arrayNew StringTypeIdx (WExpr.Binary(WBinaryOp.Mul, nGet, arrayLen srcGet, WType.I32)) (i32Const 0) strRef,
              WExpr.LetMut("$sr_i", i32Const 0,
                 sequence [

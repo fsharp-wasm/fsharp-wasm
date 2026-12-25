@@ -13,6 +13,7 @@ open WasmGc.Runtime.LoopPrimitives
 
 open WasmGc.Patterns.ListShape
 open WasmGc.Patterns.ListPatterns
+open WasmGc.Transforms.ListTransforms
 
 open WasmGc.Util.FableQuery
 
@@ -52,7 +53,7 @@ let tryListTakeSkipSortInline
                 while! (wasmAnd (gtS n.Val (i32Const 0)) (refIsNotNull ptr.Val)) do
                     do! ptr.Set(s.Tail ptr.Val)
                     do! n.Set(sub n.Val (i32Const 1))
-                do! wasmWhen (gtS n.Val (i32Const 0)) (WExpr.Throw WExpr.Nop)      // fewer than n elements
+                do! wasmWhen (gtS n.Val (i32Const 0)) (raiseNet Net.ArgumentOutOfRange)      // fewer than n elements
                 return ptr.Val
             })
         | None -> None
@@ -63,17 +64,17 @@ let tryListTakeSkipSortInline
         | Some(elemT, consIdx) ->
             let s   = mkListShape elemT consIdx
             let gen = LabelGen "take"
-            let strict (cond: WExpr) = if selector = "take" then wasmWhen cond (WExpr.Throw WExpr.Nop) else WExpr.Nop
+            let strict (error: string) (cond: WExpr) = if selector = "take" then wasmWhen cond (raiseNet error) else WExpr.Nop
             let revCollect = wasm {
                 let! n   = mut (transform ctx nArg)
-                do! strict (ltS n.Val (i32Const 0))
+                do! strict Net.Argument (ltS n.Val (i32Const 0))
                 let! ptr = mutTy s.BaseTy (transform ctx listArg)
                 let! acc = mutTy s.BaseTy s.Nil
                 while! (wasmAnd (gtS n.Val (i32Const 0)) (refIsNotNull ptr.Val)) do
                     do! acc.Set(s.Cons (s.Head ptr.Val) acc.Val)
                     do! ptr.Set(s.Tail ptr.Val)
                     do! n.Set(sub n.Val (i32Const 1))
-                do! strict (gtS n.Val (i32Const 0))
+                do! strict Net.InvalidOperation (gtS n.Val (i32Const 0))
                 return acc.Val
             }
             Some(listRevInPlace gen s revCollect)
@@ -297,6 +298,7 @@ let tryListTakeSkipSortInline
                         acc.Val)
                     do! xp.Set(sX.Tail xp.Val)
                     do! yp.Set(sY.Tail yp.Val)
+                do! sameEnd xsArg xp.Val yp.Val
                 return! listRevInPlace gen sOut acc.Val
             })
         | _ -> None
@@ -336,6 +338,7 @@ let tryListTakeSkipSortInline
                         acc.Val)
                     do! xp.Set(sX.Tail xp.Val)
                     do! yp.Set(sY.Tail yp.Val)
+                do! sameEnd xsArg xp.Val yp.Val
                 return! listRevInPlace gen sOut acc.Val
             })
         | _ -> None
@@ -378,7 +381,7 @@ let tryListPrimitiveInline
         let elemKey = wTypeKey elemT
         match ctx.ListRegistry.TryGetValue(elemKey) with
         | true, listConsIdx ->
-            Some(structGet (cast wList (WType.Ref(listConsIdx, false))) 0 elemT)
+            Some(whenNonNull Net.Argument wList elemT (fun list -> structGet (cast list (WType.Ref(listConsIdx, false))) 0 elemT))
         | _ -> None
     | "tail", [wList] ->
         let innerFableType =
@@ -389,7 +392,7 @@ let tryListPrimitiveInline
         let elemKey = wTypeKey innerElemWType
         match ctx.ListRegistry.TryGetValue(elemKey) with
         | true, consIdx ->
-            Some(structGet (cast wList (WType.Ref(consIdx, false))) 1 listBaseRefT)
+            Some(whenNonNull Net.Argument wList listBaseRefT (fun list -> structGet (cast list (WType.Ref(consIdx, false))) 1 listBaseRefT))
         | _ -> None
     | "isEmpty", [wList] when ty = WType.I32 ->
         match exprWType wList with
@@ -472,12 +475,12 @@ let tryListPrimitiveInline
             let gen = LabelGen("item")
             Some(wasm {
                 let! cnt = mut nExpr
-                do! wasmWhen (ltS cnt.Val (i32Const 0)) (WExpr.Throw WExpr.Nop)      // ArgumentException
+                do! wasmWhen (ltS cnt.Val (i32Const 0)) (raiseNet Net.Argument)      // ArgumentException
                 let! ptr = mutTy s.BaseTy wList
-                while! (gtS cnt.Val (i32Const 0)) do
+                while! (wasmAnd (gtS cnt.Val (i32Const 0)) (refIsNotNull ptr.Val)) do
                     do! ptr.Set(s.Tail ptr.Val)
                     do! cnt.Set(sub cnt.Val (i32Const 1))
-                return s.Head ptr.Val
+                return! whenNonNull Net.Argument ptr.Val realElemT s.Head
             })
         | _ -> None
     // List.tryItem n xs: Some the n-th element, None when n is negative or past the end
@@ -510,7 +513,7 @@ let tryListPrimitiveInline
             let cmpOp = if isMin then WCompareOp.LtS else WCompareOp.GtS
             Some(wasm {
                 let! lst = wListArg
-                let! nn  = s.CastNN lst
+                let! nn  = s.NonEmpty lst
                 let headElem = structGet nn 0 elemT
                 let headTail = structGet nn 1 s.BaseTy
                 let! best = mutTy elemT headElem
@@ -572,7 +575,7 @@ let tryListPrimitiveInline
             let gen = LabelGen("last")
             Some(wasm {
                 let! lst = wList
-                let! nn  = s.CastNN lst
+                let! nn  = s.NonEmpty lst
                 let! v   = mutTy elemT (structGet nn 0 elemT)
                 let! ptr = mutTy s.BaseTy (structGet nn 1 s.BaseTy)
                 while! (refIsNotNull ptr.Val) do
@@ -580,6 +583,33 @@ let tryListPrimitiveInline
                     do! ptr.Set(s.Tail ptr.Val)
                 return v.Val
             })
+        | _ -> None
+    // List.exactlyOne / tryExactlyOne (and Seq's): the element of a list of one; for any other length ArgumentException / None
+    | ("exactlyOne" | "tryExactlyOne"), [wList] ->
+        match fableArgs with
+        | [ a ] ->
+            match listOrSeqElem a.Type with
+            | Some elem ->
+                let elemT = mapTypeKnown ctx elem
+                match ctx.ListRegistry.TryGetValue(wTypeKey elemT) with
+                | true, consIdx ->
+                    let s = mkListShape elemT consIdx
+                    let optT, some, none = optionRepr ctx elemT
+                    // the second test reads the cell, so it only runs once there is one
+                    let notOne (cell: WExpr) = WExpr.If(WExpr.RefIsNull cell, i32Const 1, refIsNotNull (s.Tail cell), WType.I32)
+                    if selector = "exactlyOne" then
+                        Some(wasm {
+                            let! lst = mutTy s.BaseTy wList
+                            do! wasmWhen (notOne lst.Val) (WExpr.Throw WExpr.Nop)
+                            return s.Head lst.Val
+                        })
+                    else
+                        Some(wasm {
+                            let! lst = mutTy s.BaseTy wList
+                            return! WExpr.If(notOne lst.Val, none, some (s.Head lst.Val), optT)
+                        })
+                | _ -> None
+            | None -> None
         | _ -> None
     // List.tryLast xs: Some the last element, None for the empty list; walks the cells and keeps the last one, so nothing is allocated on the way
     | "tryLast", [wList] ->
@@ -646,7 +676,7 @@ let tryListFindIndexInline
             Some(listSearch (LabelGen "lfind") (mkListShape elemT consIdx) (transform ctx listArg) elemT
                     (fun elem -> WExpr.Let(farg.Name, elem, wPred))
                     id
-                    (WExpr.Throw WExpr.Nop))                  // KeyNotFoundException
+                    (raiseNet Net.KeyNotFound))                  // KeyNotFoundException
         | None -> None
 
     | "tryFind", [UnaryLambda(farg, fbody); listArg] ->
@@ -737,7 +767,7 @@ let tryListFindIndexInline
                                     (sequence [idx.Set(add idx.Val (i32Const 1));
                                                cur.Set(s.Tail cur.Val); continue_ lpLbl]))
                                 WExpr.Nop, WType.Void)
-                        i32Const (-1)], WType.I32)
+                        raiseNet Net.KeyNotFound], WType.I32)
                 })
         | None -> None
     | _ -> None

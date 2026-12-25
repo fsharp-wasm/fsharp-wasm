@@ -91,6 +91,43 @@ let inline or_  a b    = WExpr.Binary(WBinaryOp.Or,   a, b, WType.I32)
 let inline xor_ a b    = WExpr.Binary(WBinaryOp.Xor,  a, b, WType.I32)
 let inline shl  a b    = WExpr.Binary(WBinaryOp.Shl,  a, b, WType.I32)
 
+// ── The exceptions generated code raises itself ──────────────────────────────
+
+/// The .NET classes of what the back end's own code raises (`List.head []`, `Array.take` past the end, …).
+[<RequireQualifiedAccess>]
+module Net =
+    [<Literal>]
+    let Exception = "System.Exception"
+    [<Literal>]
+    let Argument = "System.ArgumentException"
+    [<Literal>]
+    let ArgumentOutOfRange = "System.ArgumentOutOfRangeException"
+    [<Literal>]
+    let InvalidOperation = "System.InvalidOperationException"
+    [<Literal>]
+    let KeyNotFound = "System.Collections.Generic.KeyNotFoundException"
+    [<Literal>]
+    let IndexOutOfRange = "System.IndexOutOfRangeException"
+    [<Literal>]
+    let NullReference = "System.NullReferenceException"
+    [<Literal>]
+    let Overflow = "System.OverflowException"
+
+/// Prefix of the helpers that raise: `$raise:System.ArgumentException`.
+[<Literal>]
+let RaisePrefix = "$raise:"
+
+/// Raises `error` (a `Net` class).  A site needs no context: it calls `$raise:T`, which `buildWModule` writes with the program's class of `T`, so
+/// `with :? T` sees this as it sees `raise (T …)`.  Never a bare `Throw`: a handler would read whatever was thrown before.
+let raiseNet (error: string) : WExpr =
+    WExpr.Sequence [ WExpr.Call(RaisePrefix + error, [], WType.Void); WExpr.Throw WExpr.Nop ]
+
+/// `body` of a reference that has to be there; null raises `error` (`List.head []`, `Option.get None`).
+let whenNonNull (error: string) (value: WExpr) (ty: WType) (body: WExpr -> WExpr) : WExpr =
+    let name = freshName ()
+    let local = WExpr.LocalGet(name, exprWType value)
+    WExpr.Let(name, value, WExpr.If(WExpr.RefIsNull local, raiseNet error, body local, ty))
+
 /// `Checked.(+)` — what FSharp.Core's `sum` / `sumBy` use on integers: OverflowException instead of wrap-around.
 /// Signed overflow happened iff both operands have a sign the result does not: ((x ^ r) & (y ^ r)) < 0.
 /// Floats (and anything else) add as usual.
@@ -103,7 +140,7 @@ let checkedAdd (a: WExpr) (b: WExpr) (ty: WType) : WExpr =
         let bin op l r' = WExpr.Binary(op, l, r', ty)
         WExpr.Let("$ca_x", a, WExpr.Let("$ca_y", b, WExpr.Let("$ca_r", bin WBinaryOp.Add x y,
             WExpr.If(WExpr.Compare(WCompareOp.LtS, bin WBinaryOp.And (bin WBinaryOp.Xor x r) (bin WBinaryOp.Xor y r), zero),
-                     WExpr.Throw WExpr.Nop, r, ty))))
+                     raiseNet Net.Overflow, r, ty))))
     | _ -> WExpr.Binary(WBinaryOp.Add, a, b, ty)
 
 let inline shrS a b    = WExpr.Binary(WBinaryOp.ShrS, a, b, WType.I32)
@@ -202,9 +239,10 @@ let wasmOr  c1 c2 = WExpr.If(c1, i32One, c2, WType.I32)
 
 // ── If / when helpers ─────────────────────────────────────────────────────────
 
-/// True for expressions that always diverge (Break/Continue/Return/Throw).
-let isDivergingExpr = function
+/// True for expressions that always diverge (Break/Continue/Return/Throw, or a sequence that ends in one).
+let rec isDivergingExpr = function
     | WExpr.Break _ | WExpr.Continue _ | WExpr.Return _ | WExpr.Throw _ -> true
+    | WExpr.Sequence(_ :: _ as steps) -> isDivergingExpr (List.last steps)
     | _ -> false
 
 /// If–then–else with type inferred from branches; diverging branch uses the other type.
@@ -596,3 +634,19 @@ module Wasm =
             WExpr.Loop(lbl, seqOf [body ctrl; WExpr.Continue(lbl, [])], WType.Void),
             WType.Void)
 
+/// Two arrays walked in lockstep have the same length, or .NET raises an ArgumentException.
+let equalLengths (a: WExpr) (b: WExpr) : WExpr =
+    wasmWhen (WExpr.Compare(WCompareOp.Ne, WExpr.ArrayLen a, WExpr.ArrayLen b)) (raiseNet Net.Argument)
+
+/// `access data index` of `rav.[i]`: the index is checked against the count, not against the capacity of the array behind it
+/// (ArgumentOutOfRangeException, as on .NET).
+let atElement (arrIdx: int) (wRav: WExpr) (wIdx: WExpr) (access: WExpr -> WExpr -> WExpr) : WExpr =
+    let ravName, index = freshName (), freshName ()
+    let rav = WExpr.LocalGet(ravName, exprWType wRav)
+    let i = WExpr.LocalGet(index, WType.I32)
+    let array = WExpr.Cast(WExpr.StructGet(rav, 0, WType.Ref(arrIdx, true)), WType.Ref(arrIdx, false))
+    WExpr.Let(ravName, wRav,
+        WExpr.Let(index, wIdx,
+            WExpr.Sequence
+                [ wasmWhen (WExpr.Compare(WCompareOp.GeU, i, WExpr.StructGet(rav, 1, WType.I32))) (raiseNet Net.ArgumentOutOfRange)
+                  access array i ]))

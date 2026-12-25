@@ -500,8 +500,72 @@ module FableNormalize =
             | _ -> e
         | _ -> e
 
+    // ─────────────────────────────────────────────────────────────
+    // Pass 0 — a local generic function used at several types.
+    //     let delayed (k: 'a -> unit) = fun r -> queue.Add(fun () -> k r)
+    //     delayed f1   // f1 : int -> unit
+    //     delayed f2   // f2 : string -> unit
+    // The backend compiles a local generic lambda once, with the instance that its uses state, so two instances are one closure signature that fits neither (an illegal cast when the
+    // first is called with the second's closure).  Each distinct instance gets a copy of the function with a name of its own, and its uses call that copy; run before the uniquify pass,
+    // which gives the binders inside each copy their own names.  A function used at one instance, or at none that is known, is left as it is.
+    // ─────────────────────────────────────────────────────────────
+
+    let private specialiseLocal (e: Expr) : Expr =
+        match e with
+        | Let(ident, (Lambda _ | Delegate _ as value), body) when not ident.IsMutable && TransformDispatch.hasGenericParam ident.Type ->
+            let instanceOf (typ: Type) : Map<string, Type> = TransformDispatch.unify ident.Type typ Map.empty
+            // a use that states every type parameter it has (and not by naming a parameter of the function it is in)
+            let known (m: Map<string, Type>) : bool = not m.IsEmpty && m |> Map.forall (fun _ t -> t <> Type.Any && not (TransformDispatch.hasGenericParam t))
+            let instanceOfApply (args: Expr list) (resultType: Type) : Map<string, Type> =
+                instanceOf (List.foldBack (fun (a: Expr) acc -> Type.LambdaType(a.Type, acc)) args resultType)
+            let instanceOfCall (info: CallInfo) (resultType: Type) : Map<string, Type> =
+                instanceOf (Type.DelegateType(info.Args |> List.map (fun a -> a.Type), resultType))
+            let found : Map<string, Type> list ref = ref []
+            body
+            |> visitFromInsideOut (fun x ->
+                (match x with
+                 | CurriedApply(IdentExpr id, args, resultType, _) when id.Name = ident.Name -> found.Value <- instanceOfApply args resultType :: found.Value
+                 | Call(IdentExpr id, info, resultType, _) when id.Name = ident.Name -> found.Value <- instanceOfCall info resultType :: found.Value
+                 | IdentExpr id when id.Name = ident.Name -> found.Value <- instanceOf id.Type :: found.Value
+                 | _ -> ())
+                x)
+            |> ignore
+            let distinct = found.Value |> List.rev |> List.filter known |> List.distinct
+            if distinct.Length < 2 then e
+            else
+                let names = distinct |> List.mapi (fun i m -> m, (if i = 0 then ident.Name else ident.Name + "$s" + string (i + 1)))
+                let renamed (id: Ident) (m: Map<string, Type>) : Ident option =
+                    if not (known m) then None
+                    else
+                        match names |> List.tryFind (fun (k, _) -> k = m) with
+                        | Some(_, name) when name <> id.Name -> Some { id with Name = name }
+                        | _ -> None
+                let rewritten =
+                    body
+                    |> visitFromInsideOut (fun x ->
+                        match x with
+                        | CurriedApply(IdentExpr id, args, resultType, range) when id.Name = ident.Name ->
+                            (match renamed id (instanceOfApply args resultType) with
+                             | Some id' -> CurriedApply(IdentExpr id', args, resultType, range)
+                             | None -> x)
+                        | Call(IdentExpr id, info, resultType, range) when id.Name = ident.Name ->
+                            (match renamed id (instanceOfCall info resultType) with
+                             | Some id' -> Call(IdentExpr id', info, resultType, range)
+                             | None -> x)
+                        | IdentExpr id when id.Name = ident.Name ->
+                            (match renamed id (instanceOf id.Type) with
+                             | Some id' -> IdentExpr id'
+                             | None -> x)
+                        | _ -> x)
+                // each copy has the types of its instance in place of the type parameters (a parameter has one name in the whole function: two copies that kept it would be told apart by nothing)
+                let copy (name: string, m: Map<string, Type>) (inner: Expr) : Expr =
+                    Let({ ident with Name = name; Type = resolveInlineType m ident.Type }, replaceGenericArgs value m, inner)
+                names |> List.rev |> List.fold (fun inner (m, name) -> copy (name, m) inner) rewritten
+        | _ -> e
+
     /// Normalise one function body. `paramNames` are bound by the caller (function arguments).
     let normalizeBody (paramNames: string list) (body: Expr) : Expr =
+        let body = body |> visitFromInsideOut specialiseLocal
         let namer = UniqueNamer.Create(collectNames paramNames body, paramNames)
 
         body

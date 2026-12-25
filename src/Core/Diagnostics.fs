@@ -82,6 +82,8 @@ module Code =
     let ValuelessBinding   = "WGC010"
     /// A language feature the backend cannot compile (reported instead of crashing or miscompiling).
     let Unsupported        = "WGC011"
+    /// The translation calls a function of the base library that the program does not compile.
+    let MissingLibrary     = "WGC012"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Diagnostic bag

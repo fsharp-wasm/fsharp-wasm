@@ -374,6 +374,8 @@ check("arrayLastHead: Array.last and Array.head of int, float32 and string array
 check("failwithfMessage: failwithf formats the message of the exception", 12, exp.testFailwithfMessage());
 check("failwithfUnit: failwithf in a unit function, with a hole and without", 1205, exp.testFailwithfUnit());
 check("arrayCountBy: Array.countBy counts by key in order of first appearance", 2214032, exp.testArrayCountBy());
+check("listCountBy: List.countBy counts by key in order of first appearance", 214032, exp.testListCountBy());
+check("listSeqExactlyOne: List/Seq.exactlyOne and tryExactlyOne", 1428216476, exp.testListSeqExactlyOne());
 check("unitClosureByPartialApplication: send c = fun () -> …, partially applied, used as a callback", 210, exp.testUnitClosureByPartialApplication());
 check("arrayReduceBackReplicate: Array.reduceBack folds from the right, Array.replicate, Array.sortInPlaceWith", -662924878, exp.testArrayReduceBackReplicate());
 check("arrayTryHeadExactlyOne: Array.tryHead, exactlyOne, tryExactlyOne", -746938089, exp.testArrayTryHeadExactlyOne());
@@ -1292,6 +1294,15 @@ check("a local bound to a value with an unresolved type argument: passed on", 42
 check("a local bound to a value with an unresolved type argument: returned", 5, (() => { const r = exp.testGeneralisedLocalReturn(5); return r === undefined ? -1 : 5; })());
 check("a local bound to a value with an unresolved type argument: in a list", 75 + 85 + 4, exp.testGeneralisedLocalList());
 check("a local bound to a value with an unresolved type argument: an option", 103, exp.testGeneralisedLocalOption());
+check("a local generic function used at two types: int and string, three uses", 111, exp.testGenericLocalTwoTypes());
+check("the same with its arguments given together", 11, exp.testGenericLocalTwoTypesUncurried());
+check("a local generic function used at two types in a copy of a record", 11, exp.testGenericLocalInRecordCopy());
+check("a unit list: its cells keep the tail as field 1 (map, rev, append, cons, equality)", 36331, exp.testUnitList(3));
+check("equality of a tuple and an option that hold a unit", 11, exp.testUnitFieldEquality());
+
+check("choose of a partial application: an int option and a string option", 37087, exp.testChooseOfFunctionValue());
+
+check("a list of unit, built, walked, reversed, appended, mapped and compared", 603366, exp.testUnitListWalked());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

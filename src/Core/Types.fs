@@ -289,6 +289,16 @@ type Ctx =
                            { Name = "length";   Type = WType.I32;                       Mutable = true }
                            { Name = "capacity"; Type = WType.I32;                       Mutable = true }
                        ], None) })
+        // Pre-register $Utf16 = (array (mut i16)) (index 4): the `wasm:js-string` builtins take exactly this type, and it is that type only while it is alone in its recursion
+        // group.  Registered where it is first needed, it could end up between a type and one it refers forward to, and the imports did not link.  With StringMode.I16 it is $WasmStr.
+        let arrays = System.Collections.Generic.Dictionary<string, int>()
+        let utf16 =
+            match stringMode with
+            | I16 -> StringTypeIdx
+            | I32 ->
+                typeDefs.Add({ Name = "$Utf16"; Def = WTypeDef.Array(WType.I16, true) })
+                typeDefs.Count - 1
+        arrays.["GcArr_" + wTypeKey WType.I16] <- utf16
         {
             Locals = Map.empty
             ScopeMaps = Map.empty
@@ -300,7 +310,7 @@ type Ctx =
             TupleRegistry = System.Collections.Generic.Dictionary<string, int>()
             OptionRegistry = System.Collections.Generic.Dictionary<string, int>()
             ListRegistry = System.Collections.Generic.Dictionary<string, int>()
-            ArrayRegistry = System.Collections.Generic.Dictionary<string, int>()
+            ArrayRegistry = arrays
             RefRegistry = System.Collections.Generic.Dictionary<string, int>()
             GenericDuRegistry = System.Collections.Generic.Dictionary<string, int>()
             FuncTypeRegistry = System.Collections.Generic.Dictionary<string, int>()

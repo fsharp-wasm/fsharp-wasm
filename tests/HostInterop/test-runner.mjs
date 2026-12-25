@@ -18,6 +18,7 @@ const imports = {
     onText: (cb) => { registered.text = cb; },
     onMixed: (cb) => { registered.mixed = cb; },
     later: (cb) => { registered.later = cb; },
+    stamp: () => 3,
     names: () => ["a", "bb", "ccc"],
     withNames: (cb) => cb(["a", "bb", "ccc"]),
     isEven: (n) => n % 2 === 0,
@@ -52,6 +53,8 @@ const check = (name, expected, actual) => {
 check("string both ways, non-ASCII", 6, exp.testShout());
 check("JS null arrives as the empty string", 0, exp.testNullIsEmpty());
 check("host reads an F# string (surrogate pair = 2 units)", 8, exp.testStringToJs());
+check("two exceptions of one shape, with the strings of the builtins between them", 12, exp.testFirst() * 10 + exp.testSecond());
+check("a host function called length is the host's, beside a list", 53, exp.testHostLength());
 check("closure called by the host updates a captured mutable", 10, exp.testEach());
 check("closure with a result and two arguments", 12.5, exp.testFold());
 check("string array result", 6, exp.testNames());
@@ -85,6 +88,8 @@ check("callbacks delivered later", "hi;there;x|1.5|7;later;", reported);
   check("closure table does not grow (ids are reused)", true, secondRound <= firstRound);
   console.log(`      highest id: first round ${firstRound}, second round ${secondRound}`);
 }
+
+check("a host import keeps its meaning next to a program function of its name", 337, exp.testHostNameTakenByTheProgram());
 
 // the surface of the module: the exports the host needs, no more
 const names = Object.keys(exp);

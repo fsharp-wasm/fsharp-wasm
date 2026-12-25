@@ -109,6 +109,25 @@ let private runCmd (exe: string) (args: string) : bool =
 
 // ─────────────────────────────────────────────────────────────────
 
+/// The helpers of the base library that the translation calls by name (`MathHelpers_exp`, `ParseHelpers_isWhole`): without them the module does not validate, so the
+/// program is refused and told what it lacks.
+let private requireLibraryHelpers (ctx: T.Ctx) =
+    let defined = System.Collections.Generic.HashSet<string>(ctx.Functions |> Seq.map (fun f -> f.Name))
+    let isMissing (name: string) = (name.StartsWith "MathHelpers_" || name.StartsWith "ParseHelpers_") && not (defined.Contains name)
+    let missing =
+        (Map.empty, ctx.Functions)
+        ||> Seq.fold (fun found f ->
+            f.Body
+            |> WasmGc.Core.Traverse.fold (fun found e ->
+                match e with
+                | WasmGc.Core.AST.WExpr.Call(name, _, _) when isMissing name -> Map.add name f.Name found
+                | _ -> found) found)
+    for KeyValue(name, user) in missing do
+        ctx.Diagnostics.Error(
+            WasmGc.Core.Diagnostics.Code.MissingLibrary, WasmGc.Core.Diagnostics.SourceLoc.Unknown, user,
+            $"'{name}' is in the Math group of FSharp.Wasm.Core, which this program does not compile",
+            "set the MSBuild property FSharpWasmCoreOnly to Collections;Math (see FSharp.Wasm.Core.props), or reference FSharp.Wasm.Core.fsproj")
+
 /// Compile one file of a Fable project into a WasmGC output.
 /// On all files except the last: accumulates declarations into the shared Ctx.
 /// On the last file: finalizes and emits WAT + .wasm binary.
@@ -205,6 +224,7 @@ let compileFile (com: Compiler) (projectFile: string) (isSilent: bool) (outPath:
                 // Dump the Fable AST first: it is what you need when the transform itself reports errors.
                 let opts = Phases.optionsFromEnv ()
                 Phases.phase0_Input opts declarations |> ignore
+                requireLibraryHelpers finalCtx
                 finalCtx.Diagnostics.FailOnErrors("Fable → WExpr")
 
                 // Call the full pipeline defined in Phases.fs

@@ -85,6 +85,15 @@ type Holder = { Name: string; Thing: JsObj }
 
 let mutable private collected = ""
 
+// Two exceptions of one shape are put into one `rec` group so that a type test tells them apart, and with them every type registered in between.  The i16 array of the
+// `js-string` builtins is first needed by the strings below: inside that group it was another type than the one the builtins take, and the module did not link.
+exception First of int
+
+let testFirst () : int =
+    try raise (First 1) with
+    | First n -> n
+    | _ -> 0
+
 /// A string crosses both ways, non-ASCII included: "héllo" → "HÉLLO!".
 let testShout () : int =
     let s = shout "héllo"
@@ -198,3 +207,26 @@ let testJsObjEquality () : int =
     + (if JsCase a = JsCase a && JsCase a <> JsCase b then 100 else 0)
     + (if hash h1 = hash h2 then 1000 else 0)
     + (if List.contains (JsCase a) [ JsCase b; JsCase a ] then 10000 else 0)
+
+/// The host's `stamp` and a function of the program of that name are two things, when it is called and when it is handed on as a value.
+[<Import("stamp", "host.js")>]
+let hostStamp () : float = nativeOnly
+
+let private stamp () : int = 7
+
+let testHostNameTakenByTheProgram () : int =
+    let read (clock: unit -> float) = int (clock ())
+    int (hostStamp ()) * 100 + read hostStamp * 10 + stamp ()   // 300 + 30 + 7
+
+exception Second of int
+
+let testSecond () : int =
+    try raise (Second 2) with
+    | First _ -> 0
+    | Second n -> n
+    | _ -> 0
+
+/// A function of the host called `length` is not `List.length`: it was, once the program had a list.
+let testHostLength () : int =
+    let xs = [ 1; 2; 3 ]
+    jsLength "wörld" * 10 + List.length xs   // 53
