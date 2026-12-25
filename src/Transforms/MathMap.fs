@@ -66,8 +66,6 @@ let dispatchMathCall (name: string) (wArgs: WExpr list) (ty: WType) (unsigned: b
             WExpr.If(WExpr.Compare(WCompareOp.LtS, WExpr.Unary(WUnaryOp.Abs, x, WType.F64), WExpr.Const(WConst.F64 1e16)),
                      WExpr.Binary(WBinaryOp.DivS, WExpr.Unary(WUnaryOp.Nearest, WExpr.Binary(WBinaryOp.Mul, x, p10, WType.F64), WType.F64), p10, WType.F64),
                      x, WType.F64))
-    | ("round" | "nearest"), [arg; _], WType.F64 -> WExpr.Unary(WUnaryOp.Nearest, arg, WType.F64)
-    | ("round" | "nearest"), [arg; _], WType.F32 -> WExpr.Unary(WUnaryOp.Nearest, arg, WType.F32)
     // min
     | "min", [a; b], WType.F64 -> WExpr.Binary(WBinaryOp.Min, a, b, WType.F64)
     | "min", [a; b], WType.F32 -> WExpr.Binary(WBinaryOp.Min, a, b, WType.F32)

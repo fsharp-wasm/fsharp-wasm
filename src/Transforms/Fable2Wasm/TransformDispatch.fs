@@ -348,6 +348,26 @@ let private (|CharFunction|_|) (name: string) =
 let private (|CharFunctionAt|_|) (name: string) =
     if name.StartsWith "is" && name.EndsWith "2" then (|CharFunction|_|) (name.Substring(0, name.Length - 1)) else None
 
+/// `Math.Round` / `MathF.Round` of a float with digits, a `MidpointRounding` mode or both.  A constant number of digits and the default mode are inline
+/// arithmetic; anything else is the runtime helper, which has the ranges and the exceptions of .NET.
+let private roundTo (ctx: Ctx) (args: Fable.Expr list) (wArgs: WExpr list) : WExpr option =
+    let isMode (e: Fable.Expr) =
+        match e.Type with
+        | Fable.Type.Number(_, Fable.NumberInfo.IsEnum ent) -> ent.FullName = "System.MidpointRounding"
+        | _ -> false
+    let parts =
+        match args, wArgs with
+        | [ _; m ], [ x; mode ] when isMode m -> Some(x, i32Const 0, mode)
+        | [ _; _ ], [ x; digits ] -> Some(x, digits, i32Const 0)
+        | [ _; _; _ ], [ x; digits; mode ] -> Some(x, digits, mode)
+        | _ -> None
+    parts |> Option.bind (fun (x, digits, mode) ->
+        match exprWType x, digits, mode with
+        | WType.F64, WExpr.Const(WConst.I32 d), WExpr.Const(WConst.I32 0) when d >= 0 && d <= 15 -> Some(dispatchMathCall "round" [ x; digits ] WType.F64 false)
+        | WType.F64, _, _ -> Some(WExpr.Call(ctx.UseHelper("$roundF64"), [ x; digits; mode ], WType.F64))
+        | WType.F32, _, _ -> Some(WExpr.Call(ctx.UseHelper("$roundF32"), [ x; digits; mode ], WType.F32))
+        | _ -> None)
+
 /// `String.Join(sep, xs)` with non-string elements: each element is converted first (`string x`).
 let private stringifyItems (ctx: Ctx) (itemsType: Fable.Type) (items: WExpr) : WExpr =
     let isString (t: Fable.Type) = (t = Fable.Type.String)
@@ -625,6 +645,11 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         WExpr.Unary(WUnaryOp.Neg, arg, WType.F32)
     | ("op_UnaryNegation_Float64" | "op_UnaryNegation"), [arg], WType.F64 ->
         WExpr.Unary(WUnaryOp.Neg, arg, WType.F64)
+
+    | "round", (x :: _ :: _), _ when (match exprWType x with WType.F64 | WType.F32 -> true | _ -> false) ->
+        match roundTo ctx info.Args wArgs with
+        | Some rounded -> rounded
+        | None -> failwithf "round with %d arguments" wArgs.Length
 
     // Math helpers imported from fable-library/Double.js, Util.js etc.
     // Route these through dispatchMathCall so they get proper WasmIR.
