@@ -11,6 +11,8 @@
   <ItemGroup>
     <Compile Include="Numbers.fs" />
     <Compile Include="Totals.fs" />
+    <Compile Include="Dom.fs" />
+    <Compile Include="Render.fs" />
     <Content Include="*.fsproj;**/*.fs" Exclude="obj/**;bin/**" Pack="true" PackagePath="fable/" />
   </ItemGroup>
 </Project>
