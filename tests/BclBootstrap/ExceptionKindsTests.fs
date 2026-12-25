@@ -23,6 +23,24 @@ let private kind (action: unit -> unit) : int =
     | :? FormatException -> 11
     | _ -> 9
 
+/// The operators of `Operators.Checked`, which the other code of this file does not use.
+module private Ops =
+    open Microsoft.FSharp.Core.Operators.Checked
+
+    let add (a: int) (b: int) = a + b
+    let mulU (a: uint32) (b: uint32) = a * b
+    let subL (a: int64) (b: int64) = a - b
+    let mulL (a: int64) (b: int64) = a * b
+    let mulUL (a: uint64) (b: uint64) = a * b
+    let addS (a: sbyte) (b: sbyte) = a + b
+    let subB (a: byte) (b: byte) = a - b
+    let neg (a: int) = -a
+    let toByte (a: int) = byte a
+    let toInt (a: int64) = int a
+    let toUInt64 (a: float) = uint64 a
+    let toInt64 (a: float) = int64 a
+    let toChar (a: int) = char a
+
 let private none () : int list = []
 let private empty () : int[] = [||]
 let private one () = [ 1 ]
@@ -128,6 +146,20 @@ let private cases () : (int * (unit -> unit)) list =
       8, fun () -> ignore (Int32.Parse "99999999999")
       8, fun () -> ignore (byte "256")
       8, fun () -> ignore (uint32 "-1")
+      8, fun () -> ignore (Ops.add Int32.MaxValue 1)
+      8, fun () -> ignore (Ops.mulU 65536u 65536u)
+      8, fun () -> ignore (Ops.subL Int64.MinValue 1L)
+      8, fun () -> ignore (Ops.mulL -1L Int64.MinValue)
+      8, fun () -> ignore (Ops.mulL 3037000500L 3037000500L)
+      8, fun () -> ignore (Ops.mulUL 4294967296UL 4294967296UL)
+      8, fun () -> ignore (Ops.addS 127y 1y)
+      8, fun () -> ignore (Ops.subB 0uy 1uy)
+      8, fun () -> ignore (Ops.neg Int32.MinValue)
+      8, fun () -> ignore (Ops.toByte 256)
+      8, fun () -> ignore (Ops.toInt 3000000000L)
+      8, fun () -> ignore (Ops.toUInt64 -1.0)
+      8, fun () -> ignore (Ops.toInt64 nan)
+      8, fun () -> ignore (Ops.toChar 65536)
       0, fun () -> ignore (Seq.zip (one ()) (none ()) |> Seq.length)
       0, fun () -> ignore (Seq.map2 (+) (one ()) (none ()) |> Seq.length)
       0, fun () -> ignore (Seq.iter2 (fun a b -> ()) (one ()) (none ()))
@@ -160,6 +192,15 @@ let testParseValues () : int =
     + (if int16 "-32768" = -32768s && byte "255" = 255uy then 0 else 4)
     + (if float " -2.25e1 " = -22.5 && float32 "1.5" = 1.5f && Double.Parse "1,5" = 15.0 then 0 else 8)
     + (if Convert.ToInt32 "41" = 41 && Convert.ToDouble "0.5" = 0.5 then 0 else 16)
+
+/// The values of checked operations at the ends of their types; 0: all as on .NET, else the bits of the ones that differ.
+let testCheckedValues () : int =
+    (if Ops.add 2147483646 1 = Int32.MaxValue && Ops.neg Int32.MaxValue = -2147483647 then 0 else 1)
+    + (if Ops.mulU 65535u 65537u = UInt32.MaxValue && Ops.mulUL 4294967295UL 4294967297UL = UInt64.MaxValue then 0 else 2)
+    + (if Ops.mulL -3037000499L 3037000499L = -9223372030926249001L && Ops.subL -1L Int64.MaxValue = Int64.MinValue then 0 else 4)
+    + (if Ops.addS -127y -1y = -128y && Ops.subB 255uy 255uy = 0uy && Ops.toByte 255 = 255uy then 0 else 8)
+    + (if Ops.toUInt64 18446744073709549568.0 = 18446744073709549568UL && Ops.toUInt64 -0.9 = 0UL && Ops.toInt64 -9223372036854775808.0 = Int64.MinValue then 0 else 16)
+    + (if Ops.toInt -2147483648L = Int32.MinValue && Ops.toChar 65535 = '\uffff' then 0 else 32)
 
 let testInvalidArgMessage () : int =
     try invalidArg "a" "b" with :? ArgumentException as e -> (if e.Message = "b (Parameter 'a')" then 1 else 0)

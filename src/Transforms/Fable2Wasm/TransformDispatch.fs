@@ -561,6 +561,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             fun () -> ResizeArrayOps.tryImport   eval ctx importStem sel info.Args typ
             fun () -> Array2DOps.tryImport       eval ctx sel info.Args typ
             fun () -> ParseOps.tryImport         ctx importStem sel info.Args wArgs ty
+            fun () -> CheckedOps.tryImport       importStem sel info.Args wArgs typ
             fun () -> tryLibraryCall             ctx eval importInfo info typ
             // ── List combinators ────────────────────────────────────────────────────
             fun () -> tryListFoldInline           eval ctx sel info.Args
