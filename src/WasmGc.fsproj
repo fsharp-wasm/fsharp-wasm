@@ -134,6 +134,7 @@
     <!-- New modularized Fable2Wasm components -->
     <Compile Include="Transforms/Fable2Wasm/TransformConstruct.fs" />
     <Compile Include="Transforms/ClosureBuilder.fs" />
+    <Compile Include="Transforms/LazyValues.fs" />
     <Compile Include="Transforms/ObjectExprBuilder.fs" />
     <Compile Include="Transforms/HostInterop.fs" />
     <Compile Include="Transforms/Fable2Wasm/TransformClosure.fs" />

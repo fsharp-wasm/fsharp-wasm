@@ -534,6 +534,11 @@ let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: 
             // the type arguments the call states are those of F#'s own function (`Map.fold<'Key,'T,'State>`), in its order: the library's say theirs by the types of the arguments instead
             trySpecializeCall ctx eval name (Some(resolveImportPath ctx importInfo.Path)) { info with Args = args; GenericArgs = [] } typ
 
+let private isLazyType (t: Type) =
+    match t with
+    | DeclaredType(entity, _) -> isLazyEntity entity.FullName
+    | _ -> false
+
 let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) (wArgs: WExpr list) : WExpr =
     if isRecordConstructorCall ctx importInfo.Selector info typ then recordDefault ctx typ wArgs else
     let ty = mapTypeKnown ctx typ
@@ -603,6 +608,9 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             wArgs |> List.map (fun w -> collectionBindings ctx eval w |> Option.defaultValue w)
         | _ -> wArgs
     match sel, wArgs, ty with
+    // ── lazy values: the front end hands them to its library's `Util` ──
+    | "Lazy", factory :: _, _ when isLazyType typ -> LazyValues.create ctx ty factory
+    | "lazyFromValue", [ value ], _ when isLazyType typ -> LazyValues.ofValue ty value
     // ── `string` of a list (or an array, which Fable hands the same call): "[1; 2; 3]", each element as `string` gives it ──
     | "seqToString", [ items ], WType.Ref(si, _) when si = StringTypeIdx && not info.Args.IsEmpty ->
         let strRef = WType.Ref(StringTypeIdx, false)

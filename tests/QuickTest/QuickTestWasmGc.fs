@@ -6376,3 +6376,26 @@ let private Long = Thousand + Thousand + Thousand + Thousand + Thousand + Thousa
 let testLongStringLiteral () : int =
     let text = Long
     text.Length * 100 + int text.[10999] - int '0'
+
+// ── `lazy` and `Lazy<'T>` ────────────────────────────────────────────────────
+
+let mutable private lazyMade = 0
+let private lazyCell = lazy (lazyMade <- lazyMade + 1; 41)
+let private lazyText = System.Lazy<string>(fun () -> lazyMade <- lazyMade + 100; "abcd")
+let private lazyNothing = lazy (lazyMade <- lazyMade + 1000)
+type LazyHolder = { Big: Lazy<float>; Name: string }
+let private lazyTwice (x: Lazy<int>) = x.Value + x.Force()
+
+let testLazy () : int =
+    let before = if lazyCell.IsValueCreated then 1 else 0
+    let a = lazyTwice lazyCell
+    let after = if lazyCell.IsValueCreated then 1 else 0
+    let b = lazyText.Value.Length + lazyText.Value.Length
+    lazyNothing.Force()
+    lazyNothing.Force()
+    let h = { Big = lazy (lazyMade <- lazyMade + 10000; 2.5); Name = "n" }
+    let c = int (h.Big.Value * 2.0) + h.Name.Length
+    let d = Lazy<int>.CreateFromValue(7).Value
+    let captured = [ 1; 2; 3 ] |> List.map (fun i -> lazy (i * 10))
+    let e = captured |> List.sumBy (fun l -> l.Value + l.Value)
+    lazyMade * 1000 + a + b * 10 + c * 100 + d * 1 + e + before * 7 + after * 9

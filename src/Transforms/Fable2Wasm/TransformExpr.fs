@@ -564,6 +564,16 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
         let _refTypeIdx = getOrAddRefCellType ctx innerWType  // ensure registered
         cellGet wObj innerWType
 
+    // ── lazy values: `.Value`, `.Force()` and `.IsValueCreated` come as field reads ──
+    | Fable.Expr.Get(expr, GetKind.FieldGet fi, _, _)
+          when (match expr.Type with
+                | Fable.Type.DeclaredType(e, _) -> isLazyEntity e.FullName
+                | _ -> false) ->
+        let wObj = transformExpr ctx expr
+        match expr.Type with
+        | Fable.Type.DeclaredType(_, [ valueType ]) when fi.Name = "Value" -> LazyValues.force ctx wObj valueType
+        | _ -> LazyValues.isValueCreated wObj
+
     // ── Record/struct field access (Phase 3) ────────────
     | Fable.Expr.Get(expr, GetKind.FieldGet fieldInfo, typ, _) ->
         let wExpr = transformExpr ctx expr

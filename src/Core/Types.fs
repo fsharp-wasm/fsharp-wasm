@@ -476,6 +476,25 @@ let isRefCellEntity (fullName: string) =
     || fullName.StartsWith("Microsoft.FSharp.Core.outref`", System.StringComparison.Ordinal)
     || fullName.StartsWith("Microsoft.FSharp.Core.inref`", System.StringComparison.Ordinal)
 
+let isLazyEntity (fullName: string) = fullName = "System.Lazy`1"
+
+/// Get or create the struct type of a `Lazy<T>`: the value (a reference is stored nullable, as in a ref cell) and the function that makes it (LazyValues).
+let getOrAddLazyType (ctx: Ctx) (innerWType: WType) : int =
+    let stored = match innerWType with WType.Ref(i, _) -> WType.Ref(i, true) | t -> t
+    let key = "lazy:" + wTypeKey stored
+    match ctx.RefRegistry.TryGetValue(key) with
+    | true, idx -> idx
+    | false, _ ->
+        let idx = ctx.TypeDefs.Count
+        ctx.TypeDefs.Add(
+            { Name = $"Lazy_{idx}"
+              Def =
+                WTypeDef.Struct(
+                    [ { Name = "value"; Type = stored; Mutable = true }
+                      { Name = "factory"; Type = WType.Ref(AnyFnTypeIdx, true); Mutable = true } ], None) })
+        ctx.RefRegistry.[key] <- idx
+        idx
+
 /// Get or create the mutable 1-field box struct type for FSharpRef<T>.  A cell of references stores them nullable: a
 /// cell exists before it is assigned (an `out` argument starts as null), so `T` and `T | null` share one cell type and
 /// a read of a non-nullable `T` is a cast (`cellGet`).
@@ -695,6 +714,8 @@ let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
         // `FSharpRef<T>`, `inref<T>`, `outref<T>` hold T; `byref<T, kind>` has the access kind as a second argument
         let innerT = match genericArgs with | t :: _ -> mapTypeKnown ctx t | [] -> WType.I32
         WType.Ref(getOrAddRefCellType ctx innerT, false)
+    | Fable.Type.DeclaredType(entRef, [ valueType ]) when isLazyEntity entRef.FullName ->
+        WType.Ref(getOrAddLazyType ctx (mapTypeKnown ctx valueType), false)
     // `Map<'K,'V>` and `Set<'T>`: the instantiation of the base library's handle, when the project has it
     | Fable.Type.DeclaredType(entRef, genericArgs) when libraryTypeName entRef.FullName <> entRef.FullName && ctx.DeclaredTypes.ContainsKey(libraryTypeName entRef.FullName) ->
         let libName = libraryTypeName entRef.FullName

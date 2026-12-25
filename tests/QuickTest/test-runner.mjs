@@ -1298,6 +1298,7 @@ check("a while in an array and in a list comprehension", 11155, exp.testWhileInC
 check("TrueForAll of a ResizeArray: empty, all, not all", 110, exp.testResizeArrayTrueForAll(5));
 check("Seq.concat of arrays, ResizeArrays and lists", 12476235, exp.testSeqConcatOfArrays());
 check("a string literal longer than array.new_fixed takes", 1100009, exp.testLongStringLiteral());
+check("lazy: made once, read by Value, Force and IsValueCreated", 11101898, exp.testLazy());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
