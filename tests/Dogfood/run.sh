@@ -77,7 +77,7 @@ case "$WHAT" in
     export FSHARP_WASM_CORE_DIR="$GFX/lib/fsharp-wasm-core"   # the core library of the pin of fsharp-wasm-graphics, as its own build takes it
     export FSHARP_WASM_DIR="$ROOT"                           # the host of the compiled modules (tests/HostInterop/host.mjs), for build/wasm-run.mjs
     dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
-    for t in "ChartsTests charts" "ChartsLiveTests chartslive" "DiagramsTests diagrams" "PlotTests plot" "PlotLiveTests plotlive" "InteractTests interact"; do
+    for t in "ChartsTests charts" "ChartsLiveTests chartslive" "DiagramsTests diagrams" "PlotTests plot" "PlotLiveTests plotlive" "FiguresTests figures" "InteractTests interact"; do
       set -- $t
       echo "==> Compiling FSharp.Graphics.$1 (plain checks: they run as they are under .NET)..."
       compile "$GFX/tests/FSharp.Graphics.$1" "$OUT/$1"
