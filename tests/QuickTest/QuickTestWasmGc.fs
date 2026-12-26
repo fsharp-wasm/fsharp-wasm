@@ -5773,6 +5773,31 @@ let testFoldOfOption (n: int) : int =
     let inline_ = [ n; n ] |> List.fold (fun node limit -> node |> Option.bind (stepDeeper limit)) (Some start)
     stateDepth ofList + 10 * stateDepth ofArray + 100 * stateDepth ofSeq + 1000 * stateDepth back + 10000 * stateDepth inline_
 
+// ── A generic value is evaluated where it is used ───────────────────────────
+// `let v<'T> = …` is a type function: it has no value of its own. It was also initialised once at start-up, as if `'T` were `int`, which ran what F# never runs
+// and, for a generic class, wrote a module that did not validate (found by `Codec.record` of the core).
+
+let mutable private genericEvaluations = 0
+
+[<GeneralizableValue>]
+let private countedList<'T> : 'T list =
+    genericEvaluations <- genericEvaluations + 1
+    []
+
+let private evaluationsAtStartUp = genericEvaluations
+
+type GenericMaker<'T>() =
+    member _.Make(value: 'T) : 'T option = Some value
+
+[<GeneralizableValue>]
+let private maker<'T> : GenericMaker<'T> = GenericMaker<'T>()
+
+let testGenericValue (n: int) : int =
+    let before = genericEvaluations
+    let texts : string list = string n :: countedList
+    let numbers : float list = float n :: countedList
+    evaluationsAtStartUp * 1000 + (genericEvaluations - before) * 100 + texts.Length * 10 + (maker.Make numbers.Length).Value
+
 // ── Ordering of unsigned numbers ──────────────────────────────────────────
 
 /// uint32 and uint64 are the same i32 and i64 as the signed types, and 2^31 and 2^63 are the first numbers that order differently: the operators, `compare`, `max` and `min`, List.sort and Array.sort,

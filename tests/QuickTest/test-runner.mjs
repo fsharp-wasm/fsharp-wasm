@@ -1113,6 +1113,7 @@ check("Result.map over a unit payload into unit: Error (5)", 2, exp.testResultMa
 check("unit[]: made, init, map, set, get (4)", 731065, exp.testUnitArray(4));
 check("a fold whose state starts as Some (4)", 22222, exp.testFoldOfOption(4));
 check("a fold whose state starts as Some and becomes None (0)", -11111, exp.testFoldOfOption(0));
+check("a generic value is evaluated where it is used, not at start-up (3)", 211, exp.testGenericValue(3));
 check("Result over a unit payload: MapErrorUnitOk (4)", 1, exp.testResultMapErrorUnitOk(4));
 check("Result over a unit payload: MapErrorUnitOk (5)", 4, exp.testResultMapErrorUnitOk(5));
 check("Result over a unit payload: MapErrorUnitError (4)", 4, exp.testResultMapErrorUnitError(4));
