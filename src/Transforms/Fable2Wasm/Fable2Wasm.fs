@@ -150,7 +150,7 @@ let private reserveTypes (ctx: Ctx) (decls: Declaration list) : Ctx =
             elif ent.IsFSharpUnion && not (ent.UnionCases |> List.forall (fun u -> u.UnionCaseFields.IsEmpty)) then
                 // the base and one subtype per case, at consecutive indices
                 let baseIdx = c.TypeDefs.Count
-                c.TypeDefs.Add({ Name = name; Def = WTypeDef.Struct([ { Name = "tag"; Type = WType.I32; Mutable = false } ], None) })
+                addUnionBase c name
                 ent.UnionCases |> List.iteri (fun i _ -> c.TypeDefs.Add({ Name = $"{name}#{i}"; Def = WTypeDef.Struct([], Some baseIdx) }))
                 (c.WithTypeEntry(name, baseIdx), ent.UnionCases |> List.indexed)
                 ||> List.fold (fun c' (i, _) -> c'.WithTypeEntry($"{name}#{i}", baseIdx + 1 + i))
@@ -286,9 +286,7 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
                         c.WithTypeEntry($"{classDecl.Entity.FullName}#{i}", baseIdx + 1 + i)) ctx'
                 // reserve every case slot before mapping any field (a field's type may register new types), unless `reserveTypes` did
                 if reserved.IsNone then
-                    ctx.TypeDefs.Add(
-                        { Name = classDecl.Entity.FullName
-                          Def = WTypeDef.Struct([{ Name = "tag"; Type = WType.I32; Mutable = false }], None) })
+                    addUnionBase ctx classDecl.Entity.FullName
                     cases |> List.iteri (fun i _ ->
                         ctx.TypeDefs.Add({ Name = $"{classDecl.Entity.FullName}#{i}"; Def = WTypeDef.Struct([], Some baseIdx) }))
                 cases |> List.iteri (fun i case ->
@@ -376,8 +374,12 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
                                 let ty = mapTypeKnown ctx' a.Type
                                 if ty = WType.Void then None else Some(a.Name, ty))
                         let retTy = WType.Ref(typeIdx, false)
-                        let ctorFunc = TransformDispatch.buildClassCtor transformExpr ctx' ctorDecl retTy ctorParams ctorDecl.Name |> resolveLocals
-                        ctx'.Functions.Add(ctorFunc)
+                        let baseClass = Option.map2 (fun (b: Fable.DeclaredType) call -> b.Entity.FullName, call) ent.BaseType classDecl.BaseCall
+                        let funcs =
+                            TransformDispatch.buildClassCtor transformExpr ctx' classDecl.Entity.FullName baseClass ctorDecl retTy ctorParams ctorDecl.Name
+                            |> List.map resolveLocals
+                        funcs |> List.iter ctx'.Functions.Add
+                        let ctorFunc = funcs.Head
                         // Register synthesized constructor for cross-file import dispatch.
                         // Fable uses the full qualified name (e.g. "ArgumentException_$ctor_Z...") as
                         // the import selector when calling from a different file.
@@ -428,21 +430,11 @@ let private dropUnreferenced (ctx: Ctx) (funcs: WFuncDecl list) : WFuncDecl list
     // are added later by the BCL registry are not in `funcs`
     funcs |> List.filter (fun f -> kept.Contains f.Name)
 
-/// .NET's messages of the exceptions the back end raises itself.
-let private raiseMessages =
-    Map [ Net.Argument, "Value does not fall within the expected range."
-          Net.ArgumentOutOfRange, "Specified argument was out of the range of valid values."
-          Net.InvalidOperation, "Operation is not valid due to the current state of the object."
-          Net.KeyNotFound, "An index satisfying the predicate was not found in the collection."
-          Net.IndexOutOfRange, "Index was outside the bounds of the array."
-          Net.NullReference, "Object reference not set to an instance of an object."
-          Net.Overflow, "Arithmetic operation resulted in an overflow." ]
-
 /// `$raise:T` for every class the kept code raises itself (`Builder.raiseNet`): what `raise (T message)` does.
 let private raiseHelpers (ctx: Ctx) (called: System.Collections.Generic.HashSet<string>) : WFuncDecl list =
     [ for name in called |> Seq.filter (fun n -> n.StartsWith(RaisePrefix, System.StringComparison.Ordinal)) |> Seq.sort ->
         let error = name.Substring RaisePrefix.Length
-        let message = raiseMessages |> Map.tryFind error |> Option.defaultValue "Exception of type was thrown."
+        let message = netMessages |> Map.tryFind error |> Option.defaultValue "Exception of type was thrown."
         let text = WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
         { Name = name; Params = []; Result = WType.Void; Locals = []
           Body = FSharpCoreReplacements.throwObject (FSharpCoreReplacements.exceptionObject ctx error text)
@@ -518,6 +510,7 @@ let buildWModule (ctx: Ctx) : WModule =
                   Mutable = true
                   Exported = false }
             [ yield carrierGlobal
+              yield! BclReg.globals ctx
               yield! ctx.VTableGlobals
               yield! ctx.GlobalDecls ]
         Exports =

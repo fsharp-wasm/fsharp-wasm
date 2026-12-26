@@ -19,6 +19,17 @@ open WasmGc.Runtime.Types
 /// Static inter-helper dependencies.  Key uses all names listed as values.
 let private deps : (string * string list) list = [
     "$arraySortWith", []  // self-contained
+    "$strToLower",   ["$charToLower"]
+    "$strToUpper",   ["$charToUpper"]
+    "$charToLower",  ["$charMap"]
+    "$charToUpper",  ["$charMap"]
+    "$charMap",      ["$lastRun"]
+    "$charIsDigit",  ["$charKind"]
+    "$charIsLetter", ["$charKind"]
+    "$charIsLetterOrDigit", ["$charKind"]
+    "$charIsUpper",  ["$charKind"]
+    "$charIsLower",  ["$charKind"]
+    "$charKind",     ["$lastRun"]
     "$floatToStr",   ["$fdShortest"]
     "$floatToFixed", ["$fdExact"]
     "$fdShortest",   ["$fdScale"; "$fdLoad"; "$fdDigit"; "$fdCmp"; "$fdExact"]
@@ -29,11 +40,13 @@ let private deps : (string * string list) list = [
     "$fdDigit",      []
     "$fdMulSmall",   []
     "$uintToStr",    ["$intToStr"]
-    "$strSplit",     ["$strIndexOf"; "$strSubstring"]
-    "$strReplace",   ["$strIndexOf"; "$strSubstring"; "$strConcat"]
-    "$strJoin",      ["$strConcat"]
-    "$strJoinList",  ["$strConcat"]
-    "$strRepeat",    ["$strConcat"]
+    "$strMatchesAt", []
+    "$strIndexOfFrom",     ["$strMatchesAt"]
+    "$strIndexOf",         ["$strIndexOfFrom"]
+    "$strLastIndexOfUpTo", ["$strMatchesAt"]
+    "$strLastIndexOf",     ["$strLastIndexOfUpTo"]
+    "$strReplace",   ["$strIndexOfFrom"]
+    "$strSplit",     ["$strIndexOfFrom"; "$strSubstring"]
     "$int64ToStr",   []
     "$uintToRadix",  []
     "$parseInt",     ["$strSubstring"]
@@ -74,11 +87,14 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$strConcat",         StringHelpers.makeStrConcatHelper
         "$strEq",             StringHelpers.makeStrEqHelper
         "$strHash",           StringHelpers.makeStrHashHelper
+        "$strMatchesAt",      StringHelpers.makeStrMatchesAtHelper
+        "$strIndexOfFrom",    StringHelpers.makeStrIndexOfFromHelper
         "$strIndexOf",        StringHelpers.makeStrIndexOfHelper
+        "$strLastIndexOfUpTo", StringHelpers.makeStrLastIndexOfUpToHelper
         "$strLastIndexOf",    StringHelpers.makeStrLastIndexOfHelper
         "$strSubstring",      StringHelpers.makeStrSubstringHelper
-        "$strToLower",        StringHelpers.makeStrToLowerHelper
-        "$strToUpper",        StringHelpers.makeStrToUpperHelper
+        "$strToLower",        CharHelpers.makeStringCaseHelper "$strToLower" "$charToLower"
+        "$strToUpper",        CharHelpers.makeStringCaseHelper "$strToUpper" "$charToUpper"
         "$strTrim",           StringHelpers.makeStrTrimHelper
         "$strTrimStart",      StringHelpers.makeStrTrimStartHelper
         "$strTrimEnd",        StringHelpers.makeStrTrimEndHelper
@@ -87,8 +103,7 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$strTrimEndChar",    StringHelpers.makeStrTrimEndCharHelper
         "$strTrimSet",        StringHelpers.makeStrTrimSetHelper
         "$fmtPad",            StringHelpers.makeFmtPadHelper
-        "$strPadLeft",        StringHelpers.makeStrPadLeftHelper
-        "$strPadRight",       StringHelpers.makeStrPadRightHelper
+        "$strPad",            StringHelpers.makeStrPadHelper
         "$strReplace",        StringHelpers.makeStrReplaceHelper
         "$strCompare",        StringHelpers.makeStrCompareHelper
         "$strSplit",          StringHelpers.makeStrSplitHelper strArrTypeIdx
@@ -121,6 +136,9 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$parseInt",          StringHelpers.makeIntParseHelper
         "$parseFloat",        StringHelpers.makeFloatParseHelper
         // ── Char ──────────────────────────────────────────────────────────
+        "$lastRun",              CharHelpers.makeLastRunHelper charArrTypeIdx
+        "$charMap",              CharHelpers.makeCharMapHelper charArrTypeIdx
+        "$charKind",             CharHelpers.makeCharKindHelper charArrTypeIdx
         "$charIsDigit",          CharHelpers.makeCharIsDigitHelper
         "$charIsLetter",         CharHelpers.makeCharIsLetterHelper
         "$charIsUpper",          CharHelpers.makeCharIsUpperHelper
@@ -130,8 +148,8 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$charIsSurrogate",      CharHelpers.makeCharIsSurrogateHelper
         "$charIsHighSurrogate",  CharHelpers.makeCharIsHighSurrogateHelper
         "$charIsLowSurrogate",   CharHelpers.makeCharIsLowSurrogateHelper
-        "$charToLower",          CharHelpers.makeCharToLowerHelper
-        "$charToUpper",          CharHelpers.makeCharToUpperHelper
+        "$charToLower",          CharHelpers.makeCharToLowerHelper charArrTypeIdx
+        "$charToUpper",          CharHelpers.makeCharToUpperHelper charArrTypeIdx
         "$charIsLetterOrDigit",  CharHelpers.makeCharIsLetterOrDigitHelper
         // ── Math ──────────────────────────────────────────────────────────
         "$pown",              MathHelpers.makePownHelper
@@ -159,3 +177,6 @@ let emitUsed (ctx: Ctx) : WFuncDecl list =
     forModule ctx
     |> List.choose (fun (name, build) ->
         if ctx.UsedHelpers.Contains name then Some(build()) else None)
+
+/// The constant globals that the used helpers read; after `emitUsed`, which resolves what is used.
+let globals (ctx: Ctx) : WGlobalDecl list = CharHelpers.globals (getOrAddArrayType ctx WType.I32) ctx.UsedHelpers.Contains

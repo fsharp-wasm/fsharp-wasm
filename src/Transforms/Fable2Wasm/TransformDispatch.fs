@@ -25,29 +25,77 @@ module VT = WasmGc.Runtime.VTable
 // Sprint 5: Monomorphization — demand-driven generic specialization
 // ─────────────────────────────────────────────────────────────────
 
-/// The constructor function of a class: allocate its struct (parameters that name a field go in directly), then run
-/// Fable's constructor body on the new instance — that body is what initialises the fields (`let mutable n = start * 2`
-/// is `this.n <- start * 2`).  `instTy` is the struct type of the instance (one per instantiation for a generic class).
+/// The argument of a base constructor that `inherit` leaves out (`inherit Exception()`, `inherit ArgumentException(message)`): .NET's message for an exception,
+/// an empty text for another string, zero for a number.
+let private missingBaseArg (baseName: string) (derived: string) (position: int) (ty: WType) : WExpr =
+    match ty with
+    | WType.Ref(idx, _) when idx = StringTypeIdx ->
+        let text =
+            if position > 0 || not (baseName.StartsWith "System.") then ""
+            else netMessages |> Map.tryFind baseName |> Option.defaultWith (fun () -> $"Exception of type '{derived}' was thrown.")
+        WExpr.ArrayNewFixed(StringTypeIdx, [ for c in text -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
+    | WType.Ref(_, false) -> WExpr.Cast(WExpr.Const(WConst.Null ty), ty)
+    | WType.Ref(_, true) | WType.AnyRef -> WExpr.Const(WConst.Null ty)
+    | _ -> makeNumericZero ty
+
+/// `inherit Base(args)`: the base class initialises its part of the object.  An argument that does not fit its parameter (the inner exception where
+/// .NET has another overload) is left out.
+let private initBase (eval: Ctx -> Expr -> WExpr) (ctx: Ctx) (baseName: string) (derived: string) (baseCall: Expr) (self: WExpr) : WExpr option =
+    match baseCall, ctx.ClassInits.TryGetValue baseName with
+    | Call(_, info, _, _), (true, (init, paramTys)) ->
+        let args = info.Args |> List.map (eval ctx) |> List.filter (fun a -> exprWType a <> WType.Void)
+        // .NET's one-argument form of these two takes the name of the parameter, not the message
+        let args =
+            match baseName, args with
+            | ("System.ArgumentNullException" | "System.ArgumentOutOfRangeException"), [ name ] -> [ missingBaseArg baseName derived 0 paramTys.Head; name ]
+            | _ -> args
+        let argument i (ty: WType) =
+            match List.tryItem i args with
+            | Some a ->
+                match exprWType a, ty with
+                | have, want when have = want -> a
+                | WType.Ref(x, false), WType.Ref(y, true) when x = y -> a
+                | WType.Ref(x, true), WType.Ref(y, false) when x = y -> WExpr.Cast(a, ty)
+                | (WType.Ref _), WType.AnyRef -> a
+                | _ -> missingBaseArg baseName derived i ty
+            | None -> missingBaseArg baseName derived i ty
+        // the front end names the primary constructor of the base only: a class of the program that inherits another of its constructors is refused, not guessed
+        if not (baseName.StartsWith "System.") && (args.Length <> paramTys.Length || (args |> List.exists (fun a -> List.contains (exprWType a) paramTys |> not))) then
+            WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics $"'inherit' of a secondary constructor of '{baseName}'"
+                "Inherit its primary constructor (pass the values the secondary one would)."
+        Some(WExpr.Call(init, self :: List.mapi argument paramTys, WType.Void))
+    | _ -> None
+
+/// The two functions of a class's primary constructor: `name` allocates the object and initialises it, `name$init` initialises an object that
+/// exists, which is what a subclass calls (`inherit Base(args)`) for its base part.
 let buildClassCtor
         (eval: Ctx -> Expr -> WExpr)
         (ctx: Ctx)
+        (classFullName: string)
+        (baseClass: (string * Expr) option)
         (ctorDecl: MemberDecl)
         (instTy: WType)
         (ctorParams: (string * WType) list)
         (name: string)
-        : WFuncDecl =
+        : WFuncDecl list =
     let typeIdx = match instTy with WType.Ref(i, _) -> i | _ -> 0
-    let fieldDefs = match ctx.TypeDefs.[typeIdx].Def with WTypeDef.Struct(fs, _) -> fs | _ -> []
+    let fieldDefs, parentIdx = match ctx.TypeDefs.[typeIdx].Def with WTypeDef.Struct(fs, parent) -> fs, parent | _ -> [], None
+    let inherited = match parentIdx with Some i -> (match ctx.TypeDefs.[i].Def with WTypeDef.Struct(fs, _) -> fs.Length | _ -> 0) | None -> 0
     // Fable renames a parameter that shadows another name of the module (`label` → `label_1`); the field it is kept in still has the plain name
     let isRenamedParam (field: string) (param: string) =
         param.Length > field.Length + 1 && param.StartsWith(field + "_") && param.Substring(field.Length + 1) |> Seq.forall System.Char.IsDigit
+    // a parameter the class keeps in a field of its own (the inherited fields are the base constructor's)
+    let kept =
+        fieldDefs |> List.indexed |> List.skip inherited
+        |> List.choose (fun (i, fd) ->
+            ctorParams |> List.tryFind (fun (n, _) -> n = fd.Name)
+            |> Option.orElse (ctorParams |> List.tryFind (fun (n, _) -> isRenamedParam fd.Name n && not (fieldDefs |> List.exists (fun f -> f.Name = n))))
+            |> Option.map (fun (n, t) -> i, WExpr.LocalGet(n, t)))
+        |> Map.ofList
     let fieldValues =
-        fieldDefs |> List.map (fun fd ->
-            let param =
-                ctorParams |> List.tryFind (fun (n, _) -> n = fd.Name)
-                |> Option.orElse (ctorParams |> List.tryFind (fun (n, _) -> isRenamedParam fd.Name n && not (fieldDefs |> List.exists (fun f -> f.Name = n))))
-            match param with
-            | Some(n, t) -> WExpr.LocalGet(n, t)
+        fieldDefs |> List.mapi (fun i fd ->
+            match Map.tryFind i kept with
+            | Some value -> value
             | None ->
                 match fd.Type with
                 | WType.Ref(_, _) -> WExpr.Const(WConst.Null fd.Type)
@@ -56,18 +104,28 @@ let buildClassCtor
                 | WType.F64 -> WExpr.Const(WConst.F64 0.0)
                 | WType.F32 -> WExpr.Const(WConst.F32 0.0f)
                 | _ -> WExpr.Const(WConst.I32 0))
-    let allocate = WExpr.StructNew(typeIdx, fieldValues, instTy)
+    let self = WExpr.LocalGet("$this", instTy)
     let bodyCtx = ctorParams |> List.fold (fun (c: Ctx) (n, t) -> c.WithLocal(n, t)) (ctx.WithLocal("$this", instTy))
-    // the base-constructor call (an empty object expression) has no effect here
-    let initExpr =
-        match ctorDecl.Body with
+    let baseInit = baseClass |> Option.bind (fun (baseName, call) -> initBase eval bodyCtx baseName classFullName call self)
+    // the object expression at the head of the body is the call of `obj`'s constructor, which does nothing; `as this` puts the binding of the reference around it
+    let rec withoutObjectCtor (e: Expr) =
+        match e with
         | Sequential(ObjectExpr _ :: rest) -> Fable.Expr.Sequential rest
-        | b -> b
-    let init = eval bodyCtx initExpr
-    let body =
-        if init = WExpr.Nop then allocate
-        else WExpr.Let("$this", allocate, WExpr.Sequence [ init; WExpr.LocalGet("$this", instTy) ])
-    { Name = name; Params = ctorParams; Result = instTy; Locals = []; Body = body; Exported = false }
+        | Let(ident, value, rest) -> Fable.Expr.Let(ident, value, withoutObjectCtor rest)
+        | e -> e
+    let body = eval bodyCtx (withoutObjectCtor ctorDecl.Body)
+    let steps =
+        [ for KeyValue(i, value) in kept do yield WExpr.StructSet(self, i, value)
+          yield! Option.toList baseInit
+          if body <> WExpr.Nop then yield body ]
+    let init = name + "$init"
+    let initialise = WExpr.Call(init, self :: [ for n, t in ctorParams -> WExpr.LocalGet(n, t) ], WType.Void)
+    let allocate = WExpr.StructNew(typeIdx, fieldValues, instTy)
+    ctx.ClassInits.[classFullName] <- (init, List.map snd ctorParams)
+    [ { Name = name; Params = ctorParams; Result = instTy; Locals = []
+        Body = (if baseInit.IsNone && body = WExpr.Nop then allocate else WExpr.Let("$this", allocate, WExpr.Sequence [ initialise; self ]))
+        Exported = false }
+      { Name = init; Params = ("$this", instTy) :: ctorParams; Result = WType.Void; Locals = []; Body = WExpr.Sequence steps; Exported = false } ]
 
 /// Bind the type parameters of `declared` against the types `actual` of a call site (`'T` against `string`, …).
 /// Structural; a shape that does not match binds nothing.  The first binding of a name wins.
@@ -222,7 +280,13 @@ let private specializeCore
         let paramNames, wTypeArgs = List.unzip named
 
         // 4. Compute the mangled name for this specialization.
-        let mangledName = mangleGenericName uniqueName wTypeArgs
+        // the registry of plain names grows file by file, so a name that was unique when it was given out may be asked for again by another declaration
+        // (`contains` of a Set, then of a Seq): a specialisation belongs to the declaration it was made from
+        let mangledName =
+            let plain = mangleGenericName uniqueName wTypeArgs
+            match ctx.MonoCache.TryGetValue plain with
+            | true, owner when not (obj.ReferenceEquals(owner, regObj)) -> mangleGenericName (FileKeys.keyOf ctx declCom.CurrentFile + "_" + funcName) wTypeArgs
+            | _ -> plain
 
         // 5. Pre-evaluate call arguments under the OUTER (non-specialized) ctx.
         //    An instance member's receiver comes in `ThisArg`; the compiled function takes it as its first parameter.
@@ -268,7 +332,7 @@ let private specializeCore
             Some(WExpr.Call(mangledName, wArgs, retTy))
         else
             // 7. Register sentinel early to handle recursive specializations.
-            ctx.MonoCache.[mangledName] <- mangledName
+            ctx.MonoCache.[mangledName] <- regObj
 
             // 8. Build TypeSubst: generic param name → concrete WType.
             let subst = List.zip paramNames wTypeArgs |> Map.ofList
@@ -297,8 +361,8 @@ let private specializeCore
                     memberDecl.Args |> List.choose (fun a ->
                         let ty = mapTypeKnown ctx' a.Type
                         if ty = WType.Void then None else Some(a.Name, ty))
-                let ctorFunc = buildClassCtor eval ctx' memberDecl instTy ctorParams mangledName
-                ctx.Functions.Add(ctorFunc |> resolveLocals)
+                for func in buildClassCtor eval ctx' mangledName None memberDecl instTy ctorParams mangledName do
+                    ctx.Functions.Add(func |> resolveLocals)
                 Some(WExpr.Call(mangledName, wArgs, instTy))
             else
             // 10. Translate the specialized function body.
@@ -347,6 +411,16 @@ let private (|CharFunction|_|) (name: string) =
 /// The same function called on a unit of a string (`Char.IsDigit(s, i)`): Fable names it with a 2.
 let private (|CharFunctionAt|_|) (name: string) =
     if name.StartsWith "is" && name.EndsWith "2" then (|CharFunction|_|) (name.Substring(0, name.Length - 1)) else None
+
+/// `PadLeft` and `PadRight`, with the fill character when one is given (a space without); a width below zero raises, as in .NET.
+let private padString (ctx: Ctx) (str: WExpr) (width: WExpr) (fill: WExpr option) (left: bool) : WExpr =
+    let fill = fill |> Option.filter (fun c -> exprWType c = WType.I32) |> Option.defaultValue (WExpr.Const(WConst.I32 32))
+    wasm {
+        let! s = str
+        let! w = width
+        do! wasmWhen (WExpr.Compare(WCompareOp.LtS, w, WExpr.Const(WConst.I32 0))) (raiseNet Net.ArgumentOutOfRange)
+        return WExpr.Call(ctx.UseHelper "$strPad", [ s; w; fill; WExpr.Const(WConst.I32(if left then 1 else 0)) ], WType.Ref(StringTypeIdx, false))
+    }
 
 /// `Math.Round` / `MathF.Round` of a float with digits, a `MidpointRounding` mode or both.  A constant number of digits and the default mode are inline
 /// arithmetic; anything else is the runtime helper, which has the ranges and the exceptions of .NET.
@@ -397,6 +471,10 @@ let private resolveImportPath (ctx: Ctx) (path: string) : string =
 
 let private isCoreLibraryPath (ctx: Ctx) (path: string) : bool =
     isCoreLibraryFile ctx.Compiler (resolveImportPath ctx path)
+
+/// The core library proper (FSharp.Wasm.Core), not the sources of a package: those are the program's libraries (a runtime, a GUI layer), and what they call `append` is theirs.
+let private isInCoreLibraryDir (ctx: Ctx) (path: string) : bool =
+    isInLibraryDir ctx.Compiler (resolveImportPath ctx path)
 
 /// Behandelt String, Math und Import Calls
 /// `Dispose` of an object: the slot of the `IDisposable` vtable of its class, called on it boxed as that interface (an object that is the interface
@@ -452,34 +530,36 @@ let private charAsText (value: WExpr) : WExpr =
     | WType.I32 -> WExpr.ArrayNewFixed(StringTypeIdx, [ value ], WType.Ref(StringTypeIdx, false))
     | _ -> value
 
+/// What an index outside a string or a buffer throws.
+let private throwOutsideBounds (ctx: Ctx) : WExpr =
+    let message = "Index was outside the bounds of the array."
+    FSharpCoreReplacements.throwMessage ctx (WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false)))
+
 /// `s.IndexOf` / `LastIndexOf` (from an index, optionally), `StartsWith`, `EndsWith` of a text: one place for the arguments of every form, whether the frontend
 /// emitted them as an instance call on the string or as `String.indexOf` with a StringComparison.
 let private searchString (ctx: Ctx) (op: string) (wStr: WExpr) (needle: WExpr) (fromIdx: WExpr option) : WExpr option =
-    let strT = WType.Ref(StringTypeIdx, false)
-    let call helper (a: WExpr) (b: WExpr) = WExpr.Call(ctx.UseHelper helper, [ a; b ], WType.I32)
+    let call helper (args: WExpr list) = WExpr.Call(ctx.UseHelper helper, args, WType.I32)
+    // a search from an index: the index is within the string, as .NET has it
+    let searchFrom helper (from: WExpr) =
+        wasm {
+            let! s = wStr
+            let! n = needle
+            let! f = from
+            return WExpr.If(WExpr.Compare(WCompareOp.GtU, f, arrayLen s), throwOutsideBounds ctx, call helper [ s; n; f ], WType.I32)
+        }
     match op, fromIdx with
-    | "indexOf", None -> Some(call "$strIndexOf" wStr needle)
-    // from an index: search the rest, then add the index back to a hit
-    | "indexOf", Some from ->
-        let rest = WExpr.Call(ctx.UseHelper "$strSubstring", [ wStr; from; WExpr.Binary(WBinaryOp.Sub, arrayLen wStr, from, WType.I32) ], strT)
-        let found = "$iofi_tmp"
-        Some(WExpr.Let(found, call "$strIndexOf" rest needle,
-                WExpr.If(WExpr.Compare(WCompareOp.GeS, WExpr.LocalGet(found, WType.I32), i32Zero),
-                         WExpr.Binary(WBinaryOp.Add, WExpr.LocalGet(found, WType.I32), from, WType.I32), i32Const -1, WType.I32)))
-    | "lastIndexOf", None -> Some(call "$strLastIndexOf" wStr needle)
-    // from an index: search the prefix up to and including it
-    | "lastIndexOf", Some from ->
-        let prefix = WExpr.Call(ctx.UseHelper "$strSubstring", [ wStr; i32Zero; WExpr.Binary(WBinaryOp.Add, from, i32One, WType.I32) ], strT)
-        Some(call "$strLastIndexOf" prefix needle)
-    | "startsWith", None -> Some(WExpr.Compare(WCompareOp.Eq, call "$strIndexOf" wStr needle, i32Zero))
+    | "indexOf", None -> Some(call "$strIndexOf" [ wStr; needle ])
+    | "indexOf", Some from -> Some(searchFrom "$strIndexOfFrom" from)
+    | "lastIndexOf", None -> Some(call "$strLastIndexOf" [ wStr; needle ])
+    | "lastIndexOf", Some from -> Some(searchFrom "$strLastIndexOfUpTo" from)
+    | "startsWith", None -> Some(call "$strMatchesAt" [ wStr; needle; i32Zero ])
     | "endsWith", None ->
-        // pos >= 0 && (the suffix is empty || its LAST occurrence is at pos): the first one is not at the end when the suffix also occurs earlier
-        // ("6000".EndsWith "0" is true although "0" first occurs at 1)
-        let pos = WExpr.Binary(WBinaryOp.Sub, arrayLen wStr, arrayLen needle, WType.I32)
-        let posOk = WExpr.Compare(WCompareOp.GeS, pos, i32Zero)
-        let atEnd = WExpr.Compare(WCompareOp.Eq, call "$strLastIndexOf" wStr needle, pos)
-        let empty = WExpr.Compare(WCompareOp.Eq, arrayLen needle, i32Zero)
-        Some(WExpr.Binary(WBinaryOp.And, posOk, WExpr.Binary(WBinaryOp.Or, empty, atEnd, WType.I32), WType.I32))
+        Some(
+            wasm {
+                let! s = wStr
+                let! n = needle
+                return call "$strMatchesAt" [ s; n; WExpr.Binary(WBinaryOp.Sub, arrayLen s, arrayLen n, WType.I32) ]
+            })
     | _ -> None
 
 /// Whether an argument of a String call is a `StringComparison` (a constant, or whatever expression computes one): its position among the arguments.
@@ -507,7 +587,10 @@ let collectionBindings (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (collection: WExp
         | _ -> None
     | _ -> None
 
-/// The functions that the base library defines for a module of F# (FSharp.Wasm.Core/Collections: Map.fs, Set.fs, List.fs, Array.fs, and Seq2.fs, where the front end keeps `except`): a call of `Map.find`, `Set.contains`, `List.zip3`, a member of
+/// The files of the base library that are a module of F#'s collections.
+let private collectionModules = set [ "Map"; "Set"; "List"; "Array"; "Seq"; "Seq2" ]
+
+/// The functions that the base library defines for a module of F# (FSharp.Wasm.Core/Collections: Map.fs, Set.fs, List.fs, Array.fs, and Seq.fs, and Seq2.fs, where the front end keeps `except`): a call of `Map.find`, `Set.contains`, `List.zip3`, a member of
 /// `Map<_,_>` or `Set<_>` (`m.Count`, `m.[k]`, `s.Contains x`, `s1 + s2`) is a call of the library's function, instantiated for the types of the call as any generic function.  The file a call's
 /// import names is the file that defines the function: a function the library does not declare is none of this one's business (the inline handlers after it, or an error).  Fable appends the
 /// comparison to the calls that make a collection (`ofList`, `empty`, `singleton`) and the library takes it first; two names of the Map differ (`Map.map` is `mapValues` there, `iterate` is `iter`).
@@ -516,7 +599,7 @@ let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: 
     // "./Set.fs" and "./Map.fs" are the paths of the calls the normalisation makes itself (a `for x in set`), which name the library by its file
     let isLibrary = isCoreLibraryPath ctx importInfo.Path || importInfo.Path = "./Set.fs" || importInfo.Path = "./Map.fs"
     // only these files: the others (the portable System.Collections.Generic classes among them) are instantiated by the rules of their own
-    if not isLibrary || not (List.contains stem [ "Map"; "Set"; "List"; "Array"; "Seq2" ]) then None
+    if not isLibrary || not (collectionModules.Contains stem) then None
     else
         let name, args =
             match stem, importInfo.Selector, info.Args with
@@ -524,8 +607,10 @@ let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: 
             | ("Map" | "Set"), "empty", [ comparer ] -> "empty", [ comparer ]
             | "Map", "map", _ -> "mapValues", info.Args
             | ("Map" | "Set"), "iterate", _ -> "iter", info.Args
-            // `except` is handed the equality of its element type as a third argument: the library's uses `=`, which is the structural one
-            | _, ("List_except" | "Array_except" as sel), [ excluded; xs; _equality ] -> sel, [ excluded; xs ]
+            // `except`, `Seq.contains` and `Seq.distinctBy` are handed the equality of a type as a third argument: the library's use `=`, which is the structural one
+            | _, ("List_except" | "Array_except" | "except" as sel), [ excluded; xs; _equality ] -> sel, [ excluded; xs ]
+            | "Seq2", "distinctBy", [ projection; xs; _equality ] -> "distinctBy", [ projection; xs ]
+            | "Seq", "contains", [ value; xs; _equality ] -> "contains", [ value; xs ]
             | _, sel, _ -> sel, info.Args
         if not (ctx.GenericDeclsByFile.ContainsKey((stem, name))) then None
         else
@@ -550,8 +635,10 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // an F# core function — `append`, `iter`, `clear`, … — is that function, not the core one: the replacements below
     // are matched on the selector alone, so a user function must not reach them.
     let isUserFunc =
-        path.ToLowerInvariant().EndsWith ".fs" && not (isCoreLibraryPath ctx path)
-        && (Map.containsKey importInfo.Selector ctx.KnownFuncs || ctx.GenericFuncRegistry.ContainsKey importInfo.Selector)
+        path.ToLowerInvariant().EndsWith ".fs" && not (isInCoreLibraryDir ctx path)
+        && (Map.containsKey importInfo.Selector ctx.KnownFuncs || ctx.GenericFuncRegistry.ContainsKey importInfo.Selector
+            // a function of a library file (a referenced project, a package) is known by its module-qualified name, and by (file, selector) for a call from another file
+            || Map.containsKey (importStem, importInfo.Selector) ctx.KnownFuncsByPath)
     let sel = if isUserFunc then "$user" else importInfo.Selector
     let r =
         tryFirst [
@@ -565,7 +652,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             fun () -> tryBigIntInline ctx importStem sel wArgs (info.Args |> List.exists (fun a -> WasmGc.Util.FableQuery.isUnsignedInt a.Type) || WasmGc.Util.FableQuery.isUnsignedInt typ)
             fun () -> ResizeArrayOps.tryImport   eval ctx importStem sel info.Args typ
             fun () -> Array2DOps.tryImport       eval ctx sel info.Args typ
-            fun () -> ParseOps.tryImport         ctx importStem sel info.Args wArgs
+            fun () -> ParseOps.tryImport         ctx importStem sel info.Args wArgs ty
+            fun () -> CheckedOps.tryImport       importStem sel info.Args wArgs typ
             fun () -> tryLibraryCall             ctx eval importInfo info typ
             // ── List combinators ────────────────────────────────────────────────────
             fun () -> tryListFoldInline           eval ctx sel info.Args
@@ -657,6 +745,16 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         | Some rounded -> rounded
         | None -> failwithf "round with %d arguments" wArgs.Length
 
+    // `min` / `max` of what is not a number (strings, tuples, records, unions, options): F#'s definition on the structural ordering, which is what the comparer Fable
+    // passes first would call
+    | ("min" | "max"), [_comparer; a; b], _ ->
+        let t = exprWType a
+        wasm {
+            let! x = a
+            let! y = b
+            let first, second = if sel = "min" then x, y else y, x
+            return WExpr.If(lessThan ctx t false x y, first, second, t)
+        }
     // Math helpers imported from fable-library/Double.js, Util.js etc.
     // Route these through dispatchMathCall so they get proper WasmIR.
     | ("abs" | "min" | "max" | "clamp" | "round" | "sign" | "sqrt" | "floor" | "ceiling" | "ceil" | "trunc" | "truncate" | "nearest" | "isInfinity" | "isPositiveInfinity" | "isNegativeInfinity"), _, _ ->
@@ -811,13 +909,11 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             let! i = index
             let buffer = WExpr.StructGet(b, 0, WType.Ref(StringTypeIdx, false))
             let outside = WExpr.Compare(WCompareOp.GeU, i, WExpr.StructGet(b, 1, WType.I32))
-            let message = "Index was outside the bounds of the array."
-            let text = WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
             let access, result =
                 match value with
                 | [ v ] -> WExpr.ArraySet(buffer, i, v), WType.Void
                 | _ -> WExpr.ArrayGet(buffer, i, WType.I32), WType.I32
-            return WExpr.If(outside, FSharpCoreReplacements.throwMessage ctx text, access, result)
+            return WExpr.If(outside, throwOutsideBounds ctx, access, result)
         }
     // String char access: String.getCharAtIndex(str, idx) → array.get $WasmStr
     | "getCharAtIndex", [str; idx], _ ->
@@ -834,7 +930,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             let! n = needle
             let! c = comparison
             let ignoreCase = WExpr.Binary(WBinaryOp.And, c, i32One, WType.I32)
-            let fold (e: WExpr) = WExpr.If(ignoreCase, WExpr.Call(ctx.UseHelper "$strToLower", [ e ], strT), e, strT)
+            let fold (e: WExpr) = WExpr.If(ignoreCase, WExpr.Call(ctx.UseHelper "$strToUpper", [ e ], strT), e, strT)
             return searchString ctx op (fold s) (fold n) (List.tryHead rest) |> Option.defaultValue WExpr.Nop
         }
     // String.indexOf(str, needle) → $strIndexOf, startsWith, endsWith
@@ -938,10 +1034,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | "int64ToString", [arg], _ -> int64ToString ctx arg false
     | "uint64ToString", [arg], _ -> int64ToString ctx arg true
     // String.padLeft / padRight
-    | "padLeft", [str; width], _ ->
-        WExpr.Call(ctx.UseHelper("$strPadLeft"), [str; width], WType.Ref(StringTypeIdx, false))
-    | "padRight", [str; width], _ ->
-        WExpr.Call(ctx.UseHelper("$strPadRight"), [str; width], WType.Ref(StringTypeIdx, false))
+    | ("padLeft" | "padRight" as side), str :: width :: fill, _ ->
+        padString ctx str width (List.tryHead fill) (side = "padLeft")
     // String.replace (all occurrences)
     | "replace", [str; oldSub; newSub], _ ->
         WExpr.Call(ctx.UseHelper("$strReplace"), [str; charAsText oldSub; charAsText newSub], WType.Ref(StringTypeIdx, false))
@@ -1099,19 +1193,6 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         let strRef = WType.Ref(StringTypeIdx, false)
         let emptyStr = WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)
         strJoin ctx emptyStr (stringifyItems ctx (List.last info.Args).Type arrExpr)
-    // Int/Long parse: LibCall(Int/Long/Int8/UInt8/..., "parse", [str; style; unsigned; bitsize])
-    // We dispatch to $parseInt regardless of style — basic decimal parsing only.
-    | "parse", str :: _, WType.I32 ->
-        WExpr.Call(ctx.UseHelper("$parseInt"), [str], WType.I32)
-    | "parse", str :: _, WType.I64 ->
-        // Parse as i32 then extend to i64 (sufficient for typical use)
-        WExpr.Unary(WUnaryOp.ExtendI32S,
-            WExpr.Call(ctx.UseHelper("$parseInt"), [str], WType.I32), WType.I64)
-    // Double/Float parse: LibCall(Double, "parse", [str])
-    | "parse", [str], WType.F64 ->
-        WExpr.Call(ctx.UseHelper("$parseFloat"), [str], WType.F64)
-    | "parse", [str], WType.F32 ->
-        WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$parseFloat"), [str], WType.F64), WType.F32)
     // ── downcast: runtime-safe cast used in `:? T as e` pattern bindings ──────
     // Fable emits `Call(Import("downcast","./Util.fs"), [obj])` when narrowing
     // an anyref/base-type catch variable to a concrete exception/DU type.
@@ -1146,7 +1227,13 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         // a member or constructor of a generic CLASS (`Queue$1__Enqueue_…`, `Queue$1_$ctor`) is instantiated even when it
         // lives in the core library: its name is the class's, there is no plain-name collision to fear
         let isClassMember = selector.Contains "$"
-        match (if isLibraryFunc && not isClassMember then None else trySpecializeCall ctx eval selector (Some (resolveImportPath ctx importInfo.Path)) info typ) with
+        // the collection modules name their functions alike (`mapFoldBack` of List, Array and Seq): a call of one is its own file's function or none, never a
+        // function of the same name from another file
+        let isNamesake =
+            let stem = FileKeys.keyOfImport ctx importInfo.Path
+            isCoreLibraryPath ctx importInfo.Path && collectionModules.Contains stem && not (isClassMember || selector.Contains "__")
+            && not (ctx.GenericDeclsByFile.ContainsKey((stem, selector)))
+        match (if isNamesake || (isLibraryFunc && not isClassMember) then None else trySpecializeCall ctx eval selector (Some (resolveImportPath ctx importInfo.Path)) info typ) with
         | Some specialised -> specialised
         | None ->
         // Use the import path to find the module-qualified function name.
@@ -1427,28 +1514,8 @@ let private transformCallCore
             when (match charExpr.Type with | Fable.Type.Char -> true | _ -> false) ->
             let wChar = eval ctx charExpr
             match fi.Name with
-            | ("toLocaleLowerCase" | "toLower" | "toLowerCase") ->
-                // Char.ToLower: if A-Z then c+32 else c
-                let tmp = "$chcl2"
-                WExpr.Let(tmp, wChar,
-                    WExpr.If(
-                        WExpr.Binary(WBinaryOp.And,
-                            WExpr.Compare(WCompareOp.GeS, WExpr.LocalGet(tmp, WType.I32), i32Const 65),
-                            WExpr.Compare(WCompareOp.LeS, WExpr.LocalGet(tmp, WType.I32), i32Const 90),
-                            WType.I32),
-                        WExpr.Binary(WBinaryOp.Add, WExpr.LocalGet(tmp, WType.I32), i32Const 32, WType.I32),
-                        WExpr.LocalGet(tmp, WType.I32), WType.I32))
-            | ("toLocaleUpperCase" | "toUpper" | "toUpperCase") ->
-                // Char.ToUpper: if a-z then c-32 else c
-                let tmp = "$chcu2"
-                WExpr.Let(tmp, wChar,
-                    WExpr.If(
-                        WExpr.Binary(WBinaryOp.And,
-                            WExpr.Compare(WCompareOp.GeS, WExpr.LocalGet(tmp, WType.I32), i32Const 97),
-                            WExpr.Compare(WCompareOp.LeS, WExpr.LocalGet(tmp, WType.I32), i32Const 122),
-                            WType.I32),
-                        WExpr.Binary(WBinaryOp.Sub, WExpr.LocalGet(tmp, WType.I32), i32Const 32, WType.I32),
-                        WExpr.LocalGet(tmp, WType.I32), WType.I32))
+            | ("toLocaleLowerCase" | "toLower" | "toLowerCase") -> WExpr.Call(ctx.UseHelper "$charToLower", [ wChar ], WType.I32)
+            | ("toLocaleUpperCase" | "toUpper" | "toUpperCase") -> WExpr.Call(ctx.UseHelper "$charToUpper", [ wChar ], WType.I32)
             | _ ->
                 eprintfn "[WasmGc] WARNING: unhandled char method '%s' — returning char unchanged" fi.Name
                 wChar
@@ -1581,10 +1648,8 @@ let private transformCallCore
                 // str.split(sep) → $strSplit(str, sep); returns array of strings
                 let strArrTypeIdx = getOrAddArrayType ctx (WType.Ref(StringTypeIdx, false))
                 WExpr.Call(ctx.UseHelper("$strSplit"), [wStr; sep], WType.Ref(strArrTypeIdx, false))
-            | "padStart", [width] | "padStart", [width; _] ->
-                WExpr.Call(ctx.UseHelper("$strPadLeft"), [wStr; width], strRef)
-            | "padEnd", [width] | "padEnd", [width; _] ->
-                WExpr.Call(ctx.UseHelper("$strPadRight"), [wStr; width], strRef)
+            | ("padStart" | "padEnd" as side), width :: fill ->
+                padString ctx wStr width (List.tryHead fill) (side = "padStart")
             | _ ->
                 eprintfn "[WasmGc] WARNING: unhandled string method '%s' — emitting Nop" fi.Name
                 WExpr.Nop

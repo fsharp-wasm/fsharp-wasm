@@ -13,7 +13,7 @@
 # by reference, Math.Pow's exponent, float `%`, String.EndsWith, name clashes).  The suites stay here so that they cannot come back.
 #
 # The programs come from sibling checkouts, like fsharp-wasmecto (the CI pins both to a commit):
-#   FSHARP_CORE_DIR        fsharp-wasm-core, with `git submodule update --init lib/wasmecto`   (default ../fsharp-wasm-core)
+#   FSHARP_CORE_DIR        fsharp-wasm-core (Wasmecto is a package of it)                      (default ../fsharp-wasm-core)
 #   FSHARP_NEWSLETTER_DIR  fsharp-wasm-newsletter, with `git submodule update --init`           (default ../fsharp-wasm-newsletter)
 #   FSHARP_IDE_DIR         fsharp-wasm-ide, with `git submodule update --init`                  (default ../fsharp-wasm-ide)
 #   FSHARP_GRAPHICS_DIR    fsharp-wasm-graphics, with `git submodule update --init`             (default ../fsharp-wasm-graphics)
@@ -37,7 +37,8 @@ case "$WHAT" in
   core-libs)
     CORE="${FSHARP_CORE_DIR:-$ROOT/../fsharp-wasm-core}"
     need "$CORE/tests/FSharp.Wasm.Libs.WasmTests" fsharp-wasm-core "$CORE" FSHARP_CORE_DIR
-    [ -d "$CORE/lib/wasmecto/src" ] || { echo "$CORE/lib/wasmecto is empty: git submodule update --init lib/wasmecto" >&2; exit 2; }
+    # a core that still carries Wasmecto as a submodule needs it checked out; since 2026-12-26 it takes the package
+    ! grep -qs "path = lib/wasmecto" "$CORE/.gitmodules" || [ -d "$CORE/lib/wasmecto/src" ] || { echo "$CORE/lib/wasmecto is empty: git submodule update --init lib/wasmecto" >&2; exit 2; }
     export FSHARP_WASM_CORE_DIR="$CORE"       # Wasmecto finds the base library here
     dotnet build "$CORE/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
     echo "==> Compiling the suites of FSharp.Wasm.Data, FSharp.Wasm.Ui and FSharp.Wasm.Edit..."

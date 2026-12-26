@@ -1048,6 +1048,13 @@ let testPadLeftNoop () : int =
 let testPadLeftChar () : int =
     int ("42".PadLeft(4)).[0]  // '  42'[0] = 32
 
+/// `PadLeft` and `PadRight` with a fill character, and without; 0: all as on .NET, else the bits of the ones that differ.
+let testPadFill () : int =
+    let cents (x: int64) = (string (x % 100L)).PadLeft(2, '0')
+    [ cents 1205L = "05"; "7".PadLeft(3, '0') = "007"; "12".PadRight(4, '.') = "12.."; "1234".PadLeft(2, '0') = "1234"; "ab".PadRight 3 = "ab " ]
+    |> List.indexed
+    |> List.sumBy (fun (i, ok) -> if ok then 0 else 1 <<< i)
+
 /// Test: "hello world".Replace("world", "F#") — result "hello F#", length 8
 let testReplace () : int =
     ("hello world".Replace("world", "F#")).Length
@@ -5742,6 +5749,32 @@ let testTryParse () : int =
         kept = [ 1; 3; -4 ] && sum = 60
     (if ints then 10000 else 0) + (if wide then 1000 else 0) + (if floats then 100 else 0) + (if singles then 10 else 0) + (if inLoop then 1 else 0)
 
+// ── A local function that F# generalised, used once: its type parameter is what the use says (an argument, a record field) ──
+type GlFactory = { Make: int -> Result<int list, string> }
+
+let private glSum (make: int -> Result<int list, string>) (x: int) =
+    match make x with
+    | Ok l -> List.sum l
+    | Error e -> -e.Length
+
+let testGeneralisedLocal () : int =
+    let offset = 1
+    let argument =
+        let make (x: int) = Ok [ x + offset ]
+        glSum make 41
+    let noCapture =
+        let make (x: int) = Ok [ x + 1 ]
+        glSum make 41
+    let field =
+        let make (x: int) = Ok [ x + offset ]
+        let factory = { Make = make }
+        glSum factory.Make 41
+    let none =
+        let nothing (x: int) = if x > offset then None else None
+        let length (f: int -> string option) = match f 1 with Some s -> s.Length | None -> 7
+        length nothing
+    argument * 1000000 + noCapture * 10000 + field * 100 + none // 42424207
+
 // ── Map and Set beyond `int`: the F# collections are the base library's handles, instantiated per key and value type (2026-12-22) ──
 // Every result is what .NET gives for the same function.  The instance members (`m.Count`, `m.[k]`, `s.Contains x`), `for … in` over a Set or a Map,
 // a Set or a Map as a seq, and `=` on them go through the same instantiation as `Map.find`.
@@ -6221,6 +6254,65 @@ let testStringCharOverloads () : int =
     + "x,y,z".Split(',').Length * 10
     + "--v--".Trim('-').Length
 
+// ── Replace, Join, concat and replicate write each piece once ──────────────────
+
+/// What the results are: overlapping matches are taken from the left, the text grows, shrinks or stays; nothing to join is "".
+let testStringAssembly () : int =
+    let written =
+        [ "aaaaa".Replace("aa", "b")
+          "a.b.c".Replace(".", "::")
+          "a--b--".Replace("--", "")
+          "abc".Replace("x", "yy")
+          "abc".Replace("abcd", "z")
+          "".Replace("a", "b")
+          System.String.Join(", ", [| "x"; ""; "z" |])
+          System.String.Join(", ", ([||]: string array))
+          String.concat "+" [ "1"; "2"; "3" ]
+          String.concat "+" []
+          String.concat "+" [ "only" ]
+          String.replicate 3 "ab"
+          String.replicate 0 "ab" ]
+        |> String.concat "|"
+    if written = "bba|a::b::c|ab|abc|abc||x, , z||1+2+3||only|ababab|" then 1 else 0
+
+/// 100 000 matches, pieces and repetitions: linear in the text, or this takes minutes (it was quadratic)
+let testStringAssemblyIsLinear () : int =
+    let text = String.replicate 100000 "a "
+    let joined = String.concat "," (List.init 100000 (fun _ -> "a"))
+    let fromArray = System.String.Join(",", Array.create 100000 "a")
+    text.Replace(" ", "").Length + joined.Length + fromArray.Length
+
+// ── Searching does not copy what it searches ──────────────────────────────────
+
+/// IndexOf / LastIndexOf with and without a start, StartsWith, EndsWith, Split: the same answers as .NET, the empty needle included
+let testStringSearch () : int =
+    let s = "abcabc"
+    let found =
+        [ s.IndexOf("b"); s.IndexOf("b", 2); s.IndexOf("b", 6); s.IndexOf("x"); s.IndexOf(""); s.IndexOf("", 3); "".IndexOf("")
+          s.LastIndexOf("b"); s.LastIndexOf("b", 3); s.LastIndexOf("abc", 4); s.LastIndexOf("c", 0); s.LastIndexOf("") ]
+    let holds =
+        [ s.StartsWith "abc"; s.StartsWith "bc"; s.StartsWith ""; s.EndsWith "abc"; s.EndsWith "ab"; s.EndsWith ""; "a".EndsWith "ba" ]
+    let parts = "a, b, , c".Split(", ")
+    let past = try s.IndexOf("a", 7) with _ -> -100
+    if found = [ 1; 4; -1; -1; 0; 3; 0; 4; 1; 0; -1; 6 ]
+       && holds = [ true; false; true; true; false; true; false ]
+       && parts = [| "a"; "b"; ""; "c" |]
+       && past = -100
+    then 1 else 0
+
+/// A scan by IndexOf from the last hit, StartsWith at many places of one long text, and a Split into 100 000 pieces: linear, or minutes
+let testStringSearchIsLinear () : int =
+    let text = String.replicate 100000 "a "
+    let mutable hits = 0
+    let mutable at = text.IndexOf(" ")
+    while at >= 0 do
+        hits <- hits + 1
+        at <- text.IndexOf(" ", at + 1)
+    let mutable starts = 0
+    for _ in 1 .. 100000 do
+        if not (text.StartsWith "b") then starts <- starts + 1
+    hits + starts + text.Split(' ').Length
+
 // ── `choose` with a function value ────────────────────────────────────────────
 
 /// List.choose and Seq.choose of a partial application, which is no lambda literal: an `int option` (a struct around the number) and a
@@ -6323,6 +6415,8 @@ let testRounding () : int =
 
 /// A `while` that only updates a local before the yield, one that does the yielding, and one in a list: each was "unhandled import call 'enumerateWhile'"
 let testWhileInComprehension (n: int) : int =
+    // the Differential suite calls this with every `int` up to Int32.MaxValue: the loop must stay short
+    let n = min n 64
     let halved =
         [| for i in 0 .. n do
              let mutable x = i
@@ -6340,6 +6434,8 @@ let testWhileInComprehension (n: int) : int =
 
 /// Every element, one that fails, and none at all
 let testResizeArrayTrueForAll (n: int) : int =
+    // the Differential suite calls this with every `int` up to Int32.MaxValue: the loop must stay short
+    let n = min n 64
     let xs = ResizeArray<int>()
     let empty = if xs.TrueForAll(fun x -> x > 100) then 1 else 0
     for i in 1 .. n do xs.Add i
@@ -6379,23 +6475,220 @@ let testLongStringLiteral () : int =
 
 // ── `lazy` and `Lazy<'T>` ────────────────────────────────────────────────────
 
-let mutable private lazyMade = 0
-let private lazyCell = lazy (lazyMade <- lazyMade + 1; 41)
-let private lazyText = System.Lazy<string>(fun () -> lazyMade <- lazyMade + 100; "abcd")
-let private lazyNothing = lazy (lazyMade <- lazyMade + 1000)
 type LazyHolder = { Big: Lazy<float>; Name: string }
 let private lazyTwice (x: Lazy<int>) = x.Value + x.Force()
 
 let testLazy () : int =
+    // local, not module values: the Differential suite calls this before the file's initialisation has run
+    let lazyMade = ref 0
+    let lazyCell = lazy (lazyMade.Value <- lazyMade.Value + 1; 41)
+    let lazyText = System.Lazy<string>(fun () -> lazyMade.Value <- lazyMade.Value + 100; "abcd")
+    let lazyNothing = lazy (lazyMade.Value <- lazyMade.Value + 1000)
     let before = if lazyCell.IsValueCreated then 1 else 0
     let a = lazyTwice lazyCell
     let after = if lazyCell.IsValueCreated then 1 else 0
     let b = lazyText.Value.Length + lazyText.Value.Length
     lazyNothing.Force()
     lazyNothing.Force()
-    let h = { Big = lazy (lazyMade <- lazyMade + 10000; 2.5); Name = "n" }
+    let h = { Big = lazy (lazyMade.Value <- lazyMade.Value + 10000; 2.5); Name = "n" }
     let c = int (h.Big.Value * 2.0) + h.Name.Length
     let d = Lazy<int>.CreateFromValue(7).Value
     let captured = [ 1; 2; 3 ] |> List.map (fun i -> lazy (i * 10))
     let e = captured |> List.sumBy (fun l -> l.Value + l.Value)
-    lazyMade * 1000 + a + b * 10 + c * 100 + d * 1 + e + before * 7 + after * 9
+    lazyMade.Value * 1000 + a + b * 10 + c * 100 + d * 1 + e + before * 7 + after * 9
+
+// `Char` and the case mappings for every unit of the BMP, and what folds with them: the hash is what .NET 10 gives, so one wrong character of 65536 shows
+let testUnicodeChars () : int =
+    let bit (b: bool) = if b then 1 else 0
+    let mutable h = 17
+    let mix (v: int) = h <- h * 31 + v
+    // .NET takes the case pairs from the ICU of the operating system: the eight that Unicode 16 and 17 added differ from one machine to the next, and are left out
+    let newPair (i: int) =
+        i = 0x019B || i = 0x0264 || i = 0x1C89 || i = 0x1C8A || (i >= 0xA7CB && i <= 0xA7CF) || (i >= 0xA7D2 && i <= 0xA7D5) || (i >= 0xA7DA && i <= 0xA7DC)
+    for i in 0 .. 0xFFFF do
+        let c = char i
+        let cased (other: char) = if newPair i then i else int other
+        mix (bit (System.Char.IsLetter c) + 2 * bit (System.Char.IsUpper c) + 4 * bit (System.Char.IsLower c) + 8 * bit (System.Char.IsDigit c)
+             + 16 * bit (System.Char.IsLetterOrDigit c) + 32 * bit (System.Char.IsWhiteSpace c) + 64 * bit (System.Char.IsControl c) + 128 * bit (System.Char.IsSurrogate c))
+        mix (cased (System.Char.ToUpper c))
+        mix (cased (System.Char.ToLower c))
+        mix (cased (System.Char.ToUpperInvariant c))
+    h
+
+let testUnicodeStrings () : int =
+    let s = "straße ÜBER Ǆ éàç ΑΒΓ дом ﬀ İı ſ K"
+    [ s.ToUpper() = "STRAßE ÜBER Ǆ ÉÀÇ ΑΒΓ ДОМ ﬀ İı S K"
+      s.ToLowerInvariant() = "straße über ǆ éàç αβγ дом ﬀ İı ſ k"
+      System.String.Equals("ÄÖü", "äöÜ", System.StringComparison.OrdinalIgnoreCase)
+      "Über uns".StartsWith("über", System.StringComparison.OrdinalIgnoreCase)
+      "Grüße".IndexOf("SS", System.StringComparison.OrdinalIgnoreCase) = -1
+      System.Char.ToUpper 'ä' = 'Ä' && System.Char.ToLower 'É' = 'é' ]
+    |> List.mapi (fun i ok -> if ok then 0 else 1 <<< i)
+    |> List.sum
+
+// Ordering and equality of structured values: every sort, `min` and `max` asks F#'s ordering, never the numeric compare of two references; a class hierarchy is not a union.
+type OrdRecord = { Rank: int; Tag: string }
+type OrdUnion = OrdB | OrdA of int
+type OrdBase() =
+    member _.One = 1
+type OrdDerived() =
+    inherit OrdBase()
+
+let private bits (checks: bool list) = checks |> List.indexed |> List.sumBy (fun (i, ok) -> if ok then 0 else 1 <<< i)
+
+let testStructuralOrdering () =
+    let r n s = { Rank = n; Tag = s }
+    let records = [ r 2 "a"; r 1 "b" ]
+    let big, small = 3000000000u, 1u
+    let a, b = OrdBase(), OrdBase()
+    let pickMax (x: string) y = max x y
+    bits
+        [ List.sort records = [ r 1 "b"; r 2 "a" ]
+          List.sortDescending [ (1, "a"); (2, "b") ] = [ (2, "b"); (1, "a") ]
+          List.sort [ OrdA 2; OrdA 1; OrdB ] = [ OrdB; OrdA 1; OrdA 2 ]
+          List.sort [ Some 2; None; Some 1 ] = [ None; Some 1; Some 2 ]
+          List.sort [ [ 2 ]; [ 1; 5 ]; [ 1 ] ] = [ [ 1 ]; [ 1; 5 ]; [ 2 ] ]
+          (List.max records = r 2 "a" && List.min records = r 1 "b" && Array.max [| (1, 2); (1, 3) |] = (1, 3))
+          (max (1, 2) (1, 3) = (1, 3) && min (r 2 "a") (r 1 "b") = r 1 "b" && pickMax "z" "y" = "z" && min None (Some 1) = None)
+          max (max (1, 2) (3, 0)) (max (2, 9) (0, 0)) = (3, 0)
+          ((1, 2) < (1, 3) && Some 2 > None && [ 1; 2 ] >= [ 1 ])
+          (Seq.sort (seq [ big; small ]) |> Seq.head) = small
+          (List.max [ small; big ] = big && List.min [ 9000000000000000000UL + 9000000000000000000UL; 1UL ] = 1UL && max big small = big)
+          (a <> b && a = a && [ a ] <> [ b ])
+          OrdDerived() <> OrdDerived() ]
+
+// Constructors: `inherit Base(args)` initialises the base part with those arguments, `let` and `do` of every level run, and `as this` sees the object.
+type CtorBase(n: int) =
+    let doubled = n * 2
+    member _.Doubled = doubled
+    member _.N = n
+
+type CtorChild(n: int) =
+    inherit CtorBase(n * 10)
+    member _.Own = n
+
+type CtorGrandChild(x: int) =
+    inherit CtorChild(x + 1)
+    let mutable seen = x
+    do seen <- seen + 1
+    member _.Seen = seen
+
+type CtorBox<'T>(v: 'T) =
+    member _.V = v
+
+type CtorIntBox() =
+    inherit CtorBox<int>(5)
+
+type CtorNamed() =
+    member val Name = "" with get, set
+
+type CtorSelf() as this =
+    inherit CtorNamed()
+    do this.Name <- "self"
+
+type CtorCounts() as this =
+    let mutable n = 0
+    do this.Bump()
+    member _.Bump() = n <- n + 1
+    member _.Count = n
+
+let testBaseConstructors () =
+    let c = CtorChild(3)
+    let g = CtorGrandChild(2)
+    let asBase : CtorBase = g
+    bits
+        [ CtorBase(3).Doubled = 6
+          (c.N = 30 && c.Doubled = 60 && c.Own = 3)
+          (g.N = 30 && g.Own = 3 && g.Seen = 3 && asBase.Doubled = 60)
+          CtorIntBox().V = 5
+          CtorSelf().Name = "self"
+          CtorCounts().Count = 1 ]
+
+// ── the functions of List, Array and Seq that had no mapping at all: by index, from the back, three collections, permutations, averages ──
+
+let private digits (xs: seq<int>) : int = Seq.fold (fun a n -> a * 31 + n) 7 xs
+/// 1 for an ArgumentException, 2 for an InvalidOperationException, 3 for a KeyNotFoundException, 0 for none
+let private thrown (f: unit -> unit) : int =
+    try
+        f ()
+        0
+    with
+    | :? System.ArgumentException -> 1
+    | :? System.InvalidOperationException -> 2
+    | :? System.Collections.Generic.KeyNotFoundException -> 3
+
+let testListIndexEditing () : int =
+    let x = [ 1; 2; 3 ]
+    mixInts
+        [ digits (List.insertAt 0 9 x); digits (List.insertAt 3 9 x); digits (List.removeAt 1 x); digits (List.updateAt 2 9 x)
+          digits (List.insertManyAt 1 [ 7; 8 ] x); digits (List.insertManyAt 3 [| 7 |] x); digits (List.removeManyAt 1 2 x); digits (List.removeManyAt 1 -1 x); digits (List.removeManyAt 3 0 x)
+          (let a, b = List.splitAt 2 x in digits a * 7 + digits b); (let a, b = List.splitAt 3 x in digits a * 7 + digits b)
+          thrown (fun () -> List.insertAt 4 9 x |> ignore); thrown (fun () -> List.removeAt 3 x |> ignore); thrown (fun () -> List.updateAt -1 9 x |> ignore)
+          thrown (fun () -> List.removeManyAt 2 2 x |> ignore); thrown (fun () -> List.removeManyAt 5 -1 x |> ignore)
+          thrown (fun () -> List.splitAt 4 x |> ignore); thrown (fun () -> List.splitAt -1 x |> ignore) ]
+
+let testListBackScanAverage () : int =
+    let x = [ 5; 3; 8; 3 ]
+    let a, b, c = List.unzip3 [ (1, "a", true); (2, "bb", false) ]
+    mixInts
+        [ digits (List.where (fun n -> n > 3) x); digits (List.scan (fun s n -> s * 2 + n) 1 x); digits (List.scan (+) 4 [])
+          List.reduceBack (fun n s -> n - s) x; List.findBack (fun n -> n < 5) x; defaultArg (List.tryFindBack (fun n -> n > 8) x) -1
+          List.findIndexBack (fun n -> n = 3) x; defaultArg (List.tryFindIndexBack (fun n -> n = 5) x) -1
+          digits (List.map3 (fun p q r -> p * 100 + q * 10 + r) [ 1; 2 ] [ 3; 4 ] [ 5; 6 ])
+          digits a; (b |> List.sumBy (fun s -> s.Length)); (if c = [ true; false ] then 1 else 0)
+          digits (List.permute (fun i -> (i + 1) % 4) x)
+          int (List.average [ 1.0; 2.0; 6.0 ] * 10.0); int (List.average [ 1.0f; 2.0f; 4.5f ] * 100.0f); int (List.averageBy (fun (s: string) -> float s.Length) [ "a"; "abc"; "abcde" ] * 10.0)
+          thrown (fun () -> List.average ([] : float list) |> ignore); thrown (fun () -> List.reduceBack (+) ([] : int list) |> ignore)
+          thrown (fun () -> List.findBack (fun n -> n = 0) x |> ignore); thrown (fun () -> List.map3 (fun p q r -> p + q + r) x x [] |> ignore)
+          thrown (fun () -> List.permute (fun _ -> 0) x |> ignore) ]
+
+let testArrayManyMapPermuteExcept () : int =
+    let x = [| 1; 2; 3; 2 |]
+    mixInts
+        [ digits (Array.insertManyAt 1 [ 7; 8 ] x); digits (Array.insertManyAt 4 [||] x); digits (Array.removeManyAt 1 2 x)
+          digits (Array.map3 (fun p q r -> p + q * r) x x x); digits (Array.permute (fun i -> 3 - i) x); digits (Array.except [ 2 ] x); digits (Array.except x [| 4; 4; 5 |])
+          thrown (fun () -> Array.insertManyAt 5 [ 1 ] x |> ignore); thrown (fun () -> Array.removeManyAt 3 2 x |> ignore)
+          thrown (fun () -> Array.map3 (fun p q r -> p + q + r) x x [||] |> ignore); thrown (fun () -> Array.permute (fun i -> i + 1) x |> ignore) ]
+
+let private seqSurface (x: seq<int>) : int list =
+    [ digits (Seq.where (fun n -> n > 1) x); digits (Seq.map fst (Seq.indexed x)); digits (Seq.scan (+) 0 x); digits (Seq.permute (fun i -> 3 - i) x)
+      digits (Seq.cache x); digits (Seq.readonly x); digits (Seq.removeAt 1 x); digits (Seq.removeManyAt 1 2 x); digits (Seq.updateAt 0 9 x); digits (Seq.insertAt 4 9 x)
+      digits (Seq.insertManyAt 1 [ 7 ] x); digits (Seq.except [ 2 ] x); digits (Seq.distinctBy (fun n -> n % 2) x); Seq.reduceBack (fun n s -> n - s) x
+      Seq.findBack (fun n -> n < 3) x; defaultArg (Seq.tryFindBack (fun n -> n > 3) x) -1; Seq.findIndexBack (fun n -> n = 2) x; defaultArg (Seq.tryFindIndexBack (fun n -> n = 1) x) -1
+      digits (Seq.map3 (fun p q r -> p + q + r) x x [ 1; 1 ]); Seq.transpose [ x; Seq.truncate 2 x ] |> Seq.map digits |> digits
+      int (Seq.average (Seq.map float x) * 100.0); int (Seq.averageBy (fun n -> float n) x * 100.0) ]
+
+/// A seq that is a list, an array, a range and a pipeline at the call
+let testSeqMissingFunctions () : int =
+    mixInts (seqSurface [ 1; 2; 3; 2 ] @ seqSurface [| 1; 2; 3; 2 |] @ seqSurface (seq { 1 .. 4 }) @ seqSurface (Seq.map (fun n -> n % 4) (Seq.init 4 ((+) 1))))
+
+// The handlers look into a lambda; a function handed on as a value is expanded to one.  And a function one module has is never taken for another's.
+
+let private handedOn (p: int -> int) (eq: int -> int) (add3: int -> int -> int -> int) (add: int -> int -> int) (cmp: int -> int -> int) (x: int list) : int list =
+    let a = List.toArray x
+    let s = List.toSeq x
+    let pairs (kv: (int * int) seq) = kv |> Seq.map (fun (k, n) -> k * 10 + n) |> digits
+    [ pairs (List.countBy p x); pairs (Seq.countBy p s); digits (List.distinctBy eq x); digits (Seq.distinctBy eq s)
+      List.fold2 add3 0 x x; Array.fold2 add3 0 a a; Seq.fold2 add3 0 s s
+      List.groupBy p x |> List.sumBy (fun (k, g) -> k * 100 + digits g); Seq.groupBy p s |> Seq.sumBy (fun (k, g) -> k * 100 + digits g)
+      digits (List.map2 add x x); digits (Seq.map2 add s s); digits (List.sortWith cmp x); digits (Seq.sortWith cmp s) ]
+
+let testFunctionValuesAsArguments () : int =
+    mixInts (handedOn (fun n -> n % 2) (fun n -> n % 3) (fun c a b -> c * 7 + a - b * 2) (fun a b -> a * 10 + b) (fun a b -> b - a) [ 4; 1; 4; 2; 9 ])
+
+let testNamesakeFunctions () : int =
+    let x = [ 1; 2; 3 ]
+    let s = List.toSeq x
+    let step n acc = n * 2, acc * 10 + n
+    let listMapped, listState = List.mapFoldBack step x 0
+    let seqMapped, seqState = Seq.mapFoldBack step s 0
+    let folded, total = Seq.mapFold (fun acc n -> n * 3, acc + n) 0 s
+    let columns = Array.transpose [ [| 1; 2; 3 |]; [| 4; 5; 6 |] ]
+    mixInts
+        [ digits listMapped; listState; digits seqMapped; seqState; digits folded; total
+          (if Seq.contains 2 s && not (Seq.contains 7 s) then 1 else 0); digits (Array.singleton 5); columns.Length; columns |> Array.sumBy (fun c -> digits c)
+          thrown (fun () -> Array.transpose [ [| 1 |]; [| 1; 2 |] ] |> ignore)
+          digits (Seq.map (fun (a, b) -> a * 10 + b) (Seq.allPairs s s)); Seq.compareWith compare s (Seq.truncate 2 s); digits (Seq.scanBack (+) s 0)
+          digits (Seq.mapi2 (fun i a b -> i * 100 + a * 10 + b) s [ 4; 5 ]); Seq.foldBack2 (fun a b acc -> acc * 100 + a * 10 + b) s [ 4; 5 ] 0
+          digits (Seq.map (fun (a, b, c) -> a * 100 + b * 10 + c) (Seq.zip3 s [ 4; 5; 6 ] [ 7; 8 ])) ]
+

@@ -7,7 +7,7 @@ same commit as the work, so that the next session starts from it.
 The repositories (all under github.com/fsharp-wasm): **fsharp-wasm** (the compiler: F# to WebAssembly GC; the flagship), fsharp-wasm-core (the base library and the
 standard libraries: `FSharp.Wasm.Core`, `Data`, `Frame`, `Formula`, `Persist`, `Graph`, `Live`, `Edit`, `Actors`, `Ui`, `Icons`, `Design`), fsharp-wasm-graphics (scene graph, widgets),
 fsharp-wasm-gui (the app shell and the widgets of applications: `FSharp.Gui`), fsharp-glyph-aura (text shaping), fsharp-wasm-runtime
-(the browser runtime), fsharp-wasm-ide (the widget editor), fsharp-wasm-newsletter (the newsletter designer), fsharp-wasm-backend (server layer, Ghost / GGBP),
+(the browser runtime), fsharp-wasm-ide (the widget editor), fsharp-wasm-newsletter (the newsletter designer), fsharp-wasm-plan-editor (Markdown plans beside their preview, with comments that are instructions to a model; since 2026-12-25), fsharp-wasm-backend (server layer, Ghost / GGBP),
 fsharp-wasm-edge (the JS host and the platform adapters), fsharp-wasm-accounting (the accounting grid), fsharp-wasm-scada (SCADA and programmable control), fsharp-wasm-saas (the SaaS boilerplate), fsharp-wasm-workflow (the workflow engine and its editor), fsharp-wasm-ecommerce (the shop system), fsharp-wasm-codec (media codecs; no code yet), fsharp-wasm-medical (planning core of a medical information system), fsharp-wasm-lumen (a game on the stack), fsharp-wasm-teach (school management; since 2026-12-24), fsharp-wasm-logistic (warehouses, deliveries and fiscal invoices; since 2026-12-24), amano.tui (a terminal UI, .NET only), fsharp-wasm-sci (scientific computing; no code yet), fsharp-wasm-embedded (the universal shell: desktop and mobile hosts; the device probe), fsharp-wasm-mobile (the device APIs for iOS and Android, television later), fsharp-wasmecto (the test framework), fsharp-wasm.github.io (the site), `.github` (the organisation's defaults: profile, contributing, templates, owner scripts), fsharp-zero (an F#-compatible compiler without C#; started 2026-12-22, see 12). The forks `fsharp` and `Fable`
 have their own rules (fork policy in the AGENTS.md of the Fable fork).
 
@@ -33,7 +33,7 @@ The compiler is the flagship, and the tooling around it (libraries, runtime, IDE
   for several, QuickTestProjects for a program that references projects (the names of the functions of a referenced file), the Dogfood suites for what only a real program shows (see 3).
 - **The F# compiler itself (`fsharp/`) is not changed on our own.** Look first in our compiler and its libraries; if the fault is in the F# compiler, bring the minimal program and the proposed
   change to the maintainer and agree on it before touching the fork (the fork policy of its `AGENTS.md` then applies).
-- Then `docs/STATUS.md` moves the item from the known gaps to the dated closed list, and the whole suite runs (`bash tests/run-all.sh`, 21 suites, about 25 minutes) before the push.
+- Then `docs/STATUS.md` moves the item from the known gaps to the dated closed list, and the whole suite runs (`bash tests/run-all.sh`, 23 suites, about 30 minutes) before the push.
 - **Never change a test to make it pass if it passes on .NET.** The compiler or the runtime library is what is wrong.
 
 How a compiler fault is found: a minimal program outside the repository, compiled with the CLI (`dotnet tools/FSharp.Wasm.Cli/bin/Debug/net10.0/fsharp-wasm.dll <dir> --outDir out
@@ -45,8 +45,8 @@ with the file's name (only QuickTestProjects shows a fault of the second kind); 
 ## 3. Real programs are the gate
 
 The compiler's CI compiles sibling programs (`tests/Dogfood/run.sh core-libs | newsletter | widget-editor | graphics-libs | tui | scada`) and runs them. The repositories pin each other by commit: the
-compiler pins the siblings (CI `ref:`), the siblings pin the compiler (`COMPILER_REF`). Bump a pin in a commit of its own, library first, then its consumers, then the compiler's pins
-of them. A program that stops compiling is a finding for the compiler (2), not for the program.
+compiler pins the siblings (CI `ref:`), the siblings pin the compiler (`COMPILER_REF`, or the tool of `.config/dotnet-tools.json`). Bump a pin in a commit of its own, library first, then its consumers, then the compiler's pins
+of them (what a pin is, and what is built against the latest state instead: 16). A program that stops compiling is a finding for the compiler (2), not for the program.
 
 ## 4. Do not write it twice
 
@@ -148,7 +148,29 @@ The people who work with an application often do not work with computers (the ma
 
 The first application built this way is fsharp-wasm-logistic.
 
+## 16. Versions on `main`, the latest state on `develop` and on your disk
+
+The maintainer, 2026-12-26: every repository depends on the others by version, so that a change in A does not shoot everything else; but locally we always develop with the latest state, and CI on `develop`
+does the same, so that the same errors show on a disk and on GitHub.
+
+- **A repository names what it builds with by version**: the platform's libraries as NuGet packages at one version (`FwVersion`, in `Directory.Build.targets`; a project names a package and no version), the compiler as
+  the .NET tool of `.config/dotnet-tools.json` (`FSharp.Wasm.Cli`), the glue as `@fsharp-wasm/runtime` in `package.json`, the runner of the WebAssembly suites by the compiler's release tag. No submodule of another
+  repository of ours, no path into a sibling's checkout, no "latest" in a file that is committed. (The compiler's own submodules, the F# fork, Fable and `core`, are its host and its library: pinned by commit.)
+  A change in A reaches B in B's commit that raises the version; that commit carries what B has to change to work with the new version, and nothing else (see 3 and 5).
+- **Releases go in the order of what builds on what**: core and GlyphAura, then graphics, runtime and Wasmecto, then the GUI and the compiler, one version for the platform; a repository may raise its `FwVersion` only to a
+  version that is on nuget.org. A layer's `develop` that uses what the last release does not have (a new project of the core, a compiler fix) is red in its pinned leg until the next release: that is the signal to release.
+- **On your disk and on `develop` the latest state is used, by one script**: `eval "$(bash <fsharp-wasm-core>/tools/fw/latest.sh --export)"` packs the layers that are checked out beside (core, GlyphAura, graphics,
+  GUI, runtime, Wasmecto; the one you stand in and the ones that build on it excluded) into a local feed at a version of their own, and makes the build use it (`FwVersion`, `RestoreAdditionalProjectSources`); where a
+  checkout of the compiler is beside it names it too (`FW_WASM`: the build scripts call `${FW_WASM:-dotnet fsharp-wasm}`), and `latest.sh link` puts the glue of the runtime checkout in `node_modules` (after
+  `npm install`). **Develop against that, not against the released versions of a layer you are changing**; the libraries and the compiler are written together (a library may use what the compiler fixed yesterday), so
+  a latest library with the released compiler is not a state worth testing. Never commit the local version. Whoever has only one repository cloned runs `latest.sh --fetch`, which clones the rest (develop, shallow).
+- **CI has two legs in every repository** (`tools/fw/with-latest.mjs` adds the second; the jobs are a matrix `fw: [pinned, latest]`): `pinned` builds what the repository names (the only leg on `main` and on a pull request into
+  `main`), `latest` is the same steps after `latest.sh --fetch` (every other branch and pull request). **What goes to `main` is decided by the pinned legs.** A red `latest` leg says that a change in a layer needs
+  this repository to follow before it raises its version; it is read like a failing test, not waited out. In CI the compiler of the latest leg is still the tool of the manifest (a build of the compiler is an hour);
+  the compiler's own CI compiles the sibling programs, and a latest leg that fails only because the library needs a compiler that is not released yet is a signal to release the compiler.
+- A new repository gets this from the start: `tools/fw/to-packages.mjs` (packages in place of submodules) and `tools/fw/with-latest.mjs` (the second leg), both in fsharp-wasm-core.
+
 ## Local toolchain (cloud sessions)
 
 `export PATH=/home/user/.dotnet:$PATH DOTNET_ROOT=/home/user/.dotnet`, and `FSHARP_COMPILER=<fsharp-wasm>/vendor/fsharp/artifacts/bin/fsc/Release/net10.0/fsc.dll`. The sibling checkouts sit beside
-this one (`../fsharp-wasm-core` …); the Dogfood suites find them through `FSHARP_CORE_DIR`, `FSHARP_NEWSLETTER_DIR`, `FSHARP_IDE_DIR`, `FSHARP_SCADA_DIR`. Node 22, wasm-tools, Chromium (Playwright) are installed.
+this one (`../fsharp-wasm-core` …); the Dogfood suites find them through `FSHARP_CORE_DIR`, `FSHARP_NEWSLETTER_DIR`, `FSHARP_IDE_DIR`, `FSHARP_SCADA_DIR`. Node 22, wasm-tools, Chromium (Playwright) are installed. To build a repository against the latest state of the others: `eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"` (16).

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A program the backend cannot compile ends in a diagnostic that names the cause: not in a crash, not in a module.
-# Each case is cases/<name>.fs; its first line is `// expect: <text the compiler's output must contain>`.
+# Each case is cases/<name>.fs; its first line is `// expect: <text the compiler's output must contain>`, or `// warns: <text>` for a program that compiles
+# and is told about it.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -16,7 +17,12 @@ for case in "$HERE"/cases/*.fs; do
     printf '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>\n  <ItemGroup><Compile Include="%s" /></ItemGroup>\n</Project>\n' "$case" > "$dir/$name.fsproj"
     log=$(dotnet run --no-build --project "$CLI" -- "$dir" --outDir "$dir/out" --noCache 2>&1)
     code=$?
-    if [ "$code" = 1 ] && grep -qF -- "$(sed -n '1s|^// expect: ||p' "$case")" <<<"$log"; then
+    first=$(sed -n '1p' "$case")
+    case "$first" in
+        "// warns: "*) want=0 ;;
+        *)             want=1 ;;
+    esac
+    if [ "$code" = "$want" ] && grep -qF -- "${first#*: }" <<<"$log"; then
         echo "  ✓ $name"
     else
         echo "  ✗ $name (exit $code)"

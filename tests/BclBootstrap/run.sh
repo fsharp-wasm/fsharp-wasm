@@ -56,6 +56,9 @@ const tests = [
   ['testExceptionKinds → 0 (first mismatch)', () => e.testExceptionKinds(),              0],
   ['testExceptionAfterAnother → 34',         () => e.testExceptionAfterAnother(),        34],
   ['testInvalidArgMessage → 1',              () => e.testInvalidArgMessage(),             1],
+  ['testParseValues → 0',                    () => e.testParseValues(),                   0],
+  ['testCheckedValues → 0',                  () => e.testCheckedValues(),                 0],
+  ['testDerivedExceptions → 0',              () => e.testDerivedExceptions(),             0],
 ];
 
 let passed = 0, failed = 0;

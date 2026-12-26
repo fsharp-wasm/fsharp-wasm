@@ -16,7 +16,9 @@ module Locals = WasmGc.Runtime.Locals
 let private intToStr     (_n: int)                               : WasmStr = WasmStr
 let private strConcat    (_a: WasmStr) (_b: WasmStr)             : WasmStr = WasmStr
 let private strSubstring (_s: WasmStr) (_start: int) (_len: int) : WasmStr = WasmStr
-let private strIndexOf   (_ha: WasmStr) (_ne: WasmStr)           : int     = 0
+let private strMatchesAt        (_ha: WasmStr) (_ne: WasmStr) (_at: int)   : int = 0
+let private strIndexOfFrom      (_ha: WasmStr) (_ne: WasmStr) (_from: int) : int = 0
+let private strLastIndexOfUpTo  (_ha: WasmStr) (_ne: WasmStr) (_last: int) : int = 0
 
 // ─────────────────────────────────────────────────────────────────
 // Tier 1 — string runtime helpers (QuotationWalker-translated)
@@ -57,103 +59,46 @@ let makeStrHashHelper () : WFuncDecl =
                 i <- i + 1
             h @>
 
+// Searching never copies the string searched: a loop that calls `s.IndexOf(x, from)` over a text is linear in it, and `StartsWith` looks at the start only.
+// All of it is one comparison, tried at different places.
+
+/// Runtime helper: $strMatchesAt(haystack, needle, at) → 1 when the needle stands at `at`; 0 when it does not, or does not fit there.
+let makeStrMatchesAtHelper () : WFuncDecl =
+    q "$strMatchesAt"
+        <@ fun (ha: WasmStr) (ne: WasmStr) (at: int) ->
+            let lb = wsLen ne
+            if at < 0 || at > wsLen ha - lb then 0
+            else
+                let mutable k = 0
+                while k < lb && wsGet ha (at + k) = wsGet ne k do k <- k + 1
+                if k = lb then 1 else 0 @>
+
+/// Runtime helper: $strIndexOfFrom(haystack, needle, from) → first position at or after `from`, or -1.  The empty needle stands at `from`.
+let makeStrIndexOfFromHelper () : WFuncDecl =
+    q "$strIndexOfFrom"
+        <@ fun (ha: WasmStr) (ne: WasmStr) (from: int) ->
+            let last = wsLen ha - wsLen ne
+            let mutable i = from
+            while i <= last && strMatchesAt ha ne i = 0 do i <- i + 1
+            if i <= last then i else -1 @>
+
 /// Runtime helper: $strIndexOf(haystack, needle) → first position, or -1 if not found.
-/// Brute-force O(n·m). needle="" always returns 0.
-/// Short-circuit `&&` from the QuotationWalker prevents out-of-bounds array access.
-// let makeStrIndexOfHelper () : WFuncDecl =
-//     q "$strIndexOf"
-//         <@ fun (ha: WasmStr) (ne: WasmStr) ->
-//             let la = wsLen ha
-//             let lb = wsLen ne
-//             if lb = 0 then 0
-//             else
-//                 let mutable result = -1
-//                 let mutable i = 0
-//                 while result = -1 && i <= la - lb do
-//                     let mutable j = 0
-//                     while j < lb && wsGet ha (i + j) = wsGet ne j do j <- j + 1
-//                     if j >= lb then result <- i
-//                     i <- i + 1
-//                 result @>
-
 let makeStrIndexOfHelper () : WFuncDecl =
-    let strRefT  = WType.Ref(StringTypeIdx, false)
-    let haParam  = "$strIdx_ha"
-    let neParam  = "$strIdx_ne"
-    let laName   = "$strIdx_la"
-    let lbName   = "$strIdx_lb"
-    let gen      = LabelGen("strIdx")
-    let ha       = localGet haParam strRefT
-    let ne       = localGet neParam strRefT
-    let la       = WExpr.Let(laName, arrayLen ha, localGet laName WType.I32)
-    let lb       = WExpr.Let(lbName, arrayLen ne, localGet lbName WType.I32)
-    // Build body using the makeStrIndexOfBody combinator from array combinators:
-    //
-    //   block $outer : i32 {
-    //     if lb = 0 then br $outer 0
-    //     let mut i = 0
-    //     while i ≤ la - lb {
-    //       block $match : void {
-    //         let mut j = 0
-    //         while j < lb {
-    //           if ha[i+j] ≠ ne[j] then br $match
-    //           j++
-    //         }
-    //         br $outer i     // full match
-    //       }
-    //       i++
-    //     }
-    //     -1
-    //   }
-    let body =
-        wasm {
-            let! laVal = arrayLen ha
-            let! lbVal = arrayLen ne
-            return! Wasm.labeledBlock gen "outer" WType.I32 (fun outer -> wasm {
-                if (lbVal =. i32Const 0) then
-                    do! outer.BreakWith (i32Const 0)
-                let! i = mut (i32Const 0)
-                while (i.Val <=. (laVal -. lbVal)) do
-                    do! Wasm.labeledBlock gen "match" WType.Void (fun inner -> wasm {
-                        let! j = mut (i32Const 0)
-                        while (j.Val <. lbVal) do
-                            let charHa = arrayGet ha (i.Val +. j.Val) WType.I32
-                            let charNe = arrayGet ne j.Val             WType.I32
-                            if (charHa <>. charNe) then
-                                do! inner.Break
-                            do! j <== (j.Val +. i32Const 1)
-                        do! outer.BreakWith i.Val
-                    })
-                    do! i <== (i.Val +. i32Const 1)
-                return i32Const (-1)
-            })
-        }
-    { Name     = "$strIndexOf"
-      Params   = [haParam, strRefT; neParam, strRefT]
-      Result   = WType.I32
-      Locals   = []
-      Body     = body
-      Exported = false }
-    |> Locals.resolveLocals
+    q "$strIndexOf"
+        <@ fun (ha: WasmStr) (ne: WasmStr) -> strIndexOfFrom ha ne 0 @>
 
-/// Runtime helper: $strLastIndexOf(haystack, needle) → last position, or -1 if not found.
-/// Brute-force O(n·m) backward scan. needle="" always returns la (length of haystack).
-/// Short-circuit `&&` from the QuotationWalker prevents out-of-bounds array access.
+/// Runtime helper: $strLastIndexOfUpTo(haystack, needle, last) → the last position whose match ends at or before `last`, or -1 (`s.LastIndexOf(x, last)`).
+let makeStrLastIndexOfUpToHelper () : WFuncDecl =
+    q "$strLastIndexOfUpTo"
+        <@ fun (ha: WasmStr) (ne: WasmStr) (last: int) ->
+            let mutable i = last + 1 - wsLen ne
+            while i >= 0 && strMatchesAt ha ne i = 0 do i <- i - 1
+            if i >= 0 then i else -1 @>
+
+/// Runtime helper: $strLastIndexOf(haystack, needle) → last position, or -1 if not found.  The empty needle stands at the end.
 let makeStrLastIndexOfHelper () : WFuncDecl =
     q "$strLastIndexOf"
-        <@ fun (ha: WasmStr) (ne: WasmStr) ->
-            let la = wsLen ha
-            let lb = wsLen ne
-            if lb = 0 then la
-            else
-                let mutable result = -1
-                let mutable i = la - lb
-                while result = -1 && i >= 0 do
-                    let mutable j = 0
-                    while j < lb && wsGet ha (i + j) = wsGet ne j do j <- j + 1
-                    if j >= lb then result <- i
-                    i <- i - 1
-                result @>
+        <@ fun (ha: WasmStr) (ne: WasmStr) -> strLastIndexOfUpTo ha ne (wsLen ha - 1) @>
 
 /// Runtime helper: $strSubstring(src, start, len) → new string slice.
 let makeStrSubstringHelper () : WFuncDecl =
@@ -161,28 +106,6 @@ let makeStrSubstringHelper () : WFuncDecl =
         <@ fun (src: WasmStr) (start: int) (len: int) ->
             let res = wsCreate len
             wsCopy res 0 src start len
-            res @>
-
-/// Runtime helper: $strToLower(s) → ASCII-only case fold (A-Z → a-z).
-let makeStrToLowerHelper () : WFuncDecl =
-    q "$strToLower"
-        <@ fun (s: WasmStr) ->
-            let len = wsLen s
-            let res = wsCreate len
-            for i = 0 to len - 1 do
-                let c = wsGet s i
-                wsSet res i (if c >= 65 && c <= 90 then c + 32 else c)
-            res @>
-
-/// Runtime helper: $strToUpper(s) → ASCII-only case fold (a-z → A-Z).
-let makeStrToUpperHelper () : WFuncDecl =
-    q "$strToUpper"
-        <@ fun (s: WasmStr) ->
-            let len = wsLen s
-            let res = wsCreate len
-            for i = 0 to len - 1 do
-                let c = wsGet s i
-                wsSet res i (if c >= 97 && c <= 122 then c - 32 else c)
             res @>
 
 /// Runtime helper: $strTrim(s) → strip leading/trailing whitespace (chars ≤ 32).
@@ -344,30 +267,46 @@ let makeUIntToStrHelper () : WFuncDecl =
 /// Runtime helper: $strJoinList(sep, list) → the strings of an F# list joined by `sep`.  This is what
 /// String.concat / String.Join / String.replicate over a list need ($strJoin only takes a string array).
 /// `consIdx` is the ListCons struct of string elements.
+/// The list is walked twice, for the length and then to copy each piece once: appending piece by piece copies the result anew every time (quadratic).
 let makeStrJoinListHelper (consIdx: int) () : WFuncDecl =
     let strRef   = WType.Ref(StringTypeIdx, false)
     let listRef  = WType.Ref(ListBaseTypeIdx, true)
     let consRef  = WType.Ref(consIdx, false)
     let sepGet   = localGet "$sjl_sep" strRef
+    let listGet  = localGet "$sjl_list" listRef
     let nodeGet  = localGet "$sjl_node" listRef
-    let firstGet = localGet "$sjl_first" WType.I32
+    let posGet   = localGet "$sjl_pos" WType.I32
     let resGet   = localGet "$sjl_res" strRef
     let cons     = WExpr.Cast(nodeGet, consRef)
-    let emptyStr = WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)
+    let head     = WExpr.StructGet(cons, 0, strRef)
+    let next     = localSet "$sjl_node" (WExpr.StructGet(cons, 1, listRef))
+    let more     = WExpr.Unary(WUnaryOp.Eqz, WExpr.RefIsNull nodeGet, WType.I32)
+    // one piece at `pos`, a separator before all but the first
+    let append (text: WExpr) =
+        sequence [
+            arrayCopy resGet posGet text (i32Const 0) (arrayLen text)
+            localSet "$sjl_pos" (add posGet (arrayLen text))
+        ]
     makeFunc "$strJoinList" [("$sjl_sep", strRef); ("$sjl_list", listRef)] strRef (
-        WExpr.LetMut("$sjl_res", emptyStr,
-        WExpr.LetMut("$sjl_node", localGet "$sjl_list" listRef,
-        WExpr.LetMut("$sjl_first", i32Const 1,
+        WExpr.LetMut("$sjl_node", listGet,
+        // `pos` counts the length in the first walk, the place in the second; one separator too many is taken off between them
+        WExpr.LetMut("$sjl_pos", i32Const 0,
             sequence [
-                whileLoop "$sjl_loop" (WExpr.Unary(WUnaryOp.Eqz, WExpr.RefIsNull nodeGet, WType.I32))
-                    (sequence [
-                        wasmWhen (eq firstGet (i32Const 0)) (localSet "$sjl_res" (call "$strConcat" [resGet; sepGet] strRef))
-                        localSet "$sjl_res" (call "$strConcat" [resGet; WExpr.StructGet(cons, 0, strRef)] strRef)
-                        localSet "$sjl_first" (i32Const 0)
-                        localSet "$sjl_node" (WExpr.StructGet(cons, 1, listRef))
+                whileLoop "$sjl_len" more (sequence [ localSet "$sjl_pos" (add posGet (add (arrayLen head) (arrayLen sepGet))); next ])
+                wasmWhen (WExpr.Unary(WUnaryOp.Eqz, WExpr.RefIsNull listGet, WType.I32)) (localSet "$sjl_pos" (sub posGet (arrayLen sepGet)))
+                WExpr.LetMut("$sjl_res", arrayNew StringTypeIdx posGet (i32Const 0) strRef,
+                    sequence [
+                        localSet "$sjl_node" listGet
+                        localSet "$sjl_pos" (i32Const 0)
+                        whileLoop "$sjl_copy" more
+                            (sequence [
+                                wasmWhen (WExpr.Unary(WUnaryOp.Eqz, WExpr.Compare(WCompareOp.RefEq, nodeGet, listGet), WType.I32)) (append sepGet)
+                                append head
+                                next
+                            ])
+                        resGet
                     ])
-                resGet
-            ]))))
+            ])))
 
 /// Runtime helper: $int64ToStr(n, unsigned) → decimal string of a 64-bit integer (signed, or read as unsigned).
 /// The magnitude is formatted with unsigned i64 division (so Int64.MinValue works) into a 20-char buffer.
@@ -437,16 +376,15 @@ let makeStrRepeatHelper () : WFuncDecl =
     let nGet     = localGet "$sr_n" WType.I32
     let iGet     = localGet "$sr_i" WType.I32
     let resGet   = localGet "$sr_res" strRef
-    let emptyStr = WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)
     makeFunc "$strRepeat" [("$sr_s", strRef); ("$sr_n", WType.I32)] strRef (
         wasmIf (ltS nGet (i32Const 0))
             (raiseNet Net.Argument)
-            (WExpr.LetMut("$sr_res", emptyStr,
+            (WExpr.LetMut("$sr_res", arrayNew StringTypeIdx (WExpr.Binary(WBinaryOp.Mul, nGet, arrayLen srcGet, WType.I32)) (i32Const 0) strRef,
              WExpr.LetMut("$sr_i", i32Const 0,
                 sequence [
                     whileLoop "$sr_loop" (ltS iGet nGet)
                         (sequence [
-                            localSet "$sr_res" (call "$strConcat" [resGet; srcGet] strRef)
+                            arrayCopy resGet (WExpr.Binary(WBinaryOp.Mul, iGet, arrayLen srcGet, WType.I32)) srcGet (i32Const 0) (arrayLen srcGet)
                             localSet "$sr_i" (add iGet (i32Const 1))
                         ])
                     resGet
@@ -485,47 +423,45 @@ let makeFmtPadHelper () : WFuncDecl =
                 wsCopy res (start + (if signChar <> 0 then 1 else 0)) src 0 sl
             res @>
 
-/// Runtime helper: $strPadLeft(str, width) → pad with spaces on the left.
-let makeStrPadLeftHelper () : WFuncDecl =
-    q "$strPadLeft"
-        <@ fun (src: WasmStr) (width: int) ->
+/// Runtime helper: $strPad(str, width, fill, left) → `PadLeft` (left <> 0) and `PadRight`.
+let makeStrPadHelper () : WFuncDecl =
+    q "$strPad"
+        <@ fun (src: WasmStr) (width: int) (fill: int) (left: int) ->
             let la = wsLen src
             if la >= width then src
             else
-                let res = wsCreateFill width 32
-                wsCopy res (width - la) src 0 la
-                res @>
-
-/// Runtime helper: $strPadRight(str, width) → pad with spaces on the right.
-let makeStrPadRightHelper () : WFuncDecl =
-    q "$strPadRight"
-        <@ fun (src: WasmStr) (width: int) ->
-            let la = wsLen src
-            if la >= width then src
-            else
-                let res = wsCreateFill width 32
-                wsCopy res 0 src 0 la
+                let res = wsCreateFill width fill
+                wsCopy res (if left <> 0 then width - la else 0) src 0 la
                 res @>
 
 /// Runtime helper: $strReplace(src, from, repl) → replace all occurrences of `from` with `repl`.
+/// Two scans, the matches counted and then the result written once: cutting and appending at every match is quadratic in their number.
 let makeStrReplaceHelper () : WFuncDecl =
     q "$strReplace"
         <@ fun (src: WasmStr) (frm: WasmStr) (repl: WasmStr) ->
             let lo = wsLen frm
-            if lo = 0 then src
+            let la = wsLen src
+            let lr = wsLen repl
+            let mutable found = 0
+            let mutable i = if lo = 0 then -1 else strIndexOfFrom src frm 0
+            while i >= 0 do
+                found <- found + 1
+                i <- strIndexOfFrom src frm (i + lo)
+            if found = 0 then src
             else
-                let la = wsLen src
-                let mutable pos = 0
-                let mutable acc = wsCreate 0
-                let mutable more = 1
-                while more = 1 do
-                    let j = strIndexOf (strSubstring src pos (la - pos)) frm
-                    if j < 0 then
-                        more <- 0
-                    else
-                        acc <- strConcat (strConcat acc (strSubstring src pos j)) repl
-                        pos <- pos + j + lo
-                strConcat acc (strSubstring src pos (la - pos)) @>
+                let res = wsCreate (la + found * (lr - lo))
+                let mutable from = 0
+                let mutable put = 0
+                let mutable at = strIndexOfFrom src frm 0
+                while at >= 0 do
+                    wsCopy res put src from (at - from)
+                    put <- put + at - from
+                    wsCopy res put repl 0 lr
+                    put <- put + lr
+                    from <- at + lo
+                    at <- strIndexOfFrom src frm from
+                wsCopy res put src from (la - from)
+                res @>
 
 /// Runtime helper: $strSplit(src, delim) → split src by delim, return array of strings.
 /// arrTypeIdx must be the WasmGC array type for (array (ref $WasmStr)).
@@ -542,8 +478,8 @@ let makeStrSplitHelper (arrTypeIdx: int) () : WFuncDecl =
     let arrGet  = localGet "$ssp_arr"  arrRef
     let idxGet  = localGet "$ssp_idx"  i32
     let emptyStr = WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)
-    // srcTail: the substring of src starting at pos
-    let srcTail pos = call "$strSubstring" [srcGet; pos; sub (arrayLen srcGet) pos] strRef
+    // the next delimiter at or after pos, searched in place
+    let nextFrom pos = call "$strIndexOfFrom" [srcGet; delGet; pos] i32
     makeFunc "$strSplit" [("$ssp_src", strRef); ("$ssp_del", strRef)] arrRef (
         WExpr.Let("$ssp_dl", arrayLen delGet,
         // If delim is empty, return [| src |]
@@ -555,12 +491,12 @@ let makeStrSplitHelper (arrTypeIdx: int) () : WFuncDecl =
                 sequence [
                     WExpr.Block("$ssp_cnt_done",
                         WExpr.Loop("$ssp_cnt_loop",
-                            WExpr.Let("$ssp_j", call "$strIndexOf" [srcTail posGet; delGet] i32,
+                            WExpr.Let("$ssp_j", nextFrom posGet,
                                 wasmIf (ltS jGet (i32Const 0))
                                     (WExpr.Break("$ssp_cnt_done", None))
                                     (sequence [
                                         localSet "$ssp_cnt" (add cntGet (i32Const 1))
-                                        localSet "$ssp_pos" (add posGet (add jGet delLenG))
+                                        localSet "$ssp_pos" (add jGet delLenG)
                                         WExpr.Continue("$ssp_cnt_loop", [])
                                     ])),
                             WType.Void),
@@ -572,19 +508,19 @@ let makeStrSplitHelper (arrTypeIdx: int) () : WFuncDecl =
                         sequence [
                             WExpr.Block("$ssp_fill_done",
                                 WExpr.Loop("$ssp_fill_loop",
-                                    WExpr.Let("$ssp_j", call "$strIndexOf" [srcTail posGet; delGet] i32,
+                                    WExpr.Let("$ssp_j", nextFrom posGet,
                                         wasmIf (ltS jGet (i32Const 0))
                                             (WExpr.Break("$ssp_fill_done", None))
                                             (sequence [
-                                                arraySet arrGet idxGet (call "$strSubstring" [srcGet; posGet; jGet] strRef)
+                                                arraySet arrGet idxGet (call "$strSubstring" [srcGet; posGet; sub jGet posGet] strRef)
                                                 localSet "$ssp_idx" (add idxGet (i32Const 1))
-                                                localSet "$ssp_pos" (add posGet (add jGet delLenG))
+                                                localSet "$ssp_pos" (add jGet delLenG)
                                                 WExpr.Continue("$ssp_fill_loop", [])
                                             ])),
                                     WType.Void),
                                 WType.Void)
                             // Last segment: from pos to end
-                            arraySet arrGet idxGet (srcTail posGet)
+                            arraySet arrGet idxGet (call "$strSubstring" [srcGet; posGet; sub (arrayLen srcGet) posGet] strRef)
                             arrGet
                         ])))
                 ])))))
@@ -640,39 +576,42 @@ let makeStrFromCharsHelper (arrTypeIdx: int) () : WFuncDecl =
 
 /// Runtime helper: $strJoin(sep, arr) → join array of strings with separator.
 /// arrTypeIdx must be the WasmGC array type for (array (ref $WasmStr)).
+/// The length first, then one copy of every piece (see $strJoinList).
 let makeStrJoinHelper (arrTypeIdx: int) () : WFuncDecl =
     let strRef = WType.Ref(StringTypeIdx, false)
     let arrRef = WType.Ref(arrTypeIdx, false)
     let i32    = WType.I32
     let sepGet = localGet "$sj_sep" strRef
     let arrG   = localGet "$sj_arr" arrRef
-    let lenGet = localGet "$sj_len" i32
     let iGet   = localGet "$sj_i"   i32
+    let posGet = localGet "$sj_pos" i32
     let resGet = localGet "$sj_res" strRef
-    let emptyStr = WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)
+    let item   = arrayGet arrG iGet strRef
+    let next   = localSet "$sj_i" (add iGet (i32Const 1))
+    let append (text: WExpr) =
+        sequence [
+            arrayCopy resGet posGet text (i32Const 0) (arrayLen text)
+            localSet "$sj_pos" (add posGet (arrayLen text))
+        ]
     makeFunc "$strJoin" [("$sj_sep", strRef); ("$sj_arr", arrRef)] strRef (
-        WExpr.Let("$sj_len", arrayLen arrG,
-        block_ "$sj_ret" strRef (
-            // If empty array, return ""
-            wasmIf (eq lenGet (i32Const 0))
-                (WExpr.Break("$sj_ret", Some emptyStr))
-                // Start with first element, then concat sep+elem for rest
-                (WExpr.LetMut("$sj_res", arrayGet arrG (i32Const 0) strRef,
-                 WExpr.LetMut("$sj_i", i32Const 1,
+        WExpr.LetMut("$sj_i", i32Const 0,
+        WExpr.LetMut("$sj_pos", i32Const 0,
+            sequence [
+                whileLoop "$sj_len" (ltS iGet (arrayLen arrG)) (sequence [ localSet "$sj_pos" (add posGet (add (arrayLen item) (arrayLen sepGet))); next ])
+                wasmWhen (ltS (i32Const 0) (arrayLen arrG)) (localSet "$sj_pos" (sub posGet (arrayLen sepGet)))
+                WExpr.LetMut("$sj_res", arrayNew StringTypeIdx posGet (i32Const 0) strRef,
                     sequence [
-                        whileLoop "$sj_loop" (ltS iGet lenGet)
+                        localSet "$sj_i" (i32Const 0)
+                        localSet "$sj_pos" (i32Const 0)
+                        whileLoop "$sj_copy" (ltS iGet (arrayLen arrG))
                             (sequence [
-                                localSet "$sj_res"
-                                    (call "$strConcat" [
-                                        call "$strConcat" [resGet; sepGet] strRef
-                                        arrayGet arrG iGet strRef
-                                    ] strRef)
-                                localSet "$sj_i" (add iGet (i32Const 1))
+                                wasmWhen (ltS (i32Const 0) iGet) (append sepGet)
+                                append item
+                                next
                             ])
                         resGet
-                    ]))))))
-
-
+                    ])
+            ])))
 
 /// Runtime helper: $parseInt(s) → parse decimal string to i32.
 /// Handles optional leading '-'. Returns 0 on empty or non-digit input.

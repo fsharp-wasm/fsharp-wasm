@@ -112,6 +112,21 @@ module Net =
     let NullReference = "System.NullReferenceException"
     [<Literal>]
     let Overflow = "System.OverflowException"
+    [<Literal>]
+    let Format = "System.FormatException"
+
+/// .NET's messages of the exceptions the back end raises or constructs itself.
+let netMessages =
+    Map [ Net.Argument, "Value does not fall within the expected range."
+          Net.ArgumentOutOfRange, "Specified argument was out of the range of valid values."
+          Net.InvalidOperation, "Operation is not valid due to the current state of the object."
+          Net.KeyNotFound, "An index satisfying the predicate was not found in the collection."
+          Net.IndexOutOfRange, "Index was outside the bounds of the array."
+          Net.NullReference, "Object reference not set to an instance of an object."
+          Net.Overflow, "Arithmetic operation resulted in an overflow."
+          Net.Format, "One of the identified items was in an invalid format."
+          "System.NotImplementedException", "The method or operation is not implemented."
+          "System.NotSupportedException", "Specified method is not supported." ]
 
 /// Prefix of the helpers that raise: `$raise:System.ArgumentException`.
 [<Literal>]

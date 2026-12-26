@@ -102,19 +102,21 @@ The runtime is an npm package (`@fsharp-wasm/runtime`: the Elmish loop, the `Bro
 
 ## 6. An application of the platform
 
-The applications (the widget editor, the newsletter designer, the accounting grid, the SaaS demo, workflow, SCADA, the shop) are repositories of their own.
-**State 2026-12-25:** each carries the layers it stands on (core, graphics, gui, runtime, Wasmecto) as git submodules under `lib/`, so a clone needs them:
+The applications (the widget editor, the newsletter designer, the accounting grid, the SaaS demo, workflow, SCADA, the shop) are repositories of their own. **State 2026-12-25:** the platform's libraries are on nuget.org
+at 0.2.1-preview, the glue is `@fsharp-wasm/runtime` on npm, the compiler is the .NET tool `FSharp.Wasm.Cli`; eight applications are on them (the SaaS demo, the shop, workflow, medical, Lumen, SCADA, the widget editor and the newsletter designer),
+the layers (core, graphics, GUI) and the backend are on them too (2026-12-26); what is left is listed in [packages.md](packages.md).
 
 ```bash
-git clone --recurse-submodules https://github.com/fsharp-wasm/fsharp-wasm-saas.git && cd fsharp-wasm-saas
-bash build/test.sh dotnet           # the suites under .NET   (the compiler: FSHARP_WASM_BIN or FSHARP_WASM_DIR, see the README of the application)
-bash build/build.sh                 # compiles dist/SaasApp.wasm
-bash build/serve.sh                 # the page
+# an application on packages (SaaS demo): no submodules, no environment variables
+git clone https://github.com/fsharp-wasm/fsharp-wasm-saas.git && cd fsharp-wasm-saas
+dotnet run --project tests/Saas.Tests -c Release   # the suites under .NET
+bash build/build.sh                                # dotnet tool restore, then dist/SaasApp.wasm (wasm-tools on the PATH)
+npm install && bash build/serve.sh                 # the glue from npm; http://127.0.0.1:8080/web/
 ```
 
-The move to packages is prepared and was measured on the SaaS application (restored from packages into an empty NuGet folder: 77 suites under .NET, a valid module, 47 + 19 end-to-end checks in Chromium); it
-waits for the release of the platform at one version (see [packages.md](packages.md), "What is left"). After it a clone is `git clone`, `dotnet tool restore`, `dotnet test`, `dotnet fsharp-wasm src/App --outDir dist`,
-`npm install`: no submodules and no environment variables. A contributor who changes a layer and an application at once builds the layer into a local feed (`tools/fw/feed.sh` of `fsharp-wasm-core`).
+Measured on the SaaS demo (2026-12-25, empty home and empty NuGet folder, SDK 10): the module builds in 42 s, 77 suites pass under .NET, 47 + 19 end-to-end checks pass in Chromium. A contributor who changes a layer and an
+application at once builds against the latest state of the layers instead of their release: `eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"` packs the layers that are checked out beside into a local
+feed and makes the build use it (AGENTS.md section 16; `--fetch` clones the ones that are not there). CI does the same on `develop` as a second leg, `latest`, next to the `pinned` one that `main` is decided by.
 
 ## When something does not work
 

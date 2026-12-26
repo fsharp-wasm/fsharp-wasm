@@ -3,7 +3,7 @@
 //   node tools/stack-map/stack-map.mjs [root=..] --json > stack-map.json        the same, as data (the page of the site reads it)
 //
 // `root` holds the checkouts of the repositories side by side (a layer that has no checkout there is taken from the `lib/` of one that pins it).  The projects of the
-// layers are the libraries (not their demos, tests and browser hosts); a project "names" another when its project file references it, and an application "builds on"
+// layers are the libraries (not their demos, tests and browser hosts); a project "names" another when its project file references it (as a project or as its package), and an application "builds on"
 // a library when one of its projects reaches it, directly (●) or through another library (○).  The copies of a layer below `lib/` are not read as applications.
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -15,7 +15,7 @@ const LAYERS = { // layer -> [repository, the folder it has under `lib/` of the 
   core: ["fsharp-wasm-core", "fsharp-wasm-core"], graphics: ["fsharp-wasm-graphics", "graphics"], gui: ["fsharp-wasm-gui", "gui"], runtime: ["fsharp-wasm-runtime", "runtime"],
   workflow: ["fsharp-wasm-workflow", null], saas: ["fsharp-wasm-saas", null], backend: ["fsharp-wasm-backend", null],
 };
-const APPS = ["accounting", "saas", "scada", "workflow", "newsletter", "ide", "backend", "lumen", "codec", "ecommerce", "sci", "teach", "logistic"];
+const APPS = ["accounting", "saas", "scada", "workflow", "newsletter", "ide", "plan-editor", "backend", "lumen", "codec", "ecommerce", "sci", "teach", "logistic"];
 // what is in a layer's repository but is not a library of it
 const NOT_LIBRARY = /Tests?$|WasmTests$|^Check$|Browser|Demo|Gallery|Shots|Runner|Scenes$|Plugin$|^(ActorOrchestra|Bench|CanvasDraw|Mandelbrot|Counter|Dashboard|IndexedDbCrud|RealtimePubSub|Todo|WebComponent|WebGpuBasic|WebGpuDirect|WorkerActor|GhostTodo\w*|Design\.Generate|FSharp\.Wasm\.Dev|FSharp\.Wasm\.Interop)$/;
 const SKIP = new Set(["lib", "obj", "bin", "node_modules", "compiler", ".git", "dist", "vendor", "fable_modules", "core", "tests", "examples"]);
@@ -35,7 +35,9 @@ const where = (layer) => {
   if (sub) for (const other of readdirSync(root)) if (existsSync(join(root, other, "lib", sub, ".git")) || existsSync(join(root, other, "lib", sub, "README.md"))) return join(root, other, "lib", sub);
   return null;
 };
-const named = (file) => [...readFileSync(file, "utf8").matchAll(/([\w.]+?)\.(?:fsproj|props)\b/g)].map((m) => basename(m[1]));
+// a library is named as a project file or, where the platform is taken as packages, as the package of the same name
+const REFERENCES = [/([\w.]+?)\.(?:fsproj|props)\b/g, /<PackageReference\s+Include="([\w.]+)"/g];
+const named = (file) => { const text = readFileSync(file, "utf8"); return REFERENCES.flatMap((r) => [...text.matchAll(r)].map((m) => basename(m[1]))); };
 
 // every project of every checkout, with the projects it names (two projects of one name in a repository, an old and a new one, are one entry that names what both name)
 const graph = new Map(), home = new Map();            // project -> Set of names; project -> its repository/layer
