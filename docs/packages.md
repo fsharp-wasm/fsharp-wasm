@@ -30,7 +30,9 @@ together (decided and measured 2026-11-29):
 A checkout stays usable for the person who changes two repositories at once: `FSHARP_WASM_CORE_DIR` names a checkout of the base library, and the libraries are
 then built against it (`FSharp.Math` imports its props file; the package reference is a matter of the pack only, `FSharpWasmCoreAsDependency`), never against both.
 
-## What is on nuget.org (read from the flat container and the registration index on 2026-12-25, after the release)
+## What is on nuget.org (read from the flat container and the registration index on 2026-12-26, after the release of 0.2.3-preview)
+
+**0.2.3-preview, 2026-12-26** (the maintainer's go: "publish"): every layer and the compiler at one version again, from `main` after the pull requests of that day: core and GlyphAura, then graphics, Wasmecto and the runtime (NuGet, and npm under `next`), then the GUI and the compiler tool. It carries the standard libraries of `develop` that 0.2.1 lacked (`FSharp.Wasm.Qr`, `Info`, `Info.Markdown`, `Registers`, ...), the layers without submodules, and the compiler fix of the `List`, `Array` and `Seq` functions that core 0.2.3 needs (without it every WebAssembly build of a program on core 0.2.3 failed in `Seq2.fs`, `distinctBy`, WGC008). Measured from an empty package cache against the released packages and tool: the GUI's 53 suites under .NET and 53 as WebAssembly GC, the SaaS demo's 77 suites and its module (853 256 bytes, the size the latest layers with a checkout of the compiler gave before the release). Each release workflow ran as a dry run on `main` first and then with the version; all are read from the run (GitHub release and push to nuget.org: success).
 
 Released on 2026-12-25 at one version, in dependency order, by the release workflows of the repositories (each waits until the ones below it are on nuget.org): **0.2.0-preview** (packed on a runner with SDK 11: it asks
 for FSharp.Core 11.0.102, see finding 4 below; do not use it on SDK 10) and **0.2.1-preview** (FSharp.Core 10.0.100).
