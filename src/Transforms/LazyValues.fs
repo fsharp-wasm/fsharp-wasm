@@ -34,7 +34,9 @@ let isValueCreated (lazyValue: WExpr) : WExpr = WExpr.RefIsNull(WExpr.StructGet(
 let force (ctx: Ctx) (lazyValue: WExpr) (valueType: Fable.AST.Fable.Type) : WExpr =
     let inner = mapTypeKnown ctx valueType
     let lazyType = exprWType lazyValue
-    let self = WExpr.LocalGet("$lazy", lazyType)
+    // a local of its own for every read: two lazy values of different types in one function are two locals
+    let local = WasmGc.Builder.Core.freshName ()
+    let self = WExpr.LocalGet(local, lazyType)
     let factory = WExpr.StructGet(self, 1, factoryType)
     let call =
         ClosureBuilder.applyClosure
@@ -42,4 +44,4 @@ let force (ctx: Ctx) (lazyValue: WExpr) (valueType: Fable.AST.Fable.Type) : WExp
     let keep = if inner = WType.Void then call else WExpr.StructSet(self, 0, call)
     let fill = WExpr.Sequence [ keep; WExpr.StructSet(self, 1, WExpr.Const(WConst.Null factoryType)) ]
     let read = if inner = WType.Void then WExpr.Nop else cellGet self inner
-    WExpr.Let("$lazy", lazyValue, WExpr.Sequence [ WExpr.If(WExpr.RefIsNull factory, WExpr.Nop, fill, WType.Void); read ])
+    WExpr.Let(local, lazyValue, WExpr.Sequence [ WExpr.If(WExpr.RefIsNull factory, WExpr.Nop, fill, WType.Void); read ])
