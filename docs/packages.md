@@ -144,7 +144,7 @@ that says this is the signal to release the compiler.
    application's own (`FSharp.Wasm.Edit.Keyed.Moved` against the workflow editor's `Moved`; the module `FSharp.Gui.Surface` against the widget editor's `Surface`, renamed `DesignSurface`). **The newsletter
    designer** moved last, on the tool 0.2.2-preview: its module did not validate with 0.2.1 (a package function named `append` was taken for the list's, see STATUS.md); with 0.2.2 the 87 suites pass under .NET and
    as WebAssembly GC, the module is 537 544 bytes and validates, and 119 (checkout), 123 (site) and 122 (Pages) checks pass in Chromium; CI green, merged to `main`. Not moved: the accounting grid (another session works there), the backend (it carries the compiler and the F# fork
-   as submodules), and the repositories started on 2026-12-24 and 25 (teach, logistic, plan editor). The WebAssembly suites need the runner of this repository (`tests/Wasm/run.mjs`, `tests/HostInterop/host.mjs`): the
+   as submodules), and two of the repositories started on 2026-12-24 and 25 (teach, plan editor). The WebAssembly suites need the runner of this repository (`tests/Wasm/run.mjs`, `tests/HostInterop/host.mjs`): the
    applications' CI takes it by a sparse checkout of the release tag, and `bash build/test.sh wasm` by `FSHARP_WASM_DIR` (a checkout of this repository); a `fsharp-wasm test` command of the tool that carries
    its own runner would remove that and is not built.
 3. **Done, 2026-12-26: the layers.** `fsharp-wasm-graphics` (the base library, GlyphAura and the compiler are packages and a tool; the golden test brings its font), `fsharp-wasm-gui` (core, graphics and Wasmecto are
@@ -154,5 +154,7 @@ that says this is the signal to release the compiler.
    its Qr, Document and Review projects use projects of the core that the released 0.2.1-preview does not have, so its pinned leg is red until the layers are released again and `FwVersion` is raised.
 4. Not yet on this model: Wasmecto and the runtime's libraries (they take the base library by a package at their own version, or by a checkout when `FSHARP_WASM_CORE_DIR` is set), the accounting grid (another
    session works there), the repositories started on 2026-12-24 and 25, and the compiler's own Dogfood suites, which still check out the sibling programs at fixed revisions.
+
+**Logistic** moved on 2026-12-26 to 0.2.3-preview: 52 suites under .NET and as WebAssembly GC, 7 server and 13 browser checks against the latest layers; the pinned state waits for FSharp.Gui and the tool at that version. It keeps three submodules of what is published nowhere: the shop's types (`Commerce.Domain`), the server layer (`FSharp.Wasm.Server`) and the edge host.
 
 What a contributor does once this is done: `git clone` one repository, `dotnet tool restore`, `dotnet build`, `dotnet test`, `dotnet fsharp-wasm src/App --outDir dist`, `npm install`. No submodules, no environment variables.
