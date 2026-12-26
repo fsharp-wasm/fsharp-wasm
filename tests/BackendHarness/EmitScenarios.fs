@@ -97,4 +97,28 @@ let e7 () =
             WExpr.StructGet(WExpr.LocalGet("bb", WType.Ref(b, false)), 1, WType.I32)))
     "e7_forward_types", build [] ctx [ fn "run" ["x", WType.I32] WType.I32 body true ]
 
-let all = [ e1; e2; e3; e4; e5; e6; e7 ]
+// E8: array literals longer than `array.new_fixed` takes (V8: 10 000 elements): constants come from data segments (i16, i32, f64), computed elements are set one by one
+let e8 () =
+    let ctx = newCtx ()
+    let arrayType name elem =
+        let idx = ctx.TypeDefs.Count
+        ctx.TypeDefs.Add { Name = name; Def = WTypeDef.Array(elem, true) }
+        idx, WType.Ref(idx, false)
+    let literal (idx, ty) count element = WExpr.ArrayNewFixed(idx, List.init count element, ty)
+    let at array index elem = WExpr.ArrayGet(array, index, elem)
+    let chars, ints, floats = arrayType "Chars" WType.I16, arrayType "Ints" WType.I32, arrayType "Floats" WType.F64
+    let wide = literal chars 10001 (fun i -> i32 (if i = 10000 then 0x1234 else 65))
+    let constant = literal ints 25000 (fun i -> i32 (i * 3))
+    let real = literal floats 12000 (fun i -> WExpr.Const(WConst.F64(float i + 0.5)))
+    let computed = literal ints 10001 (fun i -> add (get "x") (i32 i))
+    let body =
+        WExpr.Let("constant", constant,
+          [ at (WExpr.LocalGet("constant", snd ints)) (get "x") WType.I32
+            WExpr.ArrayLen(WExpr.LocalGet("constant", snd ints))
+            WExpr.Binary(WBinaryOp.Mul, WExpr.Compare(WCompareOp.Eq, at real (i32 11999) WType.F64, WExpr.Const(WConst.F64 11999.5)), i32 100000, WType.I32)
+            at computed (i32 10000) WType.I32
+            at wide (i32 10000) WType.I32 ]
+          |> List.reduce add)
+    "e8_long_literals", build [] ctx [ fn "run" ["x", WType.I32] WType.I32 body true ]
+
+let all = [ e1; e2; e3; e4; e5; e6; e7; e8 ]

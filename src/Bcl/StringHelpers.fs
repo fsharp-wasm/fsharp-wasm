@@ -423,26 +423,15 @@ let makeFmtPadHelper () : WFuncDecl =
                 wsCopy res (start + (if signChar <> 0 then 1 else 0)) src 0 sl
             res @>
 
-/// Runtime helper: $strPadLeft(str, width) → pad with spaces on the left.
-let makeStrPadLeftHelper () : WFuncDecl =
-    q "$strPadLeft"
-        <@ fun (src: WasmStr) (width: int) ->
+/// Runtime helper: $strPad(str, width, fill, left) → `PadLeft` (left <> 0) and `PadRight`.
+let makeStrPadHelper () : WFuncDecl =
+    q "$strPad"
+        <@ fun (src: WasmStr) (width: int) (fill: int) (left: int) ->
             let la = wsLen src
             if la >= width then src
             else
-                let res = wsCreateFill width 32
-                wsCopy res (width - la) src 0 la
-                res @>
-
-/// Runtime helper: $strPadRight(str, width) → pad with spaces on the right.
-let makeStrPadRightHelper () : WFuncDecl =
-    q "$strPadRight"
-        <@ fun (src: WasmStr) (width: int) ->
-            let la = wsLen src
-            if la >= width then src
-            else
-                let res = wsCreateFill width 32
-                wsCopy res 0 src 0 la
+                let res = wsCreateFill width fill
+                wsCopy res (if left <> 0 then width - la else 0) src 0 la
                 res @>
 
 /// Runtime helper: $strReplace(src, from, repl) → replace all occurrences of `from` with `repl`.

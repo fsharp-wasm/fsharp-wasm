@@ -146,6 +146,8 @@ type WExpr =
     // ── Array operations (WASM GC) ────────────────────────
     | ArrayNew of typeIdx: int * size: WExpr * init: WExpr * WType
     | ArrayNewFixed of typeIdx: int * elems: WExpr list * WType
+    /// A numeric array of `length` elements from its little-endian bytes, which become a passive data segment: a constant literal too long for `array.new_fixed` (Lower makes it).
+    | ArrayNewData of typeIdx: int * bytes: byte array * length: int * WType
     | ArrayGet of arr: WExpr * idx: WExpr * WType
     | ArraySet of arr: WExpr * idx: WExpr * value: WExpr
     | ArrayLen of arr: WExpr
@@ -582,6 +584,7 @@ type Instr =
     | ArrayNew of typeIdx: int
     | ArrayNewDefault of typeIdx: int
     | ArrayNewFixed of typeIdx: int * length: int
+    | ArrayNewData of typeIdx: int * dataIdx: int
     | ArrayGet of typeIdx: int
     | ArrayGetS of typeIdx: int
     | ArrayGetU of typeIdx: int
@@ -761,6 +764,7 @@ module Typing =
         | WExpr.StructSet _                       -> WType.Void
         | WExpr.ArrayNew(_, _, _, ty)             -> ty
         | WExpr.ArrayNewFixed(_, _, ty)           -> ty
+        | WExpr.ArrayNewData(_, _, _, ty)         -> ty
         | WExpr.ArrayGet(_, _, ty)                -> ty
         | WExpr.ArraySet _                        -> WType.Void
         | WExpr.ArrayLen _                        -> WType.I32

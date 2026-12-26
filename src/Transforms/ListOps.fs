@@ -177,13 +177,7 @@ let tryListTakeSkipSortInline
         | None -> None
     // ── List.sortWith cmp xs ──────────────────────────────────────
     | "sortWith", (cmpArg :: listArg :: _) ->
-        let cmpParts =
-            match cmpArg with
-            | Fable.Expr.Lambda(a1, Fable.Expr.Lambda(a2, body, _), _) -> Some(a1, a2, body)
-            | Fable.Expr.Lambda(a1, Fable.Expr.Delegate([a2], body, _, _), _) -> Some(a1, a2, body)
-            | Fable.Expr.Delegate([a1; a2], body, _, _) -> Some(a1, a2, body)
-            | Fable.Expr.Delegate([a1], Fable.Expr.Lambda(a2, body, _), _, _) -> Some(a1, a2, body)
-            | _ -> None
+        let cmpParts = match cmpArg with BinaryLambda(a1, a2, body) -> Some(a1, a2, body) | _ -> None
         match cmpParts with
         | None -> None
         | Some(farg1, farg2, fbody) ->
@@ -289,13 +283,7 @@ let tryListTakeSkipSortInline
         | _ -> None
     // ── List.map2 f xs ys ──────────────────────────────────────────
     | "map2", (cmpArg :: xsArg :: ysArg :: _) ->
-        let cmpParts =
-            match cmpArg with
-            | Fable.Expr.Lambda(a1, Fable.Expr.Lambda(a2, body, _), _) -> Some(a1, a2, body)
-            | Fable.Expr.Lambda(a1, Fable.Expr.Delegate([a2], body, _, _), _) -> Some(a1, a2, body)
-            | Fable.Expr.Delegate([a1; a2], body, _, _) -> Some(a1, a2, body)
-            | Fable.Expr.Delegate([a1], Fable.Expr.Lambda(a2, body, _), _, _) -> Some(a1, a2, body)
-            | _ -> None
+        let cmpParts = match cmpArg with BinaryLambda(a1, a2, body) -> Some(a1, a2, body) | _ -> None
         match cmpParts with
         | None -> None
         | Some(farg1, farg2, fbody) ->

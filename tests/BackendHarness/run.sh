@@ -44,6 +44,7 @@ chk e5_div_neg        run=-7   "run => -1"
 chk e6_nan_i64        nan=0    "nan => NaN"
 chk e6_nan_i64        ltu=0    "ltu => 1"
 chk e7_forward_types  run=9    "run => 9"
+chk e8_long_literals  run=7    "run => 139688"
 # try/finally: normal path + exception path must both run the finalizer
 f="$OUT_DIR/e4_try_finally.wasm"
 out=$($NODE $NODEFLAGS run.mjs "$f" normal=5 thrown=0 count=0 2>&1 | tr '\n' ' ')

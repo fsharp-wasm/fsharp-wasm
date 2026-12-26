@@ -280,7 +280,13 @@ let private specializeCore
         let paramNames, wTypeArgs = List.unzip named
 
         // 4. Compute the mangled name for this specialization.
-        let mangledName = mangleGenericName uniqueName wTypeArgs
+        // the registry of plain names grows file by file, so a name that was unique when it was given out may be asked for again by another declaration
+        // (`contains` of a Set, then of a Seq): a specialisation belongs to the declaration it was made from
+        let mangledName =
+            let plain = mangleGenericName uniqueName wTypeArgs
+            match ctx.MonoCache.TryGetValue plain with
+            | true, owner when not (obj.ReferenceEquals(owner, regObj)) -> mangleGenericName (FileKeys.keyOf ctx declCom.CurrentFile + "_" + funcName) wTypeArgs
+            | _ -> plain
 
         // 5. Pre-evaluate call arguments under the OUTER (non-specialized) ctx.
         //    An instance member's receiver comes in `ThisArg`; the compiled function takes it as its first parameter.
@@ -326,7 +332,7 @@ let private specializeCore
             Some(WExpr.Call(mangledName, wArgs, retTy))
         else
             // 7. Register sentinel early to handle recursive specializations.
-            ctx.MonoCache.[mangledName] <- mangledName
+            ctx.MonoCache.[mangledName] <- regObj
 
             // 8. Build TypeSubst: generic param name → concrete WType.
             let subst = List.zip paramNames wTypeArgs |> Map.ofList
@@ -405,6 +411,16 @@ let private (|CharFunction|_|) (name: string) =
 /// The same function called on a unit of a string (`Char.IsDigit(s, i)`): Fable names it with a 2.
 let private (|CharFunctionAt|_|) (name: string) =
     if name.StartsWith "is" && name.EndsWith "2" then (|CharFunction|_|) (name.Substring(0, name.Length - 1)) else None
+
+/// `PadLeft` and `PadRight`, with the fill character when one is given (a space without); a width below zero raises, as in .NET.
+let private padString (ctx: Ctx) (str: WExpr) (width: WExpr) (fill: WExpr option) (left: bool) : WExpr =
+    let fill = fill |> Option.filter (fun c -> exprWType c = WType.I32) |> Option.defaultValue (WExpr.Const(WConst.I32 32))
+    wasm {
+        let! s = str
+        let! w = width
+        do! wasmWhen (WExpr.Compare(WCompareOp.LtS, w, WExpr.Const(WConst.I32 0))) (raiseNet Net.ArgumentOutOfRange)
+        return WExpr.Call(ctx.UseHelper "$strPad", [ s; w; fill; WExpr.Const(WConst.I32(if left then 1 else 0)) ], WType.Ref(StringTypeIdx, false))
+    }
 
 /// `Math.Round` / `MathF.Round` of a float with digits, a `MidpointRounding` mode or both.  A constant number of digits and the default mode are inline
 /// arithmetic; anything else is the runtime helper, which has the ranges and the exceptions of .NET.
@@ -571,7 +587,10 @@ let collectionBindings (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (collection: WExp
         | _ -> None
     | _ -> None
 
-/// The functions that the base library defines for a module of F# (FSharp.Wasm.Core/Collections: Map.fs, Set.fs, List.fs, Array.fs, and Seq2.fs, where the front end keeps `except`): a call of `Map.find`, `Set.contains`, `List.zip3`, a member of
+/// The files of the base library that are a module of F#'s collections.
+let private collectionModules = set [ "Map"; "Set"; "List"; "Array"; "Seq"; "Seq2" ]
+
+/// The functions that the base library defines for a module of F# (FSharp.Wasm.Core/Collections: Map.fs, Set.fs, List.fs, Array.fs, and Seq.fs, and Seq2.fs, where the front end keeps `except`): a call of `Map.find`, `Set.contains`, `List.zip3`, a member of
 /// `Map<_,_>` or `Set<_>` (`m.Count`, `m.[k]`, `s.Contains x`, `s1 + s2`) is a call of the library's function, instantiated for the types of the call as any generic function.  The file a call's
 /// import names is the file that defines the function: a function the library does not declare is none of this one's business (the inline handlers after it, or an error).  Fable appends the
 /// comparison to the calls that make a collection (`ofList`, `empty`, `singleton`) and the library takes it first; two names of the Map differ (`Map.map` is `mapValues` there, `iterate` is `iter`).
@@ -580,7 +599,7 @@ let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: 
     // "./Set.fs" and "./Map.fs" are the paths of the calls the normalisation makes itself (a `for x in set`), which name the library by its file
     let isLibrary = isCoreLibraryPath ctx importInfo.Path || importInfo.Path = "./Set.fs" || importInfo.Path = "./Map.fs"
     // only these files: the others (the portable System.Collections.Generic classes among them) are instantiated by the rules of their own
-    if not isLibrary || not (List.contains stem [ "Map"; "Set"; "List"; "Array"; "Seq2" ]) then None
+    if not isLibrary || not (collectionModules.Contains stem) then None
     else
         let name, args =
             match stem, importInfo.Selector, info.Args with
@@ -588,8 +607,10 @@ let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: 
             | ("Map" | "Set"), "empty", [ comparer ] -> "empty", [ comparer ]
             | "Map", "map", _ -> "mapValues", info.Args
             | ("Map" | "Set"), "iterate", _ -> "iter", info.Args
-            // `except` is handed the equality of its element type as a third argument: the library's uses `=`, which is the structural one
-            | _, ("List_except" | "Array_except" as sel), [ excluded; xs; _equality ] -> sel, [ excluded; xs ]
+            // `except`, `Seq.contains` and `Seq.distinctBy` are handed the equality of a type as a third argument: the library's use `=`, which is the structural one
+            | _, ("List_except" | "Array_except" | "except" as sel), [ excluded; xs; _equality ] -> sel, [ excluded; xs ]
+            | "Seq2", "distinctBy", [ projection; xs; _equality ] -> "distinctBy", [ projection; xs ]
+            | "Seq", "contains", [ value; xs; _equality ] -> "contains", [ value; xs ]
             | _, sel, _ -> sel, info.Args
         if not (ctx.GenericDeclsByFile.ContainsKey((stem, name))) then None
         else
@@ -597,6 +618,11 @@ let private tryLibraryCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: 
             let args = if info.ThisArg.IsSome then args |> List.filter (fun a -> match a with Value(UnitConstant, _) -> false | _ -> true) else args
             // the type arguments the call states are those of F#'s own function (`Map.fold<'Key,'T,'State>`), in its order: the library's say theirs by the types of the arguments instead
             trySpecializeCall ctx eval name (Some(resolveImportPath ctx importInfo.Path)) { info with Args = args; GenericArgs = [] } typ
+
+let private isLazyType (t: Type) =
+    match t with
+    | DeclaredType(entity, _) -> isLazyEntity entity.FullName
+    | _ -> false
 
 let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) (wArgs: WExpr list) : WExpr =
     if isRecordConstructorCall ctx importInfo.Selector info typ then recordDefault ctx typ wArgs else
@@ -670,6 +696,9 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             wArgs |> List.map (fun w -> collectionBindings ctx eval w |> Option.defaultValue w)
         | _ -> wArgs
     match sel, wArgs, ty with
+    // ── lazy values: the front end hands them to its library's `Util` ──
+    | "Lazy", factory :: _, _ when isLazyType typ -> LazyValues.create ctx ty factory
+    | "lazyFromValue", [ value ], _ when isLazyType typ -> LazyValues.ofValue ty value
     // ── `string` of a list (or an array, which Fable hands the same call): "[1; 2; 3]", each element as `string` gives it ──
     | "seqToString", [ items ], WType.Ref(si, _) when si = StringTypeIdx && not info.Args.IsEmpty ->
         let strRef = WType.Ref(StringTypeIdx, false)
@@ -1005,10 +1034,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | "int64ToString", [arg], _ -> int64ToString ctx arg false
     | "uint64ToString", [arg], _ -> int64ToString ctx arg true
     // String.padLeft / padRight
-    | "padLeft", [str; width], _ ->
-        WExpr.Call(ctx.UseHelper("$strPadLeft"), [str; width], WType.Ref(StringTypeIdx, false))
-    | "padRight", [str; width], _ ->
-        WExpr.Call(ctx.UseHelper("$strPadRight"), [str; width], WType.Ref(StringTypeIdx, false))
+    | ("padLeft" | "padRight" as side), str :: width :: fill, _ ->
+        padString ctx str width (List.tryHead fill) (side = "padLeft")
     // String.replace (all occurrences)
     | "replace", [str; oldSub; newSub], _ ->
         WExpr.Call(ctx.UseHelper("$strReplace"), [str; charAsText oldSub; charAsText newSub], WType.Ref(StringTypeIdx, false))
@@ -1200,7 +1227,13 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         // a member or constructor of a generic CLASS (`Queue$1__Enqueue_…`, `Queue$1_$ctor`) is instantiated even when it
         // lives in the core library: its name is the class's, there is no plain-name collision to fear
         let isClassMember = selector.Contains "$"
-        match (if isLibraryFunc && not isClassMember then None else trySpecializeCall ctx eval selector (Some (resolveImportPath ctx importInfo.Path)) info typ) with
+        // the collection modules name their functions alike (`mapFoldBack` of List, Array and Seq): a call of one is its own file's function or none, never a
+        // function of the same name from another file
+        let isNamesake =
+            let stem = FileKeys.keyOfImport ctx importInfo.Path
+            isCoreLibraryPath ctx importInfo.Path && collectionModules.Contains stem && not (isClassMember || selector.Contains "__")
+            && not (ctx.GenericDeclsByFile.ContainsKey((stem, selector)))
+        match (if isNamesake || (isLibraryFunc && not isClassMember) then None else trySpecializeCall ctx eval selector (Some (resolveImportPath ctx importInfo.Path)) info typ) with
         | Some specialised -> specialised
         | None ->
         // Use the import path to find the module-qualified function name.
@@ -1615,10 +1648,8 @@ let private transformCallCore
                 // str.split(sep) → $strSplit(str, sep); returns array of strings
                 let strArrTypeIdx = getOrAddArrayType ctx (WType.Ref(StringTypeIdx, false))
                 WExpr.Call(ctx.UseHelper("$strSplit"), [wStr; sep], WType.Ref(strArrTypeIdx, false))
-            | "padStart", [width] | "padStart", [width; _] ->
-                WExpr.Call(ctx.UseHelper("$strPadLeft"), [wStr; width], strRef)
-            | "padEnd", [width] | "padEnd", [width; _] ->
-                WExpr.Call(ctx.UseHelper("$strPadRight"), [wStr; width], strRef)
+            | ("padStart" | "padEnd" as side), width :: fill ->
+                padString ctx wStr width (List.tryHead fill) (side = "padStart")
             | _ ->
                 eprintfn "[WasmGc] WARNING: unhandled string method '%s' — emitting Nop" fi.Name
                 WExpr.Nop

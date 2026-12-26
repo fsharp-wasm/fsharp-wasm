@@ -354,6 +354,7 @@ check("padLeft: '42'.PadLeft(5).Length = 5", 5, exp.testPadLeft());
 check("padRight: '42'.PadRight(5).Length = 5", 5, exp.testPadRight());
 check("padLeftNoop: '42'.PadLeft(1).Length = 2", 2, exp.testPadLeftNoop());
 check("padLeftChar: '42'.PadLeft(4)[0] = 32 (' ')", 32, exp.testPadLeftChar());
+check("PadLeft and PadRight with a fill character", 0, exp.testPadFill());
 check("replace: 'hello world'.Replace('world','F#').Length = 8", 8, exp.testReplace(),);
 check("replaceRemove: 'aabbcc'.Replace('bb','').Length = 4", 4, exp.testReplaceRemove(),);
 check("replaceNoMatch: 'abc'.Replace('x','y').Length = 3", 3, exp.testReplaceNoMatch(),);
@@ -1003,6 +1004,7 @@ check("ce: custom operations (a query-like DSL)", 12, exp.testCeCustomOperations
 check("ce: view DSL (yield attributes and children, for, nesting)", 1404, exp.testCeViewDsl())
 check("ce: statically resolved member constraints", 9, exp.testCeStaticMembers())
 check("lambda argument with a type variable that only the callee fixes", 3, exp.testLambdaVariableFixedByCallee())
+check("A generalised local function used once, as an argument or a record field: its type parameter is what the use says (as .NET)", 42424207, exp.testGeneralisedLocal());
 check("for ... in over a ResizeArray (ints, strings, nested, empty)", 652, exp.testForInResizeArray())
 check("IDisposable: use, an explicit Dispose, as the interface, a builder's Using", 7 + 1001 + 1111 * 100, exp.testDispose())
 check("Seq functions over a string (forall, exists, filter, map, sum)", 1 + 10 + 300 + 382000, exp.testSeqOverString())
@@ -1303,12 +1305,24 @@ check("Char predicates and case mappings of all 65536 units, as .NET", 183143276
 check("ToUpper, ToLower and OrdinalIgnoreCase beyond ASCII", 0, exp.testUnicodeStrings());
 check("ordering and equality of records, tuples, unions, options, lists and classes", 0, exp.testStructuralOrdering());
 check("constructors: inherit passes its arguments to the base, let and do run at every level, as this", 0, exp.testBaseConstructors());
+check("List by index: insertAt, removeAt, updateAt, insertManyAt, removeManyAt, splitAt, and what each raises", 412186589, exp.testListIndexEditing());
+check("List from the back, scan, map3, unzip3, permute, average, averageBy", 197209444, exp.testListBackScanAverage());
+check("Array insertManyAt, removeManyAt, map3, permute, except", -19469065, exp.testArrayManyMapPermuteExcept());
+check("the Seq functions that had no mapping, over a list, an array, a range and a pipeline", -1449876696, exp.testSeqMissingFunctions());
+check("functions handed on as values to countBy, distinctBy, fold2, groupBy, map2, sortWith", 198819033, exp.testFunctionValuesAsArguments());
+check("a module function is its own module's: mapFoldBack, contains, transpose and the rest of Seq", 2098466898, exp.testNamesakeFunctions());
 check("the functions of the String module (and Set.filter beside them)", 2047, exp.testStringModule());
 check("Math.Round: digits that are not constant, the MidpointRounding modes, float32, the ranges", 2047, exp.testRounding());
 
 check("choose of a partial application: an int option and a string option", 37087, exp.testChooseOfFunctionValue());
 
 check("a list of unit, built, walked, reversed, appended, mapped and compared", 603366, exp.testUnitListWalked());
+
+check("a while in an array and in a list comprehension", 11155, exp.testWhileInComprehension(5));
+check("TrueForAll of a ResizeArray: empty, all, not all", 110, exp.testResizeArrayTrueForAll(5));
+check("Seq.concat of arrays, ResizeArrays and lists", 12476235, exp.testSeqConcatOfArrays());
+check("a string literal longer than array.new_fixed takes", 1100009, exp.testLongStringLiteral());
+check("lazy: made once, read by Value, Force and IsValueCreated", 11101898, exp.testLazy());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);

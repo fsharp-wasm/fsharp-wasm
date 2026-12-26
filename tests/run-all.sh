@@ -21,6 +21,8 @@ SUITES=(
   "quicktest|tests/QuickTest/run.sh"
   "showcase|tests/Showcase/run.sh"
   "hostinterop|tests/HostInterop/run.sh"
+  "differential|bash tests/Differential/run.sh tests/QuickTest tests/QuickTest/output/QuickTestWasmGc.wasm test"
+  "differential-showcase|bash tests/Differential/run.sh tests/Showcase tests/Showcase/output/Showcase.wasm showcase"
   "properties|tests/Differential/run-props.sh"
   "quicktestmulti|tests/QuickTestMulti/run.sh"
   "quicktestprojects|tests/QuickTestProjects/run.sh"

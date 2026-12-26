@@ -103,8 +103,7 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$strTrimEndChar",    StringHelpers.makeStrTrimEndCharHelper
         "$strTrimSet",        StringHelpers.makeStrTrimSetHelper
         "$fmtPad",            StringHelpers.makeFmtPadHelper
-        "$strPadLeft",        StringHelpers.makeStrPadLeftHelper
-        "$strPadRight",       StringHelpers.makeStrPadRightHelper
+        "$strPad",            StringHelpers.makeStrPadHelper
         "$strReplace",        StringHelpers.makeStrReplaceHelper
         "$strCompare",        StringHelpers.makeStrCompareHelper
         "$strSplit",          StringHelpers.makeStrSplitHelper strArrTypeIdx

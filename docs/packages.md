@@ -30,7 +30,9 @@ together (decided and measured 2026-11-29):
 A checkout stays usable for the person who changes two repositories at once: `FSHARP_WASM_CORE_DIR` names a checkout of the base library, and the libraries are
 then built against it (`FSharp.Math` imports its props file; the package reference is a matter of the pack only, `FSharpWasmCoreAsDependency`), never against both.
 
-## What is on nuget.org (read from the flat container and the registration index on 2026-12-25, after the release)
+## What is on nuget.org (read from the flat container and the registration index on 2026-12-26, after the release of 0.2.3-preview)
+
+**0.2.3-preview, 2026-12-26** (the maintainer's go: "publish"): every layer and the compiler at one version again, from `main` after the pull requests of that day: core and GlyphAura, then graphics, Wasmecto and the runtime (NuGet, and npm under `next`), then the GUI and the compiler tool. It carries the standard libraries of `develop` that 0.2.1 lacked (`FSharp.Wasm.Qr`, `Info`, `Info.Markdown`, `Registers`, ...), the layers without submodules, and the compiler fix of the `List`, `Array` and `Seq` functions that core 0.2.3 needs (without it every WebAssembly build of a program on core 0.2.3 failed in `Seq2.fs`, `distinctBy`, WGC008). Measured from an empty package cache against the released packages and tool: the GUI's 53 suites under .NET and 53 as WebAssembly GC, the SaaS demo's 77 suites and its module (853 256 bytes, the size the latest layers with a checkout of the compiler gave before the release). Each release workflow ran as a dry run on `main` first and then with the version; all are read from the run (GitHub release and push to nuget.org: success).
 
 Released on 2026-12-25 at one version, in dependency order, by the release workflows of the repositories (each waits until the ones below it are on nuget.org): **0.2.0-preview** (packed on a runner with SDK 11: it asks
 for FSharp.Core 11.0.102, see finding 4 below; do not use it on SDK 10) and **0.2.1-preview** (FSharp.Core 10.0.100).
@@ -43,7 +45,7 @@ for FSharp.Core 11.0.102, see finding 4 below; do not use it on SDK 10) and **0.
 | `FSharpWasmRuntime`, `FSharpWasmRuntime.Store` | released (first time) |
 | `Wasmecto` | released (first time) |
 | `@fsharp-wasm/runtime` (npm) | 0.2.1-preview under the tag `next` (the workflow keeps `latest` on 0.1.0-preview for a prerelease); it carries `@fsharp-wasm/runtime/testing` |
-| `FSharp.Wasm.Cli` (the compiler as a .NET tool, command `fsharp-wasm`), `FSharp.Wasm.Templates`, `WasmGc` | released at 0.2.1-preview (2026-12-25, the run of `release.yml` on `main` `5b2f7fc`: archive and tool smoke tests green, pushed to nuget.org and GitHub Packages) |
+| `FSharp.Wasm.Cli` (the compiler as a .NET tool, command `fsharp-wasm`), `FSharp.Wasm.Templates`, `WasmGc` | released at 0.2.1-preview (2026-12-25, the run of `release.yml` on `main` `5b2f7fc`) and **0.2.2-preview** (the same day, `main` `c369f09`; both smoke tests green, pushed to nuget.org and GitHub Packages; 0.2.2 carries the fix of a package function named like a core function, which 0.2.1 lacks) |
 
 Until 2026-12-25 an application could not be built from what was published: the packages were a month behind the repositories, and a third of what the applications use (the GUI layer, the stores, the test framework, the
 runtime's bindings) was never packed at all. The graphics packages of 0.1.0-preview do not carry what was written since (the widgets' text editing, the interaction layer's changes, charts on the data graph).
@@ -112,16 +114,24 @@ What this found and fixed:
 An application states a package and no version; the one version of the platform is a property (`FwVersion`) in the application's `Directory.Build.targets`, which `to-packages.mjs` writes with a `nuget.config` that reads
 nuget.org and nothing else.
 
-## For a contributor to a layer
+## Versions on `main`, the latest state on `develop` and on your disk (2026-12-26)
 
-Changing the core and an application in one go needs the application built against the core as it is on the disk. That is a feed, the way a .NET library is tried before it is released:
+The rule is AGENTS.md section 16: a repository names what it builds with by version, so that a change of a layer reaches it only in its own commit that raises the version; `develop`, on a disk and in CI, is built
+against the latest state of the layers, so that the same errors show in both. One script does it for both, `tools/fw/latest.sh` of the core:
 
 ```bash
-bash fsharp-wasm-core/tools/fw/feed.sh                      # packs the checkouts beside it (graphics, gui, runtime, wasmecto, glyph-aura) at 0.0.0-local.<time>
-dotnet build -p:FwVersion=<what it printed> -p:RestoreAdditionalProjectSources=$HOME/.fsharp-wasm/feed
+eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"    # packs the layers beside (core, GlyphAura, graphics, GUI, runtime, Wasmecto) into ~/.fsharp-wasm/feed at 0.0.0-local.<time>
+dotnet build; bash build/test.sh                                   # as usual: FwVersion and RestoreAdditionalProjectSources now name the feed; FW_WASM names a compiler checkout beside
+npm install && bash ../fsharp-wasm-core/tools/fw/latest.sh link    # the glue of the runtime checkout in place of the npm package
 ```
 
-A layer that is not checked out is taken from nuget.org as the application would take it. (`feed.sh` was run on 2026-12-25 for the five repositories; the numbers are in its commit.)
+`--fetch` clones the layers that are not beside (their develop, shallow), which is what CI does. The repository you stand in is not packed, and neither are the layers that build on it (standing in graphics, the GUI is left
+out). Every CI has two legs (`tools/fw/with-latest.mjs`): `pinned` is the only one on `main` and on a pull request into `main`, `latest` is the other branches.
+
+Measured on 2026-12-26: from the SaaS application, `latest.sh` packed the six layers into 55 packages in 4 minutes; the application built against them from an empty package cache and its 77 suites passed. Its module
+compiled with a checkout of the compiler (853 256 bytes) and **did not compile with the released tool 0.2.2-preview** (`Seq2.fs`, `distinctBy`, WGC008): the latest libraries use what the compiler has fixed since. A latest
+library with the released compiler is therefore not a state worth testing, locally the compiler is the checkout beside (`FW_WASM`), and in CI, where building the compiler is an hour, a red latest leg of a wasm job
+that says this is the signal to release the compiler.
 
 ## What is left, in the order it has to happen
 
@@ -134,13 +144,19 @@ A layer that is not checked out is taken from nuget.org as the application would
    **workflow** (77 + 77 suites; module 716 482 bytes; 46 checks), **SCADA** (145 + 145 suites; three demos of 104 006, 411 085 and 1 117 342 bytes), **the widget editor** (the scripted session's 103 checks; module
    758 434 bytes; 73 + 53 checks in Chromium). The tool lists what is left for hand work, which was the README and, twice, a name: the newer layers carry names that an opened namespace puts in front of an
    application's own (`FSharp.Wasm.Edit.Keyed.Moved` against the workflow editor's `Moved`; the module `FSharp.Gui.Surface` against the widget editor's `Surface`, renamed `DesignSurface`). **The newsletter
-   designer** is moved and tested but not pushed: its module did not validate with the compiler of the 0.2.1-preview release (a package function named `append` was taken for the list's, closed on `develop`
-   on 2026-12-25, see STATUS.md), and its tool pin waits for the next release of the compiler. Not moved: the accounting grid (another session works there), the backend (it carries the compiler and the F# fork
-   as submodules), and the repositories started on 2026-12-24 and 25 (teach, logistic, plan editor). The WebAssembly suites need the runner of this repository (`tests/Wasm/run.mjs`, `tests/HostInterop/host.mjs`): the
+   designer** moved last, on the tool 0.2.2-preview: its module did not validate with 0.2.1 (a package function named `append` was taken for the list's, see STATUS.md); with 0.2.2 the 87 suites pass under .NET and
+   as WebAssembly GC, the module is 537 544 bytes and validates, and 119 (checkout), 123 (site) and 122 (Pages) checks pass in Chromium; CI green, merged to `main`. Not moved: the accounting grid (another session works there), the backend (it carries the compiler and the F# fork
+   as submodules), and two of the repositories started on 2026-12-24 and 25 (teach, plan editor). The WebAssembly suites need the runner of this repository (`tests/Wasm/run.mjs`, `tests/HostInterop/host.mjs`): the
    applications' CI takes it by a sparse checkout of the release tag, and `bash build/test.sh wasm` by `FSHARP_WASM_DIR` (a checkout of this repository); a `fsharp-wasm test` command of the tool that carries
    its own runner would remove that and is not built.
-3. The three projects of the graphics repository that take a project of the base library by a path (`Icons`, `Charts.Live`, and the `Interop` of `Canvas`) become package references once the base library is on nuget.org at
-   the same version.
-4. The compiler as a release binary or the dotnet tool instead of the `tools/fsharp-wasm` submodule: after that `fsharp-wasm-graphics` has no submodule of the compiler and the F# fork.
+3. **Done, 2026-12-26: the layers.** `fsharp-wasm-graphics` (the base library, GlyphAura and the compiler are packages and a tool; the golden test brings its font), `fsharp-wasm-gui` (core, graphics and Wasmecto are
+   packages), the core (its tests take the package Wasmecto at a version of its own, `WasmectoVersion`) and the backend (core, graphics and runtime as packages, the glue from npm, four submodules that nothing read are
+   gone) have no submodules. Measured against the released 0.2.1-preview packages from an empty cache: graphics builds in 37 s, its 17 test projects and 18 golden masters pass, and its three browser demos compile;
+   the core's 473 tests pass; the backend's 82 + 101 tests pass, both modules validate and the canvas client passes 14 checks in Chromium. The GUI builds and passes 53 + 53 suites against the **latest** layers only:
+   its Qr, Document and Review projects use projects of the core that the released 0.2.1-preview does not have, so its pinned leg is red until the layers are released again and `FwVersion` is raised.
+4. Not yet on this model: Wasmecto and the runtime's libraries (they take the base library by a package at their own version, or by a checkout when `FSHARP_WASM_CORE_DIR` is set), the accounting grid (another
+   session works there), the repositories started on 2026-12-24 and 25, and the compiler's own Dogfood suites, which still check out the sibling programs at fixed revisions.
+
+**Logistic** moved on 2026-12-26 to 0.2.3-preview: 52 suites under .NET and as WebAssembly GC, 7 server and 13 browser checks against the latest layers, and on the released packages all but the web build: the published npm runtime 0.2.3-preview has no `tools/pwa.mjs` (on the runtime's `develop`, waits for its next release). It keeps three submodules of what is published nowhere: the shop's types (`Commerce.Domain`), the server layer (`FSharp.Wasm.Server`) and the edge host.
 
 What a contributor does once this is done: `git clone` one repository, `dotnet tool restore`, `dotnet build`, `dotnet test`, `dotnet fsharp-wasm src/App --outDir dist`, `npm install`. No submodules, no environment variables.
