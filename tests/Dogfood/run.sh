@@ -12,13 +12,14 @@
 # compile, seven faults were found and fixed that no QuickTest had shown (equality of unions with lists, list-of-class equality, `contains`
 # by reference, Math.Pow's exponent, float `%`, String.EndsWith, name clashes).  The suites stay here so that they cannot come back.
 #
-# The programs come from sibling checkouts, like fsharp-wasmecto (the CI pins both to a commit):
+# The programs come from sibling checkouts (the CI pins each to a commit).  Since 2026-12-26 a sibling has no submodules: it builds from the packages it names (FwVersion, released) and its own scripts, and this
+# compiler stands in for the tool it names (FW_WASM), so what is gated is a compiler of this commit against the released libraries and the sibling's own build:
 #   FSHARP_CORE_DIR        fsharp-wasm-core (Wasmecto is a package of it)                      (default ../fsharp-wasm-core)
-#   FSHARP_NEWSLETTER_DIR  fsharp-wasm-newsletter, with `git submodule update --init`           (default ../fsharp-wasm-newsletter)
-#   FSHARP_IDE_DIR         fsharp-wasm-ide, with `git submodule update --init`                  (default ../fsharp-wasm-ide)
-#   FSHARP_GRAPHICS_DIR    fsharp-wasm-graphics, with `git submodule update --init`             (default ../fsharp-wasm-graphics)
+#   FSHARP_NEWSLETTER_DIR  fsharp-wasm-newsletter                                              (default ../fsharp-wasm-newsletter)
+#   FSHARP_IDE_DIR         fsharp-wasm-ide                                                      (default ../fsharp-wasm-ide)
+#   FSHARP_GRAPHICS_DIR    fsharp-wasm-graphics                                                 (default ../fsharp-wasm-graphics)
 #   FSHARP_TUI_DIR         Amano.Tui                                                            (default ../Amano.Tui)
-#   FSHARP_SCADA_DIR       fsharp-wasm-scada, with `git submodule update --init`                (default ../fsharp-wasm-scada)
+#   FSHARP_SCADA_DIR       fsharp-wasm-scada                                                    (default ../fsharp-wasm-scada)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +30,11 @@ OUT="$HERE/output/$WHAT"
 compile() {   # <project directory> <output directory>
   rm -rf "$2"; mkdir -p "$2"
   dotnet run -c Release --project "$ROOT/tools/FSharp.Wasm.Cli" -- "$1" --outDir "$2" --noCache
+}
+# a sibling's own script, run with this compiler in place of the tool its manifest names, and this checkout's runner of the suites
+sibling() {   # <sibling directory> <command...>
+  local dir="$1"; shift
+  ( cd "$dir" && FW_WASM="dotnet run -c Release --project $ROOT/tools/FSharp.Wasm.Cli --" FSHARP_WASM_DIR="$ROOT" "$@" )
 }
 validate() { command -v wasm-tools >/dev/null && wasm-tools validate "$1" --features gc || true; }
 need() { [ -d "$1" ] || { echo "$2 not found at $1 (set $3)" >&2; exit 2; }; }
@@ -50,18 +56,10 @@ case "$WHAT" in
   newsletter)
     NL="${FSHARP_NEWSLETTER_DIR:-$ROOT/../fsharp-wasm-newsletter}"
     need "$NL/tests/Newsletter.WasmTests" fsharp-wasm-newsletter "$NL" FSHARP_NEWSLETTER_DIR
-    [ -d "$NL/lib/runtime/src" ] && [ -d "$NL/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] && [ -d "$NL/lib/graphics/src" ] && [ -d "$NL/lib/wasmecto/src" ] \
-      || { echo "the submodules of $NL are empty: git submodule update --init" >&2; exit 2; }
-    source "$NL/build/env.sh"                 # FSHARP_WASM_CORE_DIR = its lib/fsharp-wasm-core
-    dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
-    echo "==> Compiling the newsletter library's suite..."
-    compile "$NL/tests/Newsletter.WasmTests" "$OUT/tests"
-    validate "$OUT/tests/WasmTests.wasm"
-    echo "==> Running WasmTests.wasm in Node..."
-    node "$ROOT/tests/Wasm/run.mjs" "$OUT/tests/WasmTests.wasm"
+    echo "==> The newsletter library's suite, compiled by this compiler and run in Node (its own build/test.sh wasm)..."
+    sibling "$NL" bash build/test.sh wasm
     echo "==> Compiling the designer (the Elmish program on the HTML DSL of fsharp-wasm-runtime)..."
-    compile "$NL/src/Newsletter.Designer" "$OUT/designer"
-    validate "$OUT/designer/NewsletterDesigner.wasm"
+    rm -rf "$OUT/designer"; sibling "$NL" bash build/compile.sh src/Newsletter.Designer "$OUT/designer"
     # the host calls `start`: the module must still export it (and run nothing before that)
     node -e '
       const fs = require("fs");
@@ -73,14 +71,12 @@ case "$WHAT" in
   graphics-libs)
     GFX="${FSHARP_GRAPHICS_DIR:-$ROOT/../fsharp-wasm-graphics}"
     need "$GFX/tests/FSharp.Graphics.ChartsTests" fsharp-wasm-graphics "$GFX" FSHARP_GRAPHICS_DIR
-    [ -d "$GFX/lib/fsharp-wasm-core/FSharp.Wasm.Graph" ] \
-      || { echo "the submodules of $GFX are empty: git submodule update --init lib/fsharp-wasm-core" >&2; exit 2; }
-    export FSHARP_WASM_CORE_DIR="$GFX/lib/fsharp-wasm-core"   # the core library of the pin of fsharp-wasm-graphics, as its own build takes it
     export FSHARP_WASM_DIR="$ROOT"                           # the host of the compiled modules (tests/HostInterop/host.mjs), for build/wasm-run.mjs
-    dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
     for t in "ChartsTests charts" "ChartsLiveTests chartslive" "DiagramsTests diagrams" "PlotTests plot" "PlotLiveTests plotlive" "FiguresTests figures" "InteractTests interact"; do
       set -- $t
+      [ -d "$GFX/tests/FSharp.Graphics.$1" ] || { echo "(no FSharp.Graphics.$1 in this revision of fsharp-wasm-graphics: skipped)"; continue; }
       echo "==> Compiling FSharp.Graphics.$1 (plain checks: they run as they are under .NET)..."
+      dotnet build "$GFX/tests/FSharp.Graphics.$1" -c Release --nologo -v q > /dev/null   # restores the packages it names and makes the reference assemblies the compiler wants
       compile "$GFX/tests/FSharp.Graphics.$1" "$OUT/$1"
       validate "$OUT/$1/Tests.wasm"
       echo "==> Running it in Node..."
@@ -108,21 +104,12 @@ case "$WHAT" in
   scada)
     SC="${FSHARP_SCADA_DIR:-$ROOT/../fsharp-wasm-scada}"
     need "$SC/tests/Scada.WasmTests" fsharp-wasm-scada "$SC" FSHARP_SCADA_DIR
-    [ -d "$SC/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] && [ -d "$SC/lib/runtime/src" ] && [ -d "$SC/lib/wasmecto/src" ] \
-      || { echo "the submodules of $SC are empty: git submodule update --init" >&2; exit 2; }
-    unset FSHARP_GRAPHICS_DIR                 # as for the widget editor: the layers under lib/ are scada's own
-    source "$SC/build/env.sh"                 # FSHARP_WASM_CORE_DIR = its lib/fsharp-wasm-core
-    dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
-    echo "==> Compiling the suites of FSharp.Wasm.Plc, FSharp.Wasm.Telemetry and the mining control room..."
-    compile "$SC/tests/Scada.WasmTests" "$OUT/tests"
-    validate "$OUT/tests/WasmTests.wasm"
-    echo "==> Running WasmTests.wasm in Node..."
-    node "$ROOT/tests/Wasm/run.mjs" "$OUT/tests/WasmTests.wasm"
-    # the pages boot a module with `start`: both demos must still compile, validate and export it
+    echo "==> The suites of FSharp.Wasm.Plc, FSharp.Wasm.Telemetry and the mining control room, compiled by this compiler and run in Node (its own build/test.sh wasm)..."
+    sibling "$SC" bash build/test.sh wasm
+    # the pages boot a module with `start`: the demos must still compile, validate and export it
     for demo in Plc Scada Mining; do
       echo "==> Compiling the $demo demo..."
-      compile "$SC/demos/$demo" "$OUT/$demo"
-      validate "$OUT/$demo/$demo.wasm"
+      rm -rf "$OUT/$demo"; sibling "$SC" bash build/compile.sh "demos/$demo" "$OUT/$demo"
       node -e '
         const fs = require("fs");
         const m = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
@@ -134,14 +121,8 @@ case "$WHAT" in
   widget-editor)
     IDE="${FSHARP_IDE_DIR:-$ROOT/../fsharp-wasm-ide}"
     need "$IDE/src/WidgetEditor.Browser" fsharp-wasm-ide "$IDE" FSHARP_IDE_DIR
-    [ -d "$IDE/lib/graphics/src" ] && [ -d "$IDE/lib/gui/src" ] && [ -d "$IDE/lib/runtime/runtime" ] && [ -d "$IDE/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] \
-      || { echo "the submodules of $IDE are empty: git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core" >&2; exit 2; }
-    unset FSHARP_GRAPHICS_DIR                 # graphics-libs' variable: env.sh would keep it, and lib/gui would take that graphics beside the editor's: every module twice
-    source "$IDE/build/env.sh"                # FSHARP_WASM_CORE_DIR = its lib/fsharp-wasm-core
-    dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
-    echo "==> Compiling the widget editor (FSharp.Gui, Scene, Tea, Canvas, as one module)..."
-    compile "$IDE/src/WidgetEditor.Browser" "$OUT"
-    validate "$OUT/WidgetEditor.wasm"
+    echo "==> Compiling the widget editor (FSharp.Gui, Scene, Tea, Canvas, as one module; its own build/build.sh)..."
+    rm -rf "$OUT"; sibling "$IDE" bash build/build.sh --out "$OUT"
     # runtime/gfx.js calls these; the module must keep them (and `start` is what the page boots)
     node -e '
       const fs = require("fs");
