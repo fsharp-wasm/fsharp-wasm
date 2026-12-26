@@ -44,7 +44,7 @@ with the file's name (only QuickTestProjects shows a fault of the second kind); 
 
 ## 3. Real programs are the gate
 
-The compiler's CI compiles sibling programs (`tests/Dogfood/run.sh core-libs | newsletter | widget-editor | graphics-libs | tui | scada`) and runs them. The repositories pin each other by commit: the
+The compiler's CI compiles sibling programs (`tests/Dogfood/run.sh core-libs | newsletter | widget-editor | graphics-libs | tui | scada`) and runs them: each sibling is built by its own scripts (`build/test.sh wasm`, `build/compile.sh`) from the released packages it names, with this checkout's CLI in place of its tool (`FW_WASM`) and this checkout's runner (`FSHARP_WASM_DIR`), so what is gated is this compiler against the released libraries. The repositories pin each other by commit: the
 compiler pins the siblings (CI `ref:`), the siblings pin the compiler (`COMPILER_REF`, or the tool of `.config/dotnet-tools.json`). Bump a pin in a commit of its own, library first, then its consumers, then the compiler's pins
 of them (what a pin is, and what is built against the latest state instead: 16). A program that stops compiling is a finding for the compiler (2), not for the program.
 
@@ -158,7 +158,8 @@ does the same, so that the same errors show on a disk and on GitHub.
   repository of ours, no path into a sibling's checkout, no "latest" in a file that is committed. (The compiler's own submodules, the F# fork, Fable and `core`, are its host and its library: pinned by commit.)
   A change in A reaches B in B's commit that raises the version; that commit carries what B has to change to work with the new version, and nothing else (see 3 and 5).
 - **Releases go in the order of what builds on what**: core and GlyphAura, then graphics, runtime and Wasmecto, then the GUI and the compiler, one version for the platform; a repository may raise its `FwVersion` only to a
-  version that is on nuget.org. A layer's `develop` that uses what the last release does not have (a new project of the core, a compiler fix) is red in its pinned leg until the next release: that is the signal to release.
+  version that is on nuget.org. A layer may also be released alone (a fix of its own, e.g. the npm package of the runtime): the release workflow takes the input `fw_version`, the platform release its packages are built on.
+  `node <fsharp-wasm-core>/tools/fw/doctor.mjs ..` says for every checkout which versions it names against the newest release, which submodules it still carries and whether its CI has the latest leg. A layer's `develop` that uses what the last release does not have (a new project of the core, a compiler fix) is red in its pinned leg until the next release: that is the signal to release.
 - **On your disk and on `develop` the latest state is used, by one script**: `eval "$(bash <fsharp-wasm-core>/tools/fw/latest.sh --export)"` packs the layers that are checked out beside (core, GlyphAura, graphics,
   GUI, runtime, Wasmecto; the one you stand in and the ones that build on it excluded) into a local feed at a version of their own, and makes the build use it (`FwVersion`, `RestoreAdditionalProjectSources`); where a
   checkout of the compiler is beside it names it too (`FW_WASM`: the build scripts call `${FW_WASM:-dotnet fsharp-wasm}`), and `latest.sh link` puts the glue of the runtime checkout in `node_modules` (after
