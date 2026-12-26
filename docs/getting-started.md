@@ -104,7 +104,7 @@ The runtime is an npm package (`@fsharp-wasm/runtime`: the Elmish loop, the `Bro
 
 The applications (the widget editor, the newsletter designer, the accounting grid, the SaaS demo, workflow, SCADA, the shop) are repositories of their own. **State 2026-12-25:** the platform's libraries are on nuget.org
 at 0.2.1-preview, the glue is `@fsharp-wasm/runtime` on npm, the compiler is the .NET tool `FSharp.Wasm.Cli`; eight applications are on them (the SaaS demo, the shop, workflow, medical, Lumen, SCADA, the widget editor and the newsletter designer),
-the others still carry the layers they stand on as git submodules under `lib/` and are moved one by one (see [packages.md](packages.md)).
+the layers (core, graphics, GUI) and the backend are on them too (2026-12-26); what is left is listed in [packages.md](packages.md).
 
 ```bash
 # an application on packages (SaaS demo): no submodules, no environment variables
@@ -112,13 +112,11 @@ git clone https://github.com/fsharp-wasm/fsharp-wasm-saas.git && cd fsharp-wasm-
 dotnet run --project tests/Saas.Tests -c Release   # the suites under .NET
 bash build/build.sh                                # dotnet tool restore, then dist/SaasApp.wasm (wasm-tools on the PATH)
 npm install && bash build/serve.sh                 # the glue from npm; http://127.0.0.1:8080/web/
-
-# an application that still has submodules
-git clone --recurse-submodules https://github.com/fsharp-wasm/fsharp-wasm-newsletter.git   # then the README's build script
 ```
 
 Measured on the SaaS demo (2026-12-25, empty home and empty NuGet folder, SDK 10): the module builds in 42 s, 77 suites pass under .NET, 47 + 19 end-to-end checks pass in Chromium. A contributor who changes a layer and an
-application at once builds the layer into a local feed (`tools/fw/feed.sh` of `fsharp-wasm-core`).
+application at once builds against the latest state of the layers instead of their release: `eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"` packs the layers that are checked out beside into a local
+feed and makes the build use it (AGENTS.md section 16; `--fetch` clones the ones that are not there). CI does the same on `develop` as a second leg, `latest`, next to the `pinned` one that `main` is decided by.
 
 ## When something does not work
 
