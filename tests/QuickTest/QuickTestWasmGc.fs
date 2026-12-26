@@ -5750,6 +5750,29 @@ let testUnitArray (n: int) : int =
     let () = made.[1]
     made.Length * 100000 + mapped.Length * 10000 + filled.Length * 100000 + hits.Value
 
+// ── A fold whose state is an option and starts as `Some` ─────────────────────
+// `Some x` of a reference is the reference itself, and the accumulator of the inlined fold took its non-null type: the first `None` did not fit and the module
+// did not validate (found by `JsonTree.tryFind`, a fold over the keys of a pointer).
+
+type OptionState = { Depth: int }
+
+let private stepDeeper (limit: int) (node: OptionState) : OptionState option = if node.Depth < limit then Some { Depth = node.Depth + 1 } else None
+
+let private stateDepth (node: OptionState option) : int =
+    match node with
+    | Some found -> found.Depth
+    | None -> -1
+
+let testFoldOfOption (n: int) : int =
+    let start = { Depth = 0 }
+    let step (node: OptionState option) (limit: int) = node |> Option.bind (stepDeeper limit)
+    let ofList = [ n; n ] |> List.fold step (Some start)
+    let ofArray = [| n; n |] |> Array.fold step (Some start)
+    let ofSeq = seq { n; n } |> Seq.fold step (Some start)
+    let back = List.foldBack (fun limit node -> step node limit) [ n; n ] (Some start)
+    let inline_ = [ n; n ] |> List.fold (fun node limit -> node |> Option.bind (stepDeeper limit)) (Some start)
+    stateDepth ofList + 10 * stateDepth ofArray + 100 * stateDepth ofSeq + 1000 * stateDepth back + 10000 * stateDepth inline_
+
 // ── Ordering of unsigned numbers ──────────────────────────────────────────
 
 /// uint32 and uint64 are the same i32 and i64 as the signed types, and 2^31 and 2^63 are the first numbers that order differently: the operators, `compare`, `max` and `min`, List.sort and Array.sort,
