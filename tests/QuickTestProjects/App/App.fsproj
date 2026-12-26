@@ -11,6 +11,7 @@
     <ProjectReference Include="../LibB/LibB.fsproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="nuget/shelf/1.0.0/fable/Look.fs" />
     <Compile Include="Look.fs" />
     <Compile Include="Program.fs" />
     <Compile Include="../Shared/Linked.fs" />

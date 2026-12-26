@@ -18,6 +18,8 @@ check("Look.scale of two projects", 709, exp.scales());
 check("a function only one of them has", 101, exp.onlyInA());
 check("Look.describe of two projects", 65066, exp.words());
 check("Look.number of the program", 3, exp.ofTheProgram());
+check("a package inside the program's folder keeps its own functions", 1400, exp.ofThePackage());
+check("and they are no exports of the program", undefined, exp.shelved);
 check("a linked file outside the project is the program's own", 7, exp.ofALinkedFile?.());
 
 console.log(`\n${pass} passed, ${fail} failed`);

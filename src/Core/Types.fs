@@ -468,6 +468,14 @@ let isInLibraryDir (com: ICompilerCore) (path: string) : bool =
 let isPackageFile (com: ICompilerCore) (path: string) : bool =
     (fullPath path).Contains("fable_modules", System.StringComparison.OrdinalIgnoreCase) && not (isInLibraryDir com path)
 
+/// Is `path` inside an extracted NuGet package (NuGet writes `.nupkg.metadata` into each)?  Asked of a file under the program's folder: a package cache kept
+/// there (`NUGET_PACKAGES` in a repository, as CI does) does not make the packages' sources the program's.
+let private extractedPackages = System.Collections.Concurrent.ConcurrentDictionary<string, bool>()
+let rec isInNuGetPackage (path: string) : bool =
+    match System.IO.Path.GetDirectoryName path with
+    | null | "" -> false
+    | dir -> extractedPackages.GetOrAdd(dir, fun d -> System.IO.File.Exists(System.IO.Path.Combine(d, ".nupkg.metadata")) || isInNuGetPackage d)
+
 /// Is `path` a source file of the core library (FSharp.Wasm.Core, the directory the compiler was given as its library) or of
 /// a package that was fetched for the program (`fable_modules`)?  Such files are compiled like the program's but are not
 /// its exports, and the program's own functions must not capture their names.

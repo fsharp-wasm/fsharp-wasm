@@ -160,7 +160,8 @@ let compileFile (com: Compiler) (projectFile: string) (isSilent: bool) (outPath:
         // Only the entry project's own files export their functions; a referenced project (a runtime library) does not.
         // A package's sources are not the program's even when they lie under its folder: `--outDir out` puts them in
         // `out/fable_modules/`, inside the project, and as "entry" files they kept their names and were never found by the
-        // calls of the program (`Unhandled import call 'isFinite$'`).
+        // calls of the program (`Unhandled import call 'isFinite$'`).  The same holds for a NuGet package cache inside the project (`MathHelpers_acos` "which
+        // this program does not compile").
         // The last file of a build is the entry project's own wherever it lies: a project may link a source from outside
         // its folder (`<Compile Include="../Shared.fs" />`), and the module of such a program exported nothing.
         let isSource (f: string) = f.EndsWith(".fs") || f.EndsWith(".fsx")
@@ -169,6 +170,7 @@ let compileFile (com: Compiler) (projectFile: string) (isSilent: bool) (outPath:
             && (let dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath projectFile)
                 let file = System.IO.Path.GetFullPath currentFile
                 file.StartsWith(dir.TrimEnd(System.IO.Path.DirectorySeparatorChar) + string System.IO.Path.DirectorySeparatorChar, System.StringComparison.Ordinal)
+                && not (WasmGc.Runtime.Types.isInNuGetPackage file)
                 || (com.SourceFiles |> Array.tryFindBack isSource |> Option.map System.IO.Path.GetFullPath) = Some file)
 
         // The Fable host hands the files over in parallel and in ANY order, but lowering is order-dependent: a type must
