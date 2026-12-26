@@ -5,7 +5,7 @@ open System
 open System.Collections.Generic
 
 // 1 ArgumentNull, 2 ArgumentOutOfRange, 3 Argument, 4 KeyNotFound, 5 InvalidOperation, 6 NotSupported, 7 IndexOutOfRange, 8 Overflow,
-// 10 NullReference, 9 only Exception; 0 nothing raised
+// 10 NullReference, 11 Format, 9 only Exception; 0 nothing raised
 let private kind (action: unit -> unit) : int =
     try
         action ()
@@ -20,7 +20,26 @@ let private kind (action: unit -> unit) : int =
     | :? IndexOutOfRangeException -> 7
     | :? OverflowException -> 8
     | :? NullReferenceException -> 10
+    | :? FormatException -> 11
     | _ -> 9
+
+/// The operators of `Operators.Checked`, which the other code of this file does not use.
+module private Ops =
+    open Microsoft.FSharp.Core.Operators.Checked
+
+    let add (a: int) (b: int) = a + b
+    let mulU (a: uint32) (b: uint32) = a * b
+    let subL (a: int64) (b: int64) = a - b
+    let mulL (a: int64) (b: int64) = a * b
+    let mulUL (a: uint64) (b: uint64) = a * b
+    let addS (a: sbyte) (b: sbyte) = a + b
+    let subB (a: byte) (b: byte) = a - b
+    let neg (a: int) = -a
+    let toByte (a: int) = byte a
+    let toInt (a: int64) = int a
+    let toUInt64 (a: float) = uint64 a
+    let toInt64 (a: float) = int64 a
+    let toChar (a: int) = char a
 
 let private none () : int list = []
 let private empty () : int[] = [||]
@@ -119,6 +138,28 @@ let private cases () : (int * (unit -> unit)) list =
       9, fun () -> ignore (Math.Sign(nan))
       3, fun () -> ignore (Array.average ([||]: float[]))
       3, fun () -> ignore (Array.min (empty ()))
+      11, fun () -> ignore (Int32.Parse "x")
+      11, fun () -> ignore (Int64.Parse "12a")
+      11, fun () -> ignore (Double.Parse "1.2.3")
+      11, fun () -> ignore (int "")
+      11, fun () -> ignore (float "abc")
+      8, fun () -> ignore (Int32.Parse "99999999999")
+      8, fun () -> ignore (byte "256")
+      8, fun () -> ignore (uint32 "-1")
+      8, fun () -> ignore (Ops.add Int32.MaxValue 1)
+      8, fun () -> ignore (Ops.mulU 65536u 65536u)
+      8, fun () -> ignore (Ops.subL Int64.MinValue 1L)
+      8, fun () -> ignore (Ops.mulL -1L Int64.MinValue)
+      8, fun () -> ignore (Ops.mulL 3037000500L 3037000500L)
+      8, fun () -> ignore (Ops.mulUL 4294967296UL 4294967296UL)
+      8, fun () -> ignore (Ops.addS 127y 1y)
+      8, fun () -> ignore (Ops.subB 0uy 1uy)
+      8, fun () -> ignore (Ops.neg Int32.MinValue)
+      8, fun () -> ignore (Ops.toByte 256)
+      8, fun () -> ignore (Ops.toInt 3000000000L)
+      8, fun () -> ignore (Ops.toUInt64 -1.0)
+      8, fun () -> ignore (Ops.toInt64 nan)
+      8, fun () -> ignore (Ops.toChar 65536)
       0, fun () -> ignore (Seq.zip (one ()) (none ()) |> Seq.length)
       0, fun () -> ignore (Seq.map2 (+) (one ()) (none ()) |> Seq.length)
       0, fun () -> ignore (Seq.iter2 (fun a b -> ()) (one ()) (none ()))
@@ -129,6 +170,8 @@ let private cases () : (int * (unit -> unit)) list =
       0, fun () -> ignore (Array.skip 1 (arr ()))
       0, fun () -> ignore (ResizeArray<int>([ 1; 2 ]).RemoveRange(1, 1))
       0, fun () -> ignore (ResizeArray<int>([ 1 ]).Insert(1, 2))
+      2, fun () -> ignore ("a".PadLeft(-1, '0'))
+      2, fun () -> ignore ("a".PadRight -1)
     ]
 
 /// The number of the first case that raises something else than on .NET (from 1); 0: none.
@@ -143,6 +186,52 @@ let testExceptionAfterAnother () : int =
     let first = kind (fun () -> invalidArg "a" "b")
     let second = kind (fun () -> ignore (Array.find (fun x -> x > 5) (arr ())))
     first * 10 + second
+
+/// The values `Parse` and the conversions of a string answer: exact, to the last bit of each width; 0: all as on .NET, else the bits of the ones that differ.
+let testParseValues () : int =
+    (if int " -42 " = -42 && Int64.Parse "9223372036854775807" = Int64.MaxValue then 0 else 1)
+    + (if uint64 "18446744073709551615" = UInt64.MaxValue && uint32 "4000000000" = 4000000000u then 0 else 2)
+    + (if int16 "-32768" = -32768s && byte "255" = 255uy then 0 else 4)
+    + (if float " -2.25e1 " = -22.5 && float32 "1.5" = 1.5f && Double.Parse "1,5" = 15.0 then 0 else 8)
+    + (if Convert.ToInt32 "41" = 41 && Convert.ToDouble "0.5" = 0.5 then 0 else 16)
+
+/// The values of checked operations at the ends of their types; 0: all as on .NET, else the bits of the ones that differ.
+let testCheckedValues () : int =
+    (if Ops.add 2147483646 1 = Int32.MaxValue && Ops.neg Int32.MaxValue = -2147483647 then 0 else 1)
+    + (if Ops.mulU 65535u 65537u = UInt32.MaxValue && Ops.mulUL 4294967295UL 4294967297UL = UInt64.MaxValue then 0 else 2)
+    + (if Ops.mulL -3037000499L 3037000499L = -9223372030926249001L && Ops.subL -1L Int64.MaxValue = Int64.MinValue then 0 else 4)
+    + (if Ops.addS -127y -1y = -128y && Ops.subB 255uy 255uy = 0uy && Ops.toByte 255 = 255uy then 0 else 8)
+    + (if Ops.toUInt64 18446744073709549568.0 = 18446744073709549568UL && Ops.toUInt64 -0.9 = 0UL && Ops.toInt64 -9223372036854775808.0 = Int64.MinValue then 0 else 16)
+    + (if Ops.toInt -2147483648L = Int32.MinValue && Ops.toChar 65535 = '\uffff' then 0 else 32)
+
+// Classes of the program that derive from an exception: what `inherit` passes to the base constructor arrives.
+type Coded(name: string, code: int) =
+    inherit Exception("code " + name)
+    member _.Code = code
+
+type Missing'(name: string) =
+    inherit InvalidOperationException(name)
+
+type Defaulted() =
+    inherit InvalidOperationException()
+
+type BadParam(message: string) =
+    inherit ArgumentException(message, "p")
+
+type Deeper(n: int) =
+    inherit Coded(string n, n + 1)
+    member _.N = n
+
+/// 0: as on .NET, else the bits of the checks that differ.
+let testDerivedExceptions () : int =
+    let caught (make: unit -> exn) = try raise (make ()) with e -> e.Message
+    let coded = Coded("boom", 42)
+    let held : exn list = [ coded; Missing' "gone"; Defaulted() ]
+    (if coded.Message = "code boom" && coded.Code = 42 && caught (fun () -> coded) = "code boom" then 0 else 1)
+    + (if held |> List.map (fun e -> e.Message) = [ "code boom"; "gone"; "Operation is not valid due to the current state of the object." ] then 0 else 2)
+    + (if kind (fun () -> raise (Missing' "x")) = 5 && kind (fun () -> raise (Defaulted())) = 5 && kind (fun () -> raise (BadParam "m")) = 3 then 0 else 4)
+    + (if BadParam("bad").ParamName = "p" && BadParam("bad").Message.StartsWith "bad" then 0 else 8)
+    + (if Deeper(3).Message = "code 3" && Deeper(3).Code = 4 && Deeper(3).N = 3 then 0 else 16)
 
 let testInvalidArgMessage () : int =
     try invalidArg "a" "b" with :? ArgumentException as e -> (if e.Message = "b (Parameter 'a')" then 1 else 0)

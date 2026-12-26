@@ -108,28 +108,6 @@ let makeStrSubstringHelper () : WFuncDecl =
             wsCopy res 0 src start len
             res @>
 
-/// Runtime helper: $strToLower(s) → ASCII-only case fold (A-Z → a-z).
-let makeStrToLowerHelper () : WFuncDecl =
-    q "$strToLower"
-        <@ fun (s: WasmStr) ->
-            let len = wsLen s
-            let res = wsCreate len
-            for i = 0 to len - 1 do
-                let c = wsGet s i
-                wsSet res i (if c >= 65 && c <= 90 then c + 32 else c)
-            res @>
-
-/// Runtime helper: $strToUpper(s) → ASCII-only case fold (a-z → A-Z).
-let makeStrToUpperHelper () : WFuncDecl =
-    q "$strToUpper"
-        <@ fun (s: WasmStr) ->
-            let len = wsLen s
-            let res = wsCreate len
-            for i = 0 to len - 1 do
-                let c = wsGet s i
-                wsSet res i (if c >= 97 && c <= 122 then c - 32 else c)
-            res @>
-
 /// Runtime helper: $strTrim(s) → strip leading/trailing whitespace (chars ≤ 32).
 let makeStrTrimHelper () : WFuncDecl =
     q "$strTrim"
@@ -445,26 +423,15 @@ let makeFmtPadHelper () : WFuncDecl =
                 wsCopy res (start + (if signChar <> 0 then 1 else 0)) src 0 sl
             res @>
 
-/// Runtime helper: $strPadLeft(str, width) → pad with spaces on the left.
-let makeStrPadLeftHelper () : WFuncDecl =
-    q "$strPadLeft"
-        <@ fun (src: WasmStr) (width: int) ->
+/// Runtime helper: $strPad(str, width, fill, left) → `PadLeft` (left <> 0) and `PadRight`.
+let makeStrPadHelper () : WFuncDecl =
+    q "$strPad"
+        <@ fun (src: WasmStr) (width: int) (fill: int) (left: int) ->
             let la = wsLen src
             if la >= width then src
             else
-                let res = wsCreateFill width 32
-                wsCopy res (width - la) src 0 la
-                res @>
-
-/// Runtime helper: $strPadRight(str, width) → pad with spaces on the right.
-let makeStrPadRightHelper () : WFuncDecl =
-    q "$strPadRight"
-        <@ fun (src: WasmStr) (width: int) ->
-            let la = wsLen src
-            if la >= width then src
-            else
-                let res = wsCreateFill width 32
-                wsCopy res 0 src 0 la
+                let res = wsCreateFill width fill
+                wsCopy res (if left <> 0 then width - la else 0) src 0 la
                 res @>
 
 /// Runtime helper: $strReplace(src, from, repl) → replace all occurrences of `from` with `repl`.

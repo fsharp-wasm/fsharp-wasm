@@ -169,17 +169,8 @@ and getOrAddStructuralEquals (ctx: Ctx) (typeIdx: int) : string option =
         let entry = (ctx.TypeDefs :> System.Collections.Generic.IList<_>).[typeIdx]
         match entry.Def with
         | WTypeDef.Struct(fields, None) ->
-            // Record or DU base — need to distinguish
-            let hasSubtype =
-                // Check if there's a sub-type at typeIdx+1 that has superType = Some typeIdx
-                typeIdx + 1 < ctx.TypeDefs.Count &&
-                (match (ctx.TypeDefs :> System.Collections.Generic.IList<_>).[typeIdx + 1].Def with
-                 | WTypeDef.Struct(_, Some parent) -> parent = typeIdx
-                 | _ -> false)
-            // A union's base struct is its tag and nothing else.  A class that has subclasses (System.Exception and its
-            // kin) also has a subtype, but its first field is not a tag: it has reference equality, not a case chain.
-            let isTagOnly = (match fields with [ f ] -> f.Type = WType.I32 | _ -> false)
-            let isDuBase = hasSubtype && isTagOnly
+            // a union is compared case by case; a class that has subclasses (System.Exception and its kin) has reference equality
+            let cases = unionCases ctx typeIdx
             // A struct that holds function references (an interface's vtable, a closure) has no structural equality: function
             // references are not `eq` types, so `ref.eq` on them does not validate.  Two such structs are equal when they are the
             // same object.
@@ -188,24 +179,14 @@ and getOrAddStructuralEquals (ctx: Ctx) (typeIdx: int) : string option =
                     match f.Type with
                     | WType.Ref(i, _) when i < ctx.TypeDefs.Count -> (match (ctx.TypeDefs :> System.Collections.Generic.IList<_>).[i].Def with WTypeDef.Func _ -> true | _ -> false)
                     | _ -> false)
-            if (hasSubtype && not isTagOnly) || holdsFunction then None else
+            if (cases.IsNone && hasSubtypes ctx typeIdx) || holdsFunction then None else
             let funcName = $"$equals_{typeIdx}"
             // Pre-register to prevent infinite recursion on recursive types
             ctx.EqualityRegistry.[typeIdx] <- funcName
             let func =
-                if isDuBase then
-                    // Collect all case type indices (consecutive sub-types)
-                    let mutable caseIdx = typeIdx + 1
-                    let caseTypeIdxs = System.Collections.Generic.List<int>()
-                    while caseIdx < ctx.TypeDefs.Count &&
-                          (match (ctx.TypeDefs :> System.Collections.Generic.IList<_>).[caseIdx].Def with
-                           | WTypeDef.Struct(_, Some parent) -> parent = typeIdx
-                           | _ -> false) do
-                        caseTypeIdxs.Add(caseIdx)
-                        caseIdx <- caseIdx + 1
-                    makeDuEqualsFunc ctx funcName typeIdx (Seq.toList caseTypeIdxs)
-                else
-                    makeRecordEqualsFunc ctx funcName typeIdx fields
+                match cases with
+                | Some caseIdxs -> makeDuEqualsFunc ctx funcName typeIdx caseIdxs
+                | None -> makeRecordEqualsFunc ctx funcName typeIdx fields
             ctx.Functions.Add(func)
             Some funcName
         | WTypeDef.Array(elemT, _) ->
@@ -455,20 +436,14 @@ and getOrAddStructuralCompare (ctx: Ctx) (typeIdx: int) : string option =
         let defs = ctx.TypeDefs :> System.Collections.Generic.IList<_>
         match defs.[typeIdx].Def with
         | WTypeDef.Struct(fields, None) ->
-            let isSubOf parent i =
-                i < defs.Count && (match defs.[i].Def with WTypeDef.Struct(_, Some p) -> p = parent | _ -> false)
+            let cases = unionCases ctx typeIdx
+            if cases.IsNone && hasSubtypes ctx typeIdx then None else      // a class hierarchy has no order
             let funcName = $"$compare_{typeIdx}"
             ctx.CompareRegistry.[typeIdx] <- funcName          // register first: recursive types
             let func =
-                if isSubOf typeIdx (typeIdx + 1) then
-                    let mutable caseIdx = typeIdx + 1
-                    let cases = System.Collections.Generic.List<int>()
-                    while isSubOf typeIdx caseIdx do
-                        cases.Add caseIdx
-                        caseIdx <- caseIdx + 1
-                    makeDuCompareFunc ctx funcName typeIdx (Seq.toList cases)
-                else
-                    makeRecordCompareFunc ctx funcName typeIdx fields
+                match cases with
+                | Some caseIdxs -> makeDuCompareFunc ctx funcName typeIdx caseIdxs
+                | None -> makeRecordCompareFunc ctx funcName typeIdx fields
             ctx.Functions.Add func
             Some funcName
         | _ -> None
@@ -486,6 +461,13 @@ and getOrAddListCompare (ctx: Ctx) : string =
                     (fun hx hy -> compareValues ctx headT hx hy)
                     (fun x y -> wasmIf (WExpr.RefIsNull x) (wasmIf (WExpr.RefIsNull y) (i32Const 0) (i32Const -1)) (i32Const 1)))
             (i32Const 0)
+
+/// `a` is strictly before `b` in F#'s ordering: numbers by the machine comparison (`unsigned` ones as such), everything else by `compareValues`.
+/// What every sort, `min` and `max` asks, so that none of them compares a reference as a number.
+let lessThan (ctx: Ctx) (ty: WType) (unsigned: bool) (a: WExpr) (b: WExpr) : WExpr =
+    match ty with
+    | WType.I32 | WType.I64 | WType.F32 | WType.F64 -> WExpr.Compare((if unsigned then WCompareOp.LtU else WCompareOp.LtS), a, b)
+    | _ -> WExpr.Compare(WCompareOp.LtS, compareValues ctx ty a b, i32Const 0)
 
 /// `a = b` for two values of a struct / union / tuple / option type (anything but strings and primitives falls back
 /// to reference equality).  An option is a NULLABLE reference — None is null — so both operands are bound once and
@@ -549,7 +531,6 @@ let rec getOrAddStructuralHash (ctx: Ctx) (typeIdx: int) : string option =
         if typeIdx >= ctx.TypeDefs.Count then None else
         let name = $"$hash_{typeIdx}"
         let defs = ctx.TypeDefs :> System.Collections.Generic.IList<_>
-        let isCaseOf parent i = i < defs.Count && (match defs.[i].Def with WTypeDef.Struct(_, Some p) -> p = parent | _ -> false)
         let register (build: unit -> WFuncDecl) =
             ctx.HashRegistry.[typeIdx] <- name              // before the body: recursive types ask for themselves
             ctx.Functions.Add(build ())
@@ -557,9 +538,9 @@ let rec getOrAddStructuralHash (ctx: Ctx) (typeIdx: int) : string option =
         let refT = WType.Ref(typeIdx, false)
         let self = WExpr.LocalGet("$h_a", refT)
         match defs.[typeIdx].Def with
-        | WTypeDef.Struct(_, None) when isCaseOf typeIdx (typeIdx + 1) ->
+        | WTypeDef.Struct(_, None) when ctx.UnionBases.Contains typeIdx ->
             // union: the tag, then the fields of the case the value is
-            let cases = Seq.initInfinite ((+) (typeIdx + 1)) |> Seq.takeWhile (isCaseOf typeIdx) |> Seq.toList
+            let cases = (unionCases ctx typeIdx).Value
             register (fun () ->
                 let tag = WExpr.LocalGet("$h_tag", WType.I32)
                 let seed = mix (i32Const FnvBasis) tag

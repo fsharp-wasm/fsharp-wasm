@@ -143,8 +143,8 @@ type Ctx =
         GenericDeclsByFile: System.Collections.Generic.Dictionary<string * string, ICompilerCore * obj * Map<string, string>>
 
         /// Cache of already-emitted or in-progress specializations.
-        /// Key = mangled name (e.g. "MyModule.swap|i32,ref1"); Value = same mangled name (sentinel).
-        MonoCache: System.Collections.Generic.Dictionary<string, string>
+        /// Key = mangled name (e.g. "MyModule.swap|i32,ref1"); Value = the declaration it was made from (set before its body is compiled, for recursion).
+        MonoCache: System.Collections.Generic.Dictionary<string, obj>
 
         /// Active type substitution during specialized translation.
         /// Empty outside generic function bodies.
@@ -224,6 +224,12 @@ type Ctx =
         /// The `Set` and `Map` instantiations that were mapped, by the index of their struct: the library's type name and the type arguments as WebAssembly types.  What the structural `=`, `compare`
         /// and `hash` need to turn such a value into its bindings, where no F# type is at hand (a field of a record, an `'a` that is a Map).
         CollectionTypes: System.Collections.Generic.Dictionary<int, string * WType list>
+
+        /// The base structs of the unions that carry data.  A class with subclasses has the same shape of types; only a union is equal, ordered and hashed case by case.
+        UnionBases: System.Collections.Generic.HashSet<int>
+
+        /// The classes a subclass can initialise, by full name: the function that runs the constructor on an object that exists (`$this`, then these parameters).
+        ClassInits: System.Collections.Generic.Dictionary<string, string * WType list>
 
         /// The types that override `Equals` and `GetHashCode`, by the index of their struct: the compiled functions (`Equals(self, other: eqref)`, `GetHashCode(self)`).  `=`, `hash`, a Dictionary key,
         /// `List.contains` and the fields of a record that is compared use them in place of the structure of the type.
@@ -320,11 +326,13 @@ type Ctx =
             UsedHelpers = System.Collections.Generic.HashSet<string>()
             EqualityRegistry = System.Collections.Generic.Dictionary<int, string>()
             CompareRegistry = System.Collections.Generic.Dictionary<int, string>()
+            UnionBases = System.Collections.Generic.HashSet<int>()
+            ClassInits = System.Collections.Generic.Dictionary<string, string * WType list>()
             HashRegistry = System.Collections.Generic.Dictionary<int, string>()
             GenericFuncRegistry = System.Collections.Generic.Dictionary<string, ICompilerCore * obj>()
             GenericFuncAliases = System.Collections.Generic.Dictionary<string, Map<string, string>>()
             GenericDeclsByFile = System.Collections.Generic.Dictionary<string * string, ICompilerCore * obj * Map<string, string>>()
-            MonoCache = System.Collections.Generic.Dictionary<string, string>()
+            MonoCache = System.Collections.Generic.Dictionary<string, obj>()
             TypeSubst = Map.empty
             BoxedLocals = Map.empty
             Compiler = com
@@ -467,6 +475,22 @@ let isCoreLibraryFile (com: ICompilerCore) (path: string) : bool =
     isPackageFile com path || isInLibraryDir com path
 
 /// Full type name for FSharpRef (used to detect ref cell types)
+/// The base struct of a union with data: its tag.  The case structs follow it at the next indices.
+let addUnionBase (ctx: Ctx) (name: string) =
+    ctx.UnionBases.Add ctx.TypeDefs.Count |> ignore
+    ctx.TypeDefs.Add({ Name = name; Def = WTypeDef.Struct([ { Name = "tag"; Type = WType.I32; Mutable = false } ], None) })
+
+/// The case structs of the union whose base is at `typeIdx`, by tag; None when it is not a union.
+let unionCases (ctx: Ctx) (typeIdx: int) : int list option =
+    if not (ctx.UnionBases.Contains typeIdx) then None
+    else
+        let isCase i = i < ctx.TypeDefs.Count && (match ctx.TypeDefs.[i].Def with WTypeDef.Struct(_, Some parent) -> parent = typeIdx | _ -> false)
+        Some(Seq.initInfinite ((+) (typeIdx + 1)) |> Seq.takeWhile isCase |> List.ofSeq)
+
+/// Whether a struct type has subtypes declared right after it (a class hierarchy, or a union).
+let hasSubtypes (ctx: Ctx) (typeIdx: int) =
+    typeIdx + 1 < ctx.TypeDefs.Count && (match ctx.TypeDefs.[typeIdx + 1].Def with WTypeDef.Struct(_, Some parent) -> parent = typeIdx | _ -> false)
+
 let [<Literal>] FSharpRefFullName = "Microsoft.FSharp.Core.FSharpRef`1"
 
 /// A ref cell or a byref / outref / inref to one: all are the same single-field box (`d.TryGetValue(k, &v)` hands over
@@ -873,7 +897,7 @@ and registerGenericUnion (ctx: Ctx) (entRef: Fable.EntityRef) (genericArgs: Fabl
         ctx.GenericDuRegistry.[instKey] <- baseIdx
         for i in 0 .. cases.Length - 1 do
             ctx.GenericDuRegistry.[$"{instKey}#{i}"] <- baseIdx + 1 + i
-        ctx.TypeDefs.Add({ Name = instKey; Def = WTypeDef.Struct([ { Name = "tag"; Type = WType.I32; Mutable = false } ], None) })
+        addUnionBase ctx instKey
         // reserve ALL case slots first (baseIdx + 1 + i): mapping a field type can register further types (a list of this very
         // union, …) and would otherwise push the later cases off their indices
         for i in 0 .. cases.Length - 1 do

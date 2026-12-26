@@ -26,6 +26,7 @@
 ///                      never needs to substitute `a` into `b` (evaluation order/once-only preserved).
 ///   Pass 3  inline     Let(f, λ…, body) with exactly one reference to `f`  ⇒  body[f := λ…]
 ///                      Let(f, toConsole(printf "…"), body)                  ⇒  body[f := …]   (every use)
+///                      A generalised one (`let make x = Ok x` has the error for a type parameter) moves with the types its use states.
 ///                      Fable builds `x |> List.sumBy (fun g -> …)` as
 ///                          let arg = (fun g -> …) in fun list -> List.sumBy arg list
 ///                      so after pass 2 the call is `List.sumBy arg list` with `arg` an identifier.
@@ -249,6 +250,45 @@ module FableNormalize =
         | Value((NumberConstant _ | StringConstant _ | BoolConstant _ | CharConstant _ | UnitConstant), _) -> true
         | _ -> false
 
+    // ─────────────────────────────────────────────────────────────
+    // What the uses of a generalised local say its type parameters are (passes 0 and 3).
+    // ─────────────────────────────────────────────────────────────
+
+    let private instanceOfApply (ident: Ident) (args: Expr list) (resultType: Type) : Map<string, Type> =
+        TransformDispatch.unify ident.Type (List.foldBack (fun (a: Expr) acc -> Type.LambdaType(a.Type, acc)) args resultType) Map.empty
+
+    let private instanceOfCall (ident: Ident) (info: CallInfo) (resultType: Type) : Map<string, Type> =
+        TransformDispatch.unify ident.Type (Type.DelegateType(info.Args |> List.map (fun a -> a.Type), resultType)) Map.empty
+
+    let private instanceOfName (ident: Ident) (use': Ident) : Map<string, Type> = TransformDispatch.unify ident.Type use'.Type Map.empty
+
+    /// One instance per place that states one, in the order of the program: a call by its arguments and result, a name by its type.
+    let private instancesOf (ident: Ident) (body: Expr) : Map<string, Type> list =
+        let found : Map<string, Type> list ref = ref []
+        body
+        |> visitFromInsideOut (fun x ->
+            (match x with
+             | CurriedApply(IdentExpr id, args, resultType, _) when id.Name = ident.Name -> found.Value <- instanceOfApply ident args resultType :: found.Value
+             | Call(IdentExpr id, info, resultType, _) when id.Name = ident.Name -> found.Value <- instanceOfCall ident info resultType :: found.Value
+             | IdentExpr id when id.Name = ident.Name -> found.Value <- instanceOfName ident id :: found.Value
+             | _ -> ())
+            x)
+        |> ignore
+        List.rev found.Value
+
+    /// A lambda moves to its one use with the types that use states: `let make x = Ok x` has the error for a type parameter of its own, and
+    /// left at it the closure is not the one the use takes (an illegal cast when it is called).
+    let private atItsUse (ident: Ident) (value: Expr) (body: Expr) : Expr =
+        if not (TransformDispatch.hasGenericParam ident.Type) then value
+        else
+            let says (name: string, t: Type) : bool =
+                match t with
+                | Type.Any -> false
+                | Type.GenericParam(parameter, _, _) -> parameter <> name   // itself: says nothing
+                | _ -> true
+            let stated = instancesOf ident body |> Seq.collect Map.toSeq |> Seq.filter says |> Map.ofSeq
+            if stated.IsEmpty then value else replaceGenericArgs value stated
+
     /// Effect-free values the handlers must see at their use site.
     ///  * a literal lambda: moved to its single use (duplicating one would duplicate code and allocation); a
     ///    recursive one (`let rec f = fun … f …`) stays bound, its body names the binding
@@ -266,7 +306,7 @@ module FableNormalize =
     /// which must be looked at again (a bottom-up pass would already have passed it).
     let rec private inlinePure (e: Expr) : Expr =
         match e with
-        | Let(i, value, body) when inlinable i value body -> inlinePure (subst (Map [ i.Name, value ]) body)
+        | Let(i, value, body) when inlinable i value body -> inlinePure (subst (Map [ i.Name, (if isLambda value then atItsUse i value body else value) ]) body)
         | _ -> visit inlinePure e
 
     // ─────────────────────────────────────────────────────────────────
@@ -513,24 +553,9 @@ module FableNormalize =
     let private specialiseLocal (e: Expr) : Expr =
         match e with
         | Let(ident, (Lambda _ | Delegate _ as value), body) when not ident.IsMutable && TransformDispatch.hasGenericParam ident.Type ->
-            let instanceOf (typ: Type) : Map<string, Type> = TransformDispatch.unify ident.Type typ Map.empty
             // a use that states every type parameter it has (and not by naming a parameter of the function it is in)
             let known (m: Map<string, Type>) : bool = not m.IsEmpty && m |> Map.forall (fun _ t -> t <> Type.Any && not (TransformDispatch.hasGenericParam t))
-            let instanceOfApply (args: Expr list) (resultType: Type) : Map<string, Type> =
-                instanceOf (List.foldBack (fun (a: Expr) acc -> Type.LambdaType(a.Type, acc)) args resultType)
-            let instanceOfCall (info: CallInfo) (resultType: Type) : Map<string, Type> =
-                instanceOf (Type.DelegateType(info.Args |> List.map (fun a -> a.Type), resultType))
-            let found : Map<string, Type> list ref = ref []
-            body
-            |> visitFromInsideOut (fun x ->
-                (match x with
-                 | CurriedApply(IdentExpr id, args, resultType, _) when id.Name = ident.Name -> found.Value <- instanceOfApply args resultType :: found.Value
-                 | Call(IdentExpr id, info, resultType, _) when id.Name = ident.Name -> found.Value <- instanceOfCall info resultType :: found.Value
-                 | IdentExpr id when id.Name = ident.Name -> found.Value <- instanceOf id.Type :: found.Value
-                 | _ -> ())
-                x)
-            |> ignore
-            let distinct = found.Value |> List.rev |> List.filter known |> List.distinct
+            let distinct = instancesOf ident body |> List.filter known |> List.distinct
             if distinct.Length < 2 then e
             else
                 let names = distinct |> List.mapi (fun i m -> m, (if i = 0 then ident.Name else ident.Name + "$s" + string (i + 1)))
@@ -545,15 +570,15 @@ module FableNormalize =
                     |> visitFromInsideOut (fun x ->
                         match x with
                         | CurriedApply(IdentExpr id, args, resultType, range) when id.Name = ident.Name ->
-                            (match renamed id (instanceOfApply args resultType) with
+                            (match renamed id (instanceOfApply ident args resultType) with
                              | Some id' -> CurriedApply(IdentExpr id', args, resultType, range)
                              | None -> x)
                         | Call(IdentExpr id, info, resultType, range) when id.Name = ident.Name ->
-                            (match renamed id (instanceOfCall info resultType) with
+                            (match renamed id (instanceOfCall ident info resultType) with
                              | Some id' -> Call(IdentExpr id', info, resultType, range)
                              | None -> x)
                         | IdentExpr id when id.Name = ident.Name ->
-                            (match renamed id (instanceOf id.Type) with
+                            (match renamed id (instanceOfName ident id) with
                              | Some id' -> IdentExpr id'
                              | None -> x)
                         | _ -> x)
