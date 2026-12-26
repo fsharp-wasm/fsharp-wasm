@@ -240,6 +240,11 @@ let tryInstance
     | Some r, "findIndex", [ UnaryLambda(farg, fbody) ] ->
         let wPred = transform (ctx.WithLocal(farg.Name, r.ElemT)) fbody
         Some(findIndexWhere r (transform ctx receiver) (fun elem -> WExpr.Let(farg.Name, elem, wPred)))
+    // TrueForAll(pred): no element fails it
+    | Some r, "every", [ UnaryLambda(farg, fbody) ] ->
+        let wPred = transform (ctx.WithLocal(farg.Name, r.ElemT)) fbody
+        let failing elem = WExpr.Compare(WCompareOp.Eq, WExpr.Let(farg.Name, elem, wPred), i32Const 0)
+        Some(WExpr.Compare(WCompareOp.LtS, findIndexWhere r (transform ctx receiver) failing, i32Const 0))
     // RemoveAt(i) = splice(i, 1); RemoveRange(i, n) = splice(i, n)
     | Some r, "splice", [ idx; count ] ->
         Some(wasm {

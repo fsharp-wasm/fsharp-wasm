@@ -144,7 +144,57 @@ let private fillUnitSlots (fieldCounts: Map<int, int>) (unitArrays: Set<int>) (e
     | WExpr.ArrayGet(arr, index, WType.Void) -> Some(WExpr.Sequence [ WExpr.ArrayGet(arr, index, WType.I32); WExpr.Nop ])
     | _ -> None
 
+// ─────────────────────────────────────────────────────────────────
+// Long array literals
+// ─────────────────────────────────────────────────────────────────
+
+/// An engine takes no `array.new_fixed` of more elements than this (V8: kV8MaxWasmArrayNewFixedLength; the module validates and then does not instantiate).
+[<Literal>]
+let MaxFixedElements = 10000
+
+/// The little-endian bytes of a literal whose elements are all numbers known here; None when one of them is not.
+let private constantBytes (elem: WType) (values: WExpr list) : byte array option =
+    let bytes (value: WExpr) : byte array option =
+        match elem, value with
+        | WType.I8, WExpr.Const(WConst.I32 v) -> Some [| byte v |]
+        | WType.I16, WExpr.Const(WConst.I32 v) -> Some(System.BitConverter.GetBytes(uint16 v))
+        | WType.I32, WExpr.Const(WConst.I32 v) -> Some(System.BitConverter.GetBytes v)
+        | WType.I64, WExpr.Const(WConst.I64 v) -> Some(System.BitConverter.GetBytes v)
+        | WType.F32, WExpr.Const(WConst.F32 v) -> Some(System.BitConverter.GetBytes v)
+        | WType.F64, WExpr.Const(WConst.F64 v) -> Some(System.BitConverter.GetBytes v)
+        | _ -> None
+    let out = ResizeArray<byte>()
+    let known =
+        values |> List.forall (fun v ->
+            match bytes v with
+            | Some b -> out.AddRange b; true
+            | None -> false)
+    if known then Some(out.ToArray()) else None
+
+/// Constants come from a data segment; a literal with computed elements is allocated with its first one and filled element by element (the order of evaluation is kept).
+let private lowerLongLiteral (elements: Map<int, WType>) (fresh: unit -> string) (expr: WExpr) : WExpr option =
+    match expr with
+    | WExpr.ArrayNewFixed(typeIdx, values, ty) when values.Length > MaxFixedElements ->
+        match constantBytes elements.[typeIdx] values with
+        | Some bytes -> Some(WExpr.ArrayNewData(typeIdx, bytes, values.Length, ty))
+        | None ->
+            let name = fresh ()
+            let array = WExpr.LocalGet(name, ty)
+            let sets = values.Tail |> List.mapi (fun i v -> WExpr.ArraySet(array, WExpr.Const(WConst.I32(i + 1)), v))
+            Some(WExpr.Let(name, WExpr.ArrayNew(typeIdx, WExpr.Const(WConst.I32 values.Length), values.Head, ty), WExpr.Sequence(sets @ [ array ])))
+    | _ -> None
+
 let lowerModule (wmod: WModule) : WModule =
+    let types = List.map unitSlotType wmod.Types
+    let elements =
+        types
+        |> List.mapi (fun i td -> match td.Def with WTypeDef.Array(elem, _) -> Some(i, elem) | _ -> None)
+        |> List.choose id
+        |> Map.ofList
+    let literals = ref 0
+    let fresh () =
+        literals.Value <- literals.Value + 1
+        "$long" + string literals.Value
     let fieldCounts =
         wmod.Types
         |> List.mapi (fun i td -> match td.Def with WTypeDef.Struct(fields, _) -> Some(i, fields.Length) | _ -> None)
@@ -154,5 +204,5 @@ let lowerModule (wmod: WModule) : WModule =
         wmod.Types |> List.indexed |> List.choose (fun (i, td) -> match td.Def with WTypeDef.Array(WType.Void, _) -> Some i | _ -> None) |> Set.ofList
     let lower (f: WFuncDecl) =
         let low = lowerFunc f
-        { low with Body = rewrite (fillUnitSlots fieldCounts unitArrays) low.Body }
-    { wmod with Types = List.map unitSlotType wmod.Types; Functions = List.map lower wmod.Functions }
+        { low with Body = low.Body |> rewrite (fillUnitSlots fieldCounts unitArrays) |> rewrite (lowerLongLiteral elements fresh) }
+    { wmod with Types = types; Functions = List.map lower wmod.Functions }

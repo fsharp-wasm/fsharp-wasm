@@ -13,7 +13,7 @@
 # by reference, Math.Pow's exponent, float `%`, String.EndsWith, name clashes).  The suites stay here so that they cannot come back.
 #
 # The programs come from sibling checkouts, like fsharp-wasmecto (the CI pins both to a commit):
-#   FSHARP_CORE_DIR        fsharp-wasm-core, with `git submodule update --init lib/wasmecto`   (default ../fsharp-wasm-core)
+#   FSHARP_CORE_DIR        fsharp-wasm-core (Wasmecto is a package of it)                      (default ../fsharp-wasm-core)
 #   FSHARP_NEWSLETTER_DIR  fsharp-wasm-newsletter, with `git submodule update --init`           (default ../fsharp-wasm-newsletter)
 #   FSHARP_IDE_DIR         fsharp-wasm-ide, with `git submodule update --init`                  (default ../fsharp-wasm-ide)
 #   FSHARP_GRAPHICS_DIR    fsharp-wasm-graphics, with `git submodule update --init`             (default ../fsharp-wasm-graphics)
@@ -37,7 +37,8 @@ case "$WHAT" in
   core-libs)
     CORE="${FSHARP_CORE_DIR:-$ROOT/../fsharp-wasm-core}"
     need "$CORE/tests/FSharp.Wasm.Libs.WasmTests" fsharp-wasm-core "$CORE" FSHARP_CORE_DIR
-    [ -d "$CORE/lib/wasmecto/src" ] || { echo "$CORE/lib/wasmecto is empty: git submodule update --init lib/wasmecto" >&2; exit 2; }
+    # a core that still carries Wasmecto as a submodule needs it checked out; since 2026-12-26 it takes the package
+    ! grep -qs "path = lib/wasmecto" "$CORE/.gitmodules" || [ -d "$CORE/lib/wasmecto/src" ] || { echo "$CORE/lib/wasmecto is empty: git submodule update --init lib/wasmecto" >&2; exit 2; }
     export FSHARP_WASM_CORE_DIR="$CORE"       # Wasmecto finds the base library here
     dotnet build "$CORE/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
     echo "==> Compiling the suites of FSharp.Wasm.Data, FSharp.Wasm.Ui and FSharp.Wasm.Edit..."
@@ -77,7 +78,7 @@ case "$WHAT" in
     export FSHARP_WASM_CORE_DIR="$GFX/lib/fsharp-wasm-core"   # the core library of the pin of fsharp-wasm-graphics, as its own build takes it
     export FSHARP_WASM_DIR="$ROOT"                           # the host of the compiled modules (tests/HostInterop/host.mjs), for build/wasm-run.mjs
     dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
-    for t in "ChartsTests charts" "ChartsLiveTests chartslive" "DiagramsTests diagrams" "PlotTests plot" "PlotLiveTests plotlive" "InteractTests interact"; do
+    for t in "ChartsTests charts" "ChartsLiveTests chartslive" "DiagramsTests diagrams" "PlotTests plot" "PlotLiveTests plotlive" "FiguresTests figures" "InteractTests interact"; do
       set -- $t
       echo "==> Compiling FSharp.Graphics.$1 (plain checks: they run as they are under .NET)..."
       compile "$GFX/tests/FSharp.Graphics.$1" "$OUT/$1"
@@ -109,6 +110,7 @@ case "$WHAT" in
     need "$SC/tests/Scada.WasmTests" fsharp-wasm-scada "$SC" FSHARP_SCADA_DIR
     [ -d "$SC/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] && [ -d "$SC/lib/runtime/src" ] && [ -d "$SC/lib/wasmecto/src" ] \
       || { echo "the submodules of $SC are empty: git submodule update --init" >&2; exit 2; }
+    unset FSHARP_GRAPHICS_DIR                 # as for the widget editor: the layers under lib/ are scada's own
     source "$SC/build/env.sh"                 # FSHARP_WASM_CORE_DIR = its lib/fsharp-wasm-core
     dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
     echo "==> Compiling the suites of FSharp.Wasm.Plc, FSharp.Wasm.Telemetry and the mining control room..."
@@ -134,6 +136,7 @@ case "$WHAT" in
     need "$IDE/src/WidgetEditor.Browser" fsharp-wasm-ide "$IDE" FSHARP_IDE_DIR
     [ -d "$IDE/lib/graphics/src" ] && [ -d "$IDE/lib/gui/src" ] && [ -d "$IDE/lib/runtime/runtime" ] && [ -d "$IDE/lib/fsharp-wasm-core/FSharp.Wasm.Core" ] \
       || { echo "the submodules of $IDE are empty: git submodule update --init lib/graphics lib/gui lib/runtime lib/fsharp-wasm-core" >&2; exit 2; }
+    unset FSHARP_GRAPHICS_DIR                 # graphics-libs' variable: env.sh would keep it, and lib/gui would take that graphics beside the editor's: every module twice
     source "$IDE/build/env.sh"                # FSHARP_WASM_CORE_DIR = its lib/fsharp-wasm-core
     dotnet build "$FSHARP_WASM_CORE_DIR/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release --nologo -v q > /dev/null
     echo "==> Compiling the widget editor (FSharp.Gui, Scene, Tea, Canvas, as one module)..."

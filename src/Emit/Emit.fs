@@ -29,6 +29,8 @@ type EmitCtx =
         ExceptionTagIdx: int
         /// Join points in scope: join label → (WASM block label to `br` to, parameter locals)
         Joins: Map<string, string * (string * WType) list>
+        /// The data segments of the module, in the order of their indices: the constant literals that come from data are appended as they are met.
+        Data: ResizeArray<WDataSegment>
     }
 
     member this.GetFuncIdx(name: string) =
@@ -246,6 +248,10 @@ let rec emitExpr (ctx: EmitCtx) (expr: WExpr) : Instr list =
         let initInstrs = emitExpr ctx init
         let sizeInstrs = emitExpr ctx size
         initInstrs @ sizeInstrs @ [Instr.ArrayNew typeIdx]
+
+    | WExpr.ArrayNewData(typeIdx, bytes, length, _) ->
+        ctx.Data.Add { Name = "lit" + string ctx.Data.Count; Bytes = bytes; Offset = None }
+        [ Instr.I32Const 0; Instr.I32Const length; Instr.ArrayNewData(typeIdx, ctx.Data.Count - 1) ]
 
     | WExpr.ArrayNewFixed(typeIdx, elems, _) ->
         let elemInstrs = elems |> List.collect (emitExpr ctx)
@@ -978,6 +984,8 @@ let emitModule (wmod: WModule) : WasmModule =
             getOrAddFuncType paramTypes resultTypes
         )
 
+    let data = ResizeArray<WDataSegment>(wmod.DataSegments)
+
     // 5. Emit each function body
     let wasmFuncs =
         wmod.Functions
@@ -1008,6 +1016,7 @@ let emitModule (wmod: WModule) : WasmModule =
                     GlobalIndex = globalIndex
                     ArrayElemTypes = arrayElemTypes
                     ExceptionTagIdx = exceptionTagIdx
+                    Data = data
                 }
 
             try
@@ -1043,6 +1052,7 @@ let emitModule (wmod: WModule) : WasmModule =
                     GlobalIndex = globalIndex
                     ArrayElemTypes = arrayElemTypes
                     ExceptionTagIdx = exceptionTagIdx
+                    Data = data
                 }
             let initInstrs = emitExpr initCtx g.Init
             {
@@ -1102,7 +1112,7 @@ let emitModule (wmod: WModule) : WasmModule =
         Functions = wasmFuncs
         Globals = wasmGlobals
         Exports = exports
-        DataSegments = wmod.DataSegments
+        DataSegments = List.ofSeq data
         StartFunc = wmod.Start |> Option.bind (fun n -> Map.tryFind n funcIndex)
         DeclaredFuncRefs = declaredFuncRefs
         Tags = tagTypeIndices

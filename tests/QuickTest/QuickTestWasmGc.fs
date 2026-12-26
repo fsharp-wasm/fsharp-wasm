@@ -6536,6 +6536,92 @@ let testRounding () : int =
           outOfRange (fun () -> System.Math.Round(1.0, digits.[3] * 6)) && outOfRange (fun () -> System.Math.Round(1.0, digits.[0] - 1)) ]
     checks |> List.mapi (fun i ok -> if ok then 1 <<< i else 0) |> List.sum
 
+// ── `while` in a comprehension, `TrueForAll` ─────────────────────────────────
+
+/// A `while` that only updates a local before the yield, one that does the yielding, and one in a list: each was "unhandled import call 'enumerateWhile'"
+let testWhileInComprehension (n: int) : int =
+    // the Differential suite calls this with every `int` up to Int32.MaxValue: the loop must stay short
+    let n = min n 64
+    let halved =
+        [| for i in 0 .. n do
+             let mutable x = i
+             let mutable steps = 0
+             while x > 0 && steps < 3 do
+                 x <- x / 2
+                 steps <- steps + 1
+             yield x * 10 + steps |]
+    let down =
+        [ let mutable k = n
+          while k > 0 do
+              yield k
+              k <- k - 1 ]
+    Array.sum halved * 1000 + List.sum down * 10 + List.head down
+
+/// Every element, one that fails, and none at all
+let testResizeArrayTrueForAll (n: int) : int =
+    // the Differential suite calls this with every `int` up to Int32.MaxValue: the loop must stay short
+    let n = min n 64
+    let xs = ResizeArray<int>()
+    let empty = if xs.TrueForAll(fun x -> x > 100) then 1 else 0
+    for i in 1 .. n do xs.Add i
+    empty * 100 + (if xs.TrueForAll(fun x -> x > 0) then 10 else 0) + (if xs.TrueForAll(fun x -> x > 2) then 1 else 0)
+
+// ── `Seq.concat` of arrays ───────────────────────────────────────────────────
+
+/// The inner collections of a `Seq.concat` are arrays, ResizeArrays or lists: each was cast to a list and trapped
+let testSeqConcatOfArrays () : int =
+    let inner = ResizeArray<int>()
+    inner.Add 5
+    inner.Add 6
+    let arrays = [| [| 1; 2 |]; [||]; [| 4 |] |]
+    let summed = arrays |> Seq.concat |> Seq.sum
+    let listed = [ [| 1 |]; [| 2; 3 |] ] |> Seq.concat |> Seq.toList
+    let resized = [ inner; inner ] |> Seq.concat |> Seq.toArray
+    let lists = [ [ 7 ]; [ 8 ] ] |> Seq.concat |> Seq.sum
+    let mutable walked = 0
+    for x in Seq.concat arrays do walked <- walked * 10 + x
+    walked * 100000 + summed * 10000 + List.sum listed * 1000 + Array.sum resized * 10 + lists
+
+// ── Literals longer than `array.new_fixed` takes (V8: 10 000 elements) ─────────
+
+[<Literal>]
+let private Ten = "0123456789"
+[<Literal>]
+let private Hundred = Ten + Ten + Ten + Ten + Ten + Ten + Ten + Ten + Ten + Ten
+[<Literal>]
+let private Thousand = Hundred + Hundred + Hundred + Hundred + Hundred + Hundred + Hundred + Hundred + Hundred + Hundred
+[<Literal>]
+let private Long = Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand + Thousand
+
+/// A literal of 11 000 characters: the module validated and did not instantiate
+let testLongStringLiteral () : int =
+    let text = Long
+    text.Length * 100 + int text.[10999] - int '0'
+
+// ── `lazy` and `Lazy<'T>` ────────────────────────────────────────────────────
+
+type LazyHolder = { Big: Lazy<float>; Name: string }
+let private lazyTwice (x: Lazy<int>) = x.Value + x.Force()
+
+let testLazy () : int =
+    // local, not module values: the Differential suite calls this before the file's initialisation has run
+    let lazyMade = ref 0
+    let lazyCell = lazy (lazyMade.Value <- lazyMade.Value + 1; 41)
+    let lazyText = System.Lazy<string>(fun () -> lazyMade.Value <- lazyMade.Value + 100; "abcd")
+    let lazyNothing = lazy (lazyMade.Value <- lazyMade.Value + 1000)
+    let before = if lazyCell.IsValueCreated then 1 else 0
+    let a = lazyTwice lazyCell
+    let after = if lazyCell.IsValueCreated then 1 else 0
+    let b = lazyText.Value.Length + lazyText.Value.Length
+    lazyNothing.Force()
+    lazyNothing.Force()
+    let h = { Big = lazy (lazyMade.Value <- lazyMade.Value + 10000; 2.5); Name = "n" }
+    let c = int (h.Big.Value * 2.0) + h.Name.Length
+    let d = Lazy<int>.CreateFromValue(7).Value
+    let captured = [ 1; 2; 3 ] |> List.map (fun i -> lazy (i * 10))
+    let e = captured |> List.sumBy (fun l -> l.Value + l.Value)
+    lazyMade.Value * 1000 + a + b * 10 + c * 100 + d * 1 + e + before * 7 + after * 9
+
 // `Char` and the case mappings for every unit of the BMP, and what folds with them: the hash is what .NET 10 gives, so one wrong character of 65536 shows
 let testUnicodeChars () : int =
     let bit (b: bool) = if b then 1 else 0

@@ -118,6 +118,7 @@ let rec private remapExpr (rt: int -> int) (expr: WExpr) : WExpr =
     // Array ops
     | WExpr.ArrayNew(ti, sz, init, ty)   -> WExpr.ArrayNew(rt ti, r sz, r init, t ty)
     | WExpr.ArrayNewFixed(ti, elems, ty) -> WExpr.ArrayNewFixed(rt ti, List.map r elems, t ty)
+    | WExpr.ArrayNewData(ti, bytes, n, ty) -> WExpr.ArrayNewData(rt ti, bytes, n, t ty)
     | WExpr.ArrayGet(arr, i, ty)         -> WExpr.ArrayGet(r arr, r i, t ty)
     | WExpr.ArraySet(arr, i, v)          -> WExpr.ArraySet(r arr, r i, r v)
     | WExpr.ArrayLen e                   -> WExpr.ArrayLen(r e)
