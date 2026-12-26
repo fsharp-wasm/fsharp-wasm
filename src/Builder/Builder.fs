@@ -244,6 +244,7 @@ let makeNumericZero : WType -> WExpr = function
     | WType.F32            -> WExpr.Const(WConst.F32 0.0f)
     | WType.F64            -> WExpr.Const(WConst.F64 0.0)
     | WType.Ref(idx, _)    -> WExpr.Const(WConst.Null(WType.Ref(idx, true)))
+    | WType.Void           -> WExpr.Nop     // a unit has no value: where it takes a slot, the lowering fills it
     | ty                   -> failwithf "makeNumericZero: non-scalar type %A" ty
 
 // ── Short-circuit logic ───────────────────────────────────────────────────────

@@ -5673,6 +5673,83 @@ let testResultBindUnitOk (n: int) : int =
     | Ok v -> v
     | Error e -> if e = "odd" then -1 else -2
 
+// ── The rest of the Result module over a unit payload ───────────────────────
+// Every function but `map`, `bind` and the tests of the tag was left out of the translation when a case carried a unit (it has no field), and `mapError` of a
+// result whose `'T` a generic function binds to unit stopped the compiler (WGC008; found by the client of FSharp.Wasm.Api over an endpoint without an answer).
+
+let private unitError (n: int) : Result<int, unit> = if n % 2 = 0 then Ok n else Error ()
+
+let private relabel (r: Result<'T, string>) : Result<'T, string> = r |> Result.mapError (fun e -> e + "!")
+
+let testResultMapErrorUnitOk (n: int) : int =
+    match relabel (unitCheck n) with
+    | Ok () -> 1
+    | Error e -> e.Length
+
+let testResultMapErrorUnitError (n: int) : int =
+    match unitError n |> Result.mapError (fun () -> "none") with
+    | Ok v -> v
+    | Error e -> -e.Length
+
+let testResultMapErrorToUnit (n: int) : int =
+    let hits = ref 0
+    let r : Result<int, string> = if n % 2 = 0 then Ok n else Error "odd"
+    match r |> Result.mapError (fun e -> hits.Value <- e.Length) with
+    | Ok v -> v
+    | Error () -> hits.Value
+
+let testResultMapUnitErrorType (n: int) : int =
+    match unitError n |> Result.map (fun v -> string v) with
+    | Ok s -> s.Length
+    | Error () -> -1
+
+let testResultBindUnitErrorType (n: int) : int =
+    match unitError n |> Result.bind (fun v -> if v > 3 then Ok(string v) else Error ()) with
+    | Ok s -> s.Length
+    | Error () -> -1
+
+let testResultDefaultsUnit (n: int) : int =
+    let hits = ref 0
+    unitCheck n |> Result.defaultValue ()
+    unitCheck n |> Result.defaultWith (fun e -> hits.Value <- e.Length)
+    hits.Value * 100 + Result.defaultValue 9 (unitError n) + Result.defaultWith (fun () -> 30) (unitError n)
+
+let testResultIterAndTestsUnit (n: int) : int =
+    let hits = ref 0
+    unitCheck n |> Result.iter (fun () -> hits.Value <- hits.Value + 1)
+    hits.Value * 1000
+    + (if Result.exists (fun () -> true) (unitCheck n) then 100 else 0)
+    + (if Result.forall (fun () -> false) (unitCheck n) then 10 else 0)
+    + (if Result.contains () (unitCheck n) then 1 else 0)
+
+let testResultFoldUnit (n: int) : int =
+    let hits = ref 0
+    let a = Result.fold (fun s () -> s + 1) 10 (unitCheck n)
+    let b = Result.foldBack (fun () s -> s + 1) (unitCheck n) 20
+    Result.fold (fun () x -> hits.Value <- x) () (unitError n)
+    a * 10000 + b * 100 + hits.Value + Result.count (unitError n)
+
+let testResultToOptionUnit (n: int) : int =
+    (match Result.toOption (unitCheck n) with Some () -> 1 | None -> 2)
+    + (match Result.toValueOption (unitCheck n) with ValueSome () -> 10 | ValueNone -> 20)
+
+let testResultToSequencesUnit (n: int) : int =
+    List.length (Result.toList (unitCheck n)) * 10 + Array.length (Result.toArray (unitCheck n))
+
+// ── Arrays of unit ──────────────────────────────────────────────────────────
+// `unit[]` had an element of no type: the module did not parse (found by `Result.toArray` of a `Result<unit, _>`).
+
+let testUnitArray (n: int) : int =
+    let hits = ref 0
+    let made = [| (); () |]
+    // the size is bounded: the differential run calls every function with random numbers
+    let size = 1 + abs (n % 8)
+    let filled : unit[] = Array.init size (fun _ -> hits.Value <- hits.Value + 1)
+    let mapped = [| 1; 2; 3 |] |> Array.map (fun x -> hits.Value <- hits.Value + x * 10)
+    filled.[0] <- (hits.Value <- hits.Value + 1000)
+    let () = made.[1]
+    made.Length * 100000 + mapped.Length * 10000 + filled.Length * 100000 + hits.Value
+
 // ── Ordering of unsigned numbers ──────────────────────────────────────────
 
 /// uint32 and uint64 are the same i32 and i64 as the signed types, and 2^31 and 2^63 are the first numbers that order differently: the operators, `compare`, `max` and `min`, List.sort and Array.sort,

@@ -572,7 +572,9 @@ let getOrAddOptionType (ctx: Ctx) (elemT: WType) =
     | true, idx -> idx
     | false, _ ->
         let idx = ctx.TypeDefs.Count
-        ctx.TypeDefs.Add({ Name = $"Option_{idx}"; Def = WTypeDef.Struct([{ Name = "value"; Type = elemT; Mutable = false }], None) })
+        // a `unit option` has no value to hold: its Some is the struct, its None is null (a field of no type is no valid type)
+        let fields = if elemT = WType.Void then [] else [ { Name = "value"; Type = elemT; Mutable = false } ]
+        ctx.TypeDefs.Add({ Name = $"Option_{idx}"; Def = WTypeDef.Struct(fields, None) })
         ctx.OptionRegistry.[key] <- idx
         idx
 
@@ -805,18 +807,8 @@ let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
             // would make None ≡ Some(empty/None), breaking the encoding.
             WType.Ref(innerIdx, true)
         | _ ->
-            // Primitive inner type (I32/I64/F64) or already-nullable ref → wrapper struct.
-            let key = wTypeKey innerWType
-            match ctx.OptionRegistry.TryGetValue(key) with
-            | true, idx -> WType.Ref(idx, true)
-            | false, _ ->
-                let typeIdx = ctx.TypeDefs.Count
-                ctx.TypeDefs.Add(
-                    { Name = $"Option_{typeIdx}"
-                      // a `unit option` has no value to hold: its Some is the struct, its None is null (a field of no type is no valid type)
-                      Def = WTypeDef.Struct((if innerWType = WType.Void then [] else [ { Name = "value"; Type = innerWType; Mutable = false } ]), None) })
-                ctx.OptionRegistry.[key] <- typeIdx
-                WType.Ref(typeIdx, true)
+            // Primitive inner type (I32/I64/F64), unit or already-nullable ref → wrapper struct.
+            WType.Ref(getOrAddOptionType ctx innerWType, true)
     | Fable.Type.List(elementType) ->
         let elemWType = mapTypeKnown ctx elementType
         let key = wTypeKey elemWType
