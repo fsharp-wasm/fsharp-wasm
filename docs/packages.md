@@ -112,16 +112,24 @@ What this found and fixed:
 An application states a package and no version; the one version of the platform is a property (`FwVersion`) in the application's `Directory.Build.targets`, which `to-packages.mjs` writes with a `nuget.config` that reads
 nuget.org and nothing else.
 
-## For a contributor to a layer
+## Versions on `main`, the latest state on `develop` and on your disk (2026-12-26)
 
-Changing the core and an application in one go needs the application built against the core as it is on the disk. That is a feed, the way a .NET library is tried before it is released:
+The rule is AGENTS.md section 16: a repository names what it builds with by version, so that a change of a layer reaches it only in its own commit that raises the version; `develop`, on a disk and in CI, is built
+against the latest state of the layers, so that the same errors show in both. One script does it for both, `tools/fw/latest.sh` of the core:
 
 ```bash
-bash fsharp-wasm-core/tools/fw/feed.sh                      # packs the checkouts beside it (graphics, gui, runtime, wasmecto, glyph-aura) at 0.0.0-local.<time>
-dotnet build -p:FwVersion=<what it printed> -p:RestoreAdditionalProjectSources=$HOME/.fsharp-wasm/feed
+eval "$(bash ../fsharp-wasm-core/tools/fw/latest.sh --export)"    # packs the layers beside (core, GlyphAura, graphics, GUI, runtime, Wasmecto) into ~/.fsharp-wasm/feed at 0.0.0-local.<time>
+dotnet build; bash build/test.sh                                   # as usual: FwVersion and RestoreAdditionalProjectSources now name the feed; FW_WASM names a compiler checkout beside
+npm install && bash ../fsharp-wasm-core/tools/fw/latest.sh link    # the glue of the runtime checkout in place of the npm package
 ```
 
-A layer that is not checked out is taken from nuget.org as the application would take it. (`feed.sh` was run on 2026-12-25 for the five repositories; the numbers are in its commit.)
+`--fetch` clones the layers that are not beside (their develop, shallow), which is what CI does. The repository you stand in is not packed, and neither are the layers that build on it (standing in graphics, the GUI is left
+out). Every CI has two legs (`tools/fw/with-latest.mjs`): `pinned` is the only one on `main` and on a pull request into `main`, `latest` is the other branches.
+
+Measured on 2026-12-26: from the SaaS application, `latest.sh` packed the six layers into 55 packages in 4 minutes; the application built against them from an empty package cache and its 77 suites passed. Its module
+compiled with a checkout of the compiler (853 256 bytes) and **did not compile with the released tool 0.2.2-preview** (`Seq2.fs`, `distinctBy`, WGC008): the latest libraries use what the compiler has fixed since. A latest
+library with the released compiler is therefore not a state worth testing, locally the compiler is the checkout beside (`FW_WASM`), and in CI, where building the compiler is an hour, a red latest leg of a wasm job
+that says this is the signal to release the compiler.
 
 ## What is left, in the order it has to happen
 
@@ -139,8 +147,12 @@ A layer that is not checked out is taken from nuget.org as the application would
    as submodules), and the repositories started on 2026-12-24 and 25 (teach, logistic, plan editor). The WebAssembly suites need the runner of this repository (`tests/Wasm/run.mjs`, `tests/HostInterop/host.mjs`): the
    applications' CI takes it by a sparse checkout of the release tag, and `bash build/test.sh wasm` by `FSHARP_WASM_DIR` (a checkout of this repository); a `fsharp-wasm test` command of the tool that carries
    its own runner would remove that and is not built.
-3. The three projects of the graphics repository that take a project of the base library by a path (`Icons`, `Charts.Live`, and the `Interop` of `Canvas`) become package references once the base library is on nuget.org at
-   the same version.
-4. The compiler as a release binary or the dotnet tool instead of the `tools/fsharp-wasm` submodule: after that `fsharp-wasm-graphics` has no submodule of the compiler and the F# fork.
+3. **Done, 2026-12-26: the layers.** `fsharp-wasm-graphics` (the base library, GlyphAura and the compiler are packages and a tool; the golden test brings its font), `fsharp-wasm-gui` (core, graphics and Wasmecto are
+   packages), the core (its tests take the package Wasmecto at a version of its own, `WasmectoVersion`) and the backend (core, graphics and runtime as packages, the glue from npm, four submodules that nothing read are
+   gone) have no submodules. Measured against the released 0.2.1-preview packages from an empty cache: graphics builds in 37 s, its 17 test projects and 18 golden masters pass, and its three browser demos compile;
+   the core's 473 tests pass; the backend's 82 + 101 tests pass, both modules validate and the canvas client passes 14 checks in Chromium. The GUI builds and passes 53 + 53 suites against the **latest** layers only:
+   its Qr, Document and Review projects use projects of the core that the released 0.2.1-preview does not have, so its pinned leg is red until the layers are released again and `FwVersion` is raised.
+4. Not yet on this model: Wasmecto and the runtime's libraries (they take the base library by a package at their own version, or by a checkout when `FSHARP_WASM_CORE_DIR` is set), the accounting grid (another
+   session works there), the repositories started on 2026-12-24 and 25, and the compiler's own Dogfood suites, which still check out the sibling programs at fixed revisions.
 
 What a contributor does once this is done: `git clone` one repository, `dotnet tool restore`, `dotnet build`, `dotnet test`, `dotnet fsharp-wasm src/App --outDir dist`, `npm install`. No submodules, no environment variables.
