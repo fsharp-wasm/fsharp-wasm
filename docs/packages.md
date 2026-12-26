@@ -157,6 +157,6 @@ that says this is the signal to release the compiler.
 4. Not yet on this model: Wasmecto and the runtime's libraries (they take the base library by a package at their own version, or by a checkout when `FSHARP_WASM_CORE_DIR` is set), the accounting grid (another
    session works there), the repositories started on 2026-12-24 and 25, and the compiler's own Dogfood suites, which still check out the sibling programs at fixed revisions.
 
-**Logistic** moved on 2026-12-26 to 0.2.3-preview: 52 suites under .NET and as WebAssembly GC, 7 server and 13 browser checks against the latest layers; the pinned state waits for FSharp.Gui and the tool at that version. It keeps three submodules of what is published nowhere: the shop's types (`Commerce.Domain`), the server layer (`FSharp.Wasm.Server`) and the edge host.
+**Logistic** moved on 2026-12-26 to 0.2.3-preview: 52 suites under .NET and as WebAssembly GC, 7 server and 13 browser checks against the latest layers, and on the released packages all but the web build: the published npm runtime 0.2.3-preview has no `tools/pwa.mjs` (on the runtime's `develop`, waits for its next release). It keeps three submodules of what is published nowhere: the shop's types (`Commerce.Domain`), the server layer (`FSharp.Wasm.Server`) and the edge host.
 
 What a contributor does once this is done: `git clone` one repository, `dotnet tool restore`, `dotnet build`, `dotnet test`, `dotnet fsharp-wasm src/App --outDir dist`, `npm install`. No submodules, no environment variables.
