@@ -359,7 +359,7 @@ let rec compareValues (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
     | WType.I32 | WType.I64 | WType.F32 | WType.F64 -> numericCompare a b ty
     | WType.Ref(idx, false) when idx = StringTypeIdx ->
         let c = WExpr.LocalGet("$cmp_s", WType.I32)
-        WExpr.Let("$cmp_s", WExpr.Call("$strCompare", [ a; b ], WType.I32),
+        WExpr.Let("$cmp_s", WExpr.Call(ctx.UseHelper "$strCompare", [ a; b ], WType.I32),
             WExpr.If(WExpr.Compare(WCompareOp.LtS, c, i32 0), i32 -1,
                 WExpr.If(WExpr.Compare(WCompareOp.GtS, c, i32 0), i32 1, i32 0, WType.I32), WType.I32))
     // a Set or a Map is ordered by its bindings (see compareByWType)
