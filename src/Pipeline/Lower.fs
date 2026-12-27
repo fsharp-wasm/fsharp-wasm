@@ -114,26 +114,34 @@ let lowerExpr (e: WExpr) : WExpr = rewrite lowerNode e
 
 let lowerFunc   (f: WFuncDecl) : WFuncDecl = { f with Body = lowerExpr f.Body }
 // ─────────────────────────────────────────────────────────────────
-// Fields of type unit
+// Fields and elements of type unit
 // ─────────────────────────────────────────────────────────────────
 
-/// A record, tuple or union leaves a `unit` field out.  Where a struct still has one (the head of a `unit list`, whose tail has to stay field 1; a generic struct instantiated with unit)
-/// it is an i32 nobody reads: the type says so, a `struct.new` puts 0 there after the expression was run, and a read of it is dropped.  (The encoders would write no field at all, and
-/// every later index would be wrong.)
-let private unitFieldType (td: WTypeDeclEntry) : WTypeDeclEntry =
+/// A record, tuple or union leaves a `unit` field out.  Where a struct still has one (the head of a `unit list`, whose tail has to stay field 1; a generic struct instantiated with unit),
+/// and in a `unit[]`, it is an i32 nobody reads: the type says so, a write puts 0 there after the expression was run, and a read of it is dropped.  (The encoders would write no
+/// field or element type at all: a struct with every later index wrong, an array that does not validate.)
+let private unitSlotType (td: WTypeDeclEntry) : WTypeDeclEntry =
     match td.Def with
     | WTypeDef.Struct(fields, super) when fields |> List.exists (fun f -> f.Type = WType.Void) ->
         { td with Def = WTypeDef.Struct(fields |> List.map (fun f -> if f.Type = WType.Void then { f with Type = WType.I32 } else f), super) }
+    | WTypeDef.Array(WType.Void, isMutable) -> { td with Def = WTypeDef.Array(WType.I32, isMutable) }
     | _ -> td
 
-let private fillUnitFields (fieldCounts: Map<int, int>) (expr: WExpr) : WExpr option =
+let private isUnit (e: WExpr) = exprWType e = WType.Void
+
+/// The value of a unit slot: the expression for its effect, then 0.
+let private slot (e: WExpr) = if isUnit e then WExpr.Sequence [ e; WExpr.Const(WConst.I32 0) ] else e
+
+let private fillUnitSlots (fieldCounts: Map<int, int>) (unitArrays: Set<int>) (expr: WExpr) : WExpr option =
     match expr with
-    | WExpr.StructNew(typeIdx, args, ty) when
-        args |> List.exists (fun a -> exprWType a = WType.Void) && Map.tryFind typeIdx fieldCounts = Some args.Length ->
-        let filled =
-            args |> List.map (fun a -> if exprWType a = WType.Void then WExpr.Sequence [ a; WExpr.Const(WConst.I32 0) ] else a)
-        Some(WExpr.StructNew(typeIdx, filled, ty))
+    | WExpr.StructNew(typeIdx, args, ty) when args |> List.exists isUnit && Map.tryFind typeIdx fieldCounts = Some args.Length ->
+        Some(WExpr.StructNew(typeIdx, List.map slot args, ty))
     | WExpr.StructGet(obj, fieldIdx, WType.Void) -> Some(WExpr.Sequence [ WExpr.StructGet(obj, fieldIdx, WType.I32); WExpr.Nop ])
+    | WExpr.ArrayNewFixed(typeIdx, elems, ty) when unitArrays.Contains typeIdx && List.exists isUnit elems ->
+        Some(WExpr.ArrayNewFixed(typeIdx, List.map slot elems, ty))
+    | WExpr.ArrayNew(typeIdx, size, init, ty) when unitArrays.Contains typeIdx && isUnit init -> Some(WExpr.ArrayNew(typeIdx, size, slot init, ty))
+    | WExpr.ArraySet(arr, index, value) when isUnit value -> Some(WExpr.ArraySet(arr, index, slot value))
+    | WExpr.ArrayGet(arr, index, WType.Void) -> Some(WExpr.Sequence [ WExpr.ArrayGet(arr, index, WType.I32); WExpr.Nop ])
     | _ -> None
 
 // ─────────────────────────────────────────────────────────────────
@@ -177,8 +185,9 @@ let private lowerLongLiteral (elements: Map<int, WType>) (fresh: unit -> string)
     | _ -> None
 
 let lowerModule (wmod: WModule) : WModule =
+    let types = List.map unitSlotType wmod.Types
     let elements =
-        wmod.Types
+        types
         |> List.mapi (fun i td -> match td.Def with WTypeDef.Array(elem, _) -> Some(i, elem) | _ -> None)
         |> List.choose id
         |> Map.ofList
@@ -191,7 +200,9 @@ let lowerModule (wmod: WModule) : WModule =
         |> List.mapi (fun i td -> match td.Def with WTypeDef.Struct(fields, _) -> Some(i, fields.Length) | _ -> None)
         |> List.choose id
         |> Map.ofList
+    let unitArrays =
+        wmod.Types |> List.indexed |> List.choose (fun (i, td) -> match td.Def with WTypeDef.Array(WType.Void, _) -> Some i | _ -> None) |> Set.ofList
     let lower (f: WFuncDecl) =
         let low = lowerFunc f
-        { low with Body = low.Body |> rewrite (fillUnitFields fieldCounts) |> rewrite (lowerLongLiteral elements fresh) }
-    { wmod with Types = List.map unitFieldType wmod.Types; Functions = List.map lower wmod.Functions }
+        { low with Body = low.Body |> rewrite (fillUnitSlots fieldCounts unitArrays) |> rewrite (lowerLongLiteral elements fresh) }
+    { wmod with Types = types; Functions = List.map lower wmod.Functions }

@@ -42,6 +42,13 @@ let private bindingType (name: string) (value: WExpr) (body: WExpr) : WType =
     | WType.Void -> firstGetType name body |> Option.defaultValue WType.Void
     | t -> t
 
+/// Declared type of a mutable local: what it is read at, when that is the wider reference.  `Some x` of a reference is that reference, non-null, but the option a fold
+/// or a loop keeps in its state is nullable: declared with the type of its first value, the local could not take the next one (the module did not validate).
+let private mutableType (name: string) (value: WExpr) (body: WExpr) : WType =
+    match exprWType value, firstGetType name body with
+    | WType.Ref(_, false), Some(WType.Ref(_, true) as declared) -> declared
+    | _ -> bindingType name value body
+
 /// Find all LocalGet names and their types referenced in an expression
 /// (parameters, captured variables and Let-bound locals alike).
 let findAllReferencedLocals (expr: WExpr) : (string * WType) list =
@@ -69,7 +76,8 @@ let collectLocals (paramNames: Set<string>) (expr: WExpr) : (string * WType) lis
     let add n t = if not (Set.contains n paramNames || isInternal n) then acc.Add((n, t))
     let rec go e =
         match e with
-        | WExpr.Let(n, v, b) | WExpr.LetMut(n, v, b) -> add n (bindingType n v b)
+        | WExpr.Let(n, v, b) -> add n (bindingType n v b)
+        | WExpr.LetMut(n, v, b) -> add n (mutableType n v b)
         | WExpr.JoinPoint(_, ps, _, _, _) -> ps |> List.iter (fun (n, t) -> add n (nullableRef t))
         | _ -> ()
         children e |> List.iter go
