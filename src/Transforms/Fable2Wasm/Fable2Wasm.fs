@@ -127,6 +127,10 @@ let private isComputedValue (m: MemberDecl) =
     | Value((UnitConstant | BoolConstant _ | CharConstant _ | StringConstant _ | NumberConstant _ | Null _), _) -> false
     | _ -> true
 
+/// `let v<'T> = …`: a type function. It has no value of its own to keep — like a function, it is evaluated where it is used.
+let private isTypeFunction (ctx: Ctx) (m: MemberDecl) =
+    ctx.Compiler.TryGetMember m.MemberRef |> Option.exists (fun info -> info.GenericParameters |> List.exists (fun p -> not p.IsMeasure))
+
 /// The slot a record or a union already has in the registry, if `fullName` was reserved by `reserveTypes` (the slot still carries its name).
 let private reservedSlot (ctx: Ctx) (fullName: string) : int option =
     match Map.tryFind fullName ctx.TypeRegistry with
@@ -164,7 +168,7 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
     // module-level `let mutable x = init`, and every module-level value that is more than a literal (`let host = Host()`,
     // `let table = [| … |]`): a wasm global, and `init` runs once, in the start function — as in F#, where a module value
     // is evaluated at start-up and shared, not recomputed at every reference
-    | MemberDeclaration memberDecl when memberDecl.Args.IsEmpty && (ctx.AssignedIdents.Contains memberDecl.Name || isComputedValue memberDecl) ->
+    | MemberDeclaration memberDecl when memberDecl.Args.IsEmpty && (ctx.AssignedIdents.Contains memberDecl.Name || isComputedValue memberDecl && not (isTypeFunction ctx memberDecl)) ->
         let func = transformMemberDecl ctx transformExpr memberDecl |> resolveLocals
         let qualified = ctx.FuncNameAlias |> Map.tryFind func.Name |> Option.defaultValue func.Name
         let initName = qualified + "$init"

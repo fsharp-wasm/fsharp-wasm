@@ -192,10 +192,24 @@ let tryResultInline
             return resultIf res okCase errCase
         }
 
+    // A payload of unit is no field of its case struct (the tag only): it is not read, not bound to a local, and what computes it is run for its effect alone.
+    /// A case of a result of the output's instantiation (the case structs follow the base: Ok at +1, Error at +2).
+    let caseOf (outBase: int) (isError: bool) (payloadT: WType) (payload: WExpr) =
+        let index, tag = if isError then outBase + 2, i32One else outBase + 1, i32Zero
+        if payloadT = WType.Void then WExpr.Sequence [ payload; WExpr.StructNew(index, [ tag ], ty) ]
+        else WExpr.StructNew(index, [ tag; payload ], ty)
+
+    let readPayload (res: WExpr) (caseIdx: int) (t: WType) =
+        if t = WType.Void then WExpr.Nop else structGet (cast res (WType.Ref(caseIdx, false))) 1 t
+
+    /// `body` with `x` bound to `arg`; a unit argument has no local.
+    let letParam (x: Fable.Ident) (t: WType) (arg: WExpr) (body: WExpr) =
+        if t = WType.Void then body else WExpr.Let(x.Name, arg, body)
+
     /// The Error branch of map and bind: `Error e → Error e`.  Every instantiation of the union is its own set of structs: when the result keeps its type
     /// (`Result<int,string>` → `Result<int,string>`) the Error value is returned as it is; when the Ok type changes (`Result<A,E>` → `Result<B,E>`) the value is
     /// not one of the output's type, so an Error of the output instantiation is built holding the same payload (the case structs follow the base: Ok at +1, Error at +2,
-    /// see registerGenericUnion).  None when that cannot be done here (the error type is unit: the struct has no payload field), and the call is not inlined.
+    /// see registerGenericUnion).
     let errorBranch (resultArg: Fable.Expr) : (WExpr -> WExpr) option =
         match resultArg.Type, ty with
         | Type.DeclaredType(_, [ _; errArg ]), WType.Ref(outBase, _) ->
@@ -203,8 +217,7 @@ let tryResultInline
             | true, inBase when inBase = outBase -> Some id
             | true, inBase ->
                 let errT = mapTypeKnown ctx errArg
-                if errT = WType.Void then None
-                else Some(fun res -> WExpr.StructNew(outBase + 2, [ i32One; structGet (cast res (WType.Ref(inBase + 2, false))) 1 errT ], ty))
+                Some(fun res -> caseOf outBase true errT (readPayload res (inBase + 2) errT))
             | _ -> None
         | _ -> None
 
@@ -216,12 +229,8 @@ let tryResultInline
             match ctx.GenericDuRegistry.TryGetValue($"{instKey}#0") with
             | true, okCaseIdx ->
                 let innerT = mapTypeKnown ctx farg.Type
-                let okRef  = WType.Ref(okCaseIdx, false)
                 let wBody  = transform (ctx.WithLocal(farg.Name, innerT)) fbody
-                // a unit Ok has no payload field (the struct holds the tag only): nothing to read, nothing to bind
-                Some(resultBranch (transform ctx resultArg) (fun res ->
-                    if innerT = WType.Void then wBody
-                    else WExpr.Let(farg.Name, structGet (cast res okRef) 1 innerT, wBody)) errCase)
+                Some(resultBranch (transform ctx resultArg) (fun res -> letParam farg innerT (readPayload res okCaseIdx innerT) wBody) errCase)
             | _ -> None
         | _ -> None
 
@@ -234,38 +243,32 @@ let tryResultInline
             match ctx.GenericDuRegistry.TryGetValue($"{instKey}#0") with
             | true, okCaseIdx ->
                 let innerT = mapTypeKnown ctx farg.Type
-                let okRef  = WType.Ref(okCaseIdx, false)
                 let wBody  = transform (ctx.WithLocal(farg.Name, innerT)) fbody
-                // a unit payload, in or out, is not a field: the input has none to read, and a body that returns unit is run for its effect and the Ok holds the tag only
-                let outVoid = mapTypeKnown ctx fbody.Type = WType.Void
-                let made = if outVoid then WExpr.Sequence [ wBody; WExpr.StructNew(outBase + 1, [ i32Zero ], ty) ] else WExpr.StructNew(outBase + 1, [ i32Zero; wBody ], ty)
-                Some(resultBranch (transform ctx resultArg) (fun res ->
-                    if innerT = WType.Void then made
-                    else WExpr.Let(farg.Name, structGet (cast res okRef) 1 innerT, made)) errCase)
+                let made   = caseOf outBase false (mapTypeKnown ctx fbody.Type) wBody
+                Some(resultBranch (transform ctx resultArg) (fun res -> letParam farg innerT (readPayload res okCaseIdx innerT) made) errCase)
             | _ -> None
         | _ -> None
 
     /// How a result of this instantiation is laid out (registerGenericUnion: the case structs follow the base, Ok at +1 and Error at +2, tag in field 0, the payload in field 1)
-    /// and the two payloads.  None when the instantiation is not known, or a case has no payload field (a unit): the call is then not inlined.
+    /// and the two payloads.  None when the instantiation is not known: the call is then not inlined.
     let payloads (r: Fable.Expr) : ResultPayloads option =
         match r.Type with
         | Type.DeclaredType(_, [ okFable; errFable ]) ->
             match ctx.GenericDuRegistry.TryGetValue(resultInstKey r.Type) with
             | true, inBase ->
                 let okT, errT = mapTypeKnown ctx okFable, mapTypeKnown ctx errFable
-                let field offset t res = structGet (cast res (WType.Ref(inBase + offset, false))) 1 t
-                if okT = WType.Void || errT = WType.Void then None
-                else Some { OkFable = okFable; OkT = okT; ErrT = errT; Ok = field 1 okT; Err = field 2 errT }
+                let field offset t res = readPayload res (inBase + offset) t
+                Some { OkFable = okFable; OkT = okT; ErrT = errT; Ok = field 1 okT; Err = field 2 errT }
             | _ -> None
         | _ -> None
 
     /// `f x` for a lambda `fun x -> body`: the body compiled with its parameter bound to `arg`.
     let applyTo (farg: Fable.Ident) fbody (argT: WType) (arg: WExpr) =
-        WExpr.Let(farg.Name, arg, transform (ctx.WithLocal(farg.Name, argT)) fbody)
+        letParam farg argT arg (transform (ctx.WithLocal(farg.Name, argT)) fbody)
 
     /// `f a b` for a lambda `fun a b -> body`.
     let applyTo2 (a: Fable.Ident) (aT: WType) (aVal: WExpr) (b: Fable.Ident) (bT: WType) (bVal: WExpr) fbody =
-        WExpr.Let(a.Name, aVal, WExpr.Let(b.Name, bVal, transform ((ctx.WithLocal(a.Name, aT)).WithLocal(b.Name, bT)) fbody))
+        letParam a aT aVal (letParam b bT bVal (transform ((ctx.WithLocal(a.Name, aT)).WithLocal(b.Name, bT)) fbody))
 
     match selector, fableArgs with
 
@@ -302,8 +305,8 @@ let tryResultInline
         match payloads r, ty with
         | Some c, WType.Ref(outBase, _) ->
             Some(resultBranch (transform ctx r)
-                    (fun res -> WExpr.StructNew(outBase + 1, [ i32Zero; c.Ok res ], ty))
-                    (fun res -> WExpr.StructNew(outBase + 2, [ i32One; applyTo farg fbody c.ErrT (c.Err res) ], ty)))
+                    (fun res -> caseOf outBase false c.OkT (c.Ok res))
+                    (fun res -> caseOf outBase true (mapTypeKnown ctx fbody.Type) (applyTo farg fbody c.ErrT (c.Err res))))
         | _ -> None
 
     // Result.toOption / toValueOption — Ok x → Some x, Error _ → None (a value option is the same representation here)
@@ -333,7 +336,9 @@ let tryResultInline
         payloads r |> Option.map (fun c ->
             wasm {
                 let! needle = transform ctx v
-                return! resultBranch (transform ctx r) (fun res -> WasmGc.Runtime.Equality.structuralEquals ctx (c.Ok res) needle) (fun _ -> i32Zero)
+                // unit equals unit: the Ok of a unit contains it
+                let found res = if c.OkT = WType.Void then i32One else WasmGc.Runtime.Equality.structuralEquals ctx (c.Ok res) needle
+                return! resultBranch (transform ctx r) found (fun _ -> i32Zero)
             })
 
     | ("Result_Exists" | "Result_ForAll" as sel), [UnaryLambda(farg, fbody); r] ->

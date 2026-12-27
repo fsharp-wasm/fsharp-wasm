@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # QuickTestProjects: files with the same name in different projects.  A QuickTest compiles one project, so it cannot show a fault in how the functions of the files of REFERENCED
-# projects are named (a file's functions carry the file's name); this one compiles a program that references two projects, each with a Look.fs, and has a Look.fs of its own.
+# projects are named (a file's functions carry the file's name); this one compiles a program that references two projects, each with a Look.fs, has a Look.fs of its own and one in an
+# extracted NuGet package under its folder (App/nuget/).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

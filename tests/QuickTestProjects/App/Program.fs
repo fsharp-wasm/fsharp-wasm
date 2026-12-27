@@ -13,3 +13,5 @@ let words () : int =
     int d.[0] * 1000 + int d.[2] // 'A' and 'B'
 
 let ofTheProgram () : int = App.Look.number 4 // 3: the program's own Look.fs
+
+let ofThePackage () : int = Shelf.Look.shelved (Shelf.Look.number 4) // 1400: the package's Look.number, not the program's

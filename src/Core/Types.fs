@@ -468,6 +468,14 @@ let isInLibraryDir (com: ICompilerCore) (path: string) : bool =
 let isPackageFile (com: ICompilerCore) (path: string) : bool =
     (fullPath path).Contains("fable_modules", System.StringComparison.OrdinalIgnoreCase) && not (isInLibraryDir com path)
 
+/// Is `path` inside an extracted NuGet package (NuGet writes `.nupkg.metadata` into each)?  Asked of a file under the program's folder: a package cache kept
+/// there (`NUGET_PACKAGES` in a repository, as CI does) does not make the packages' sources the program's.
+let private extractedPackages = System.Collections.Concurrent.ConcurrentDictionary<string, bool>()
+let rec isInNuGetPackage (path: string) : bool =
+    match System.IO.Path.GetDirectoryName path with
+    | null | "" -> false
+    | dir -> extractedPackages.GetOrAdd(dir, fun d -> System.IO.File.Exists(System.IO.Path.Combine(d, ".nupkg.metadata")) || isInNuGetPackage d)
+
 /// Is `path` a source file of the core library (FSharp.Wasm.Core, the directory the compiler was given as its library) or of
 /// a package that was fetched for the program (`fable_modules`)?  Such files are compiled like the program's but are not
 /// its exports, and the program's own functions must not capture their names.
@@ -591,7 +599,9 @@ let getOrAddOptionType (ctx: Ctx) (elemT: WType) =
     | true, idx -> idx
     | false, _ ->
         let idx = ctx.TypeDefs.Count
-        ctx.TypeDefs.Add({ Name = $"Option_{idx}"; Def = WTypeDef.Struct([{ Name = "value"; Type = elemT; Mutable = false }], None) })
+        // a `unit option` has no value to hold: its Some is the struct, its None is null (a field of no type is no valid type)
+        let fields = if elemT = WType.Void then [] else [ { Name = "value"; Type = elemT; Mutable = false } ]
+        ctx.TypeDefs.Add({ Name = $"Option_{idx}"; Def = WTypeDef.Struct(fields, None) })
         ctx.OptionRegistry.[key] <- idx
         idx
 
@@ -826,18 +836,8 @@ let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
             // would make None ≡ Some(empty/None), breaking the encoding.
             WType.Ref(innerIdx, true)
         | _ ->
-            // Primitive inner type (I32/I64/F64) or already-nullable ref → wrapper struct.
-            let key = wTypeKey innerWType
-            match ctx.OptionRegistry.TryGetValue(key) with
-            | true, idx -> WType.Ref(idx, true)
-            | false, _ ->
-                let typeIdx = ctx.TypeDefs.Count
-                ctx.TypeDefs.Add(
-                    { Name = $"Option_{typeIdx}"
-                      // a `unit option` has no value to hold: its Some is the struct, its None is null (a field of no type is no valid type)
-                      Def = WTypeDef.Struct((if innerWType = WType.Void then [] else [ { Name = "value"; Type = innerWType; Mutable = false } ]), None) })
-                ctx.OptionRegistry.[key] <- typeIdx
-                WType.Ref(typeIdx, true)
+            // Primitive inner type (I32/I64/F64), unit or already-nullable ref → wrapper struct.
+            WType.Ref(getOrAddOptionType ctx innerWType, true)
     | Fable.Type.List(elementType) ->
         let elemWType = mapTypeKnown ctx elementType
         let key = wTypeKey elemWType
