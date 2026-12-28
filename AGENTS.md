@@ -58,7 +58,7 @@ nothing broken.
 ## 5. Git
 
 - Work on **`develop`**. **`main` takes changes by pull request only** (the maintainer, 2026-12-19: members are joining): a session never pushes `main`, not even a fast-forward. What goes to `main` is a `develop`
-  commit whose CI is green (read with its full SHA), as a pull request `develop` → `main`; the pull request is outward-facing (8), so it waits for his go, and how it is merged is his setting. When the merge puts a commit on
+  commit whose CI is green (read with its full SHA), as a pull request `develop` → `main`; **sessions do not wait for a go to push, to open that pull request or to merge it** (the maintainer, 2026-12-28): when the pinned checks of its head are green they do it, squash-merged, and develop takes main back. When the merge puts a commit on
   `main` that `develop` does not have, `develop` takes `main` back with a merge (never a rewrite) before the next work. Only those two branches are kept.
 - **Never rewrite pushed history** and never force-push: other repositories pin commits by SHA. Never `git add -A` where a submodule may have drifted; add paths.
 - **Author and committer of every commit: Sascha Dewald.** The identity is set in the git configuration of the machine, not in a file; a session that
@@ -86,7 +86,7 @@ pause releases (he did on 2026-11-21, until drag and drop, editing in place and 
 
 ## 8. Outward-facing things wait for a go
 
-No deploy (Cloudflare, Vercel, Netlify, Pages beyond what is set up; a Pages workflow that runs from `main` runs when the pull request is merged, not before), no pull request (the one to `main` too, see 5), no issue or comment, no release, nothing sent anywhere, unless the maintainer asked for it. Secrets are
+No deploy (Cloudflare, Vercel, Netlify, Pages beyond what is set up; a Pages workflow that runs from `main` runs when the pull request is merged, not before), no issue or comment, no release (a push, a pull request and a merge need no go: 5 and 17), nothing sent anywhere, unless the maintainer asked for it. Secrets are
 never handled in the chat: he sets them in the repository settings; you may name which ones a workflow needs. Personal data of anyone does not go into files, commits, issues or requests to
 outside services.
 
@@ -170,6 +170,19 @@ does the same, so that the same errors show on a disk and on GitHub.
   this repository to follow before it raises its version; it is read like a failing test, not waited out. In CI the compiler of the latest leg is still the tool of the manifest (a build of the compiler is an hour);
   the compiler's own CI compiles the sibling programs, and a latest leg that fails only because the library needs a compiler that is not released yet is a signal to release the compiler.
 - A new repository gets this from the start: `tools/fw/to-packages.mjs` (packages in place of submodules) and `tools/fw/with-latest.mjs` (the second leg), both in fsharp-wasm-core.
+
+## 17. Sessions and the coordinator
+
+The maintainer, 2026-12-28: the sessions do not wait and do not ask for push, merge or pull request; where it runs (the checks of the head are green) they do it. One session is the **coordinator** (the release session: it
+makes the platform releases, the compiler, `tools/fw`, the applications, the backend, the site and `.github` are its own); the others work on one project each.
+
+- **Standing, no go needed**: push to `develop`; the pull request `develop` → `main`; its squash merge when the pinned checks of the head are green; `develop` taking `main` back (`git merge -X ours origin/main`, the tree unchanged).
+- **The coordinator's**: a release (tag, NuGet and npm publish) is made in one order per platform release (core, GlyphAura and the compiler; then graphics, runtime, Wasmecto and the backend; then the GUI; the applications after), by the
+  coordinator, on the maintainer's go for that release. A session whose repository is on `main` and ready tells the coordinator by message; it does not release.
+- **The maintainer's**: secrets, repository settings (visibility, default branch, branch rules) and deploy targets; a session that needs one sends it to the coordinator, which passes it on, and goes on working.
+- **Ownership**: the session that works on a repository owns it. Another session touches that repository only when its session is not working in it (look at the recency of its commits, ask by message first). The shared
+  repositories (the core, the compiler, graphics, the GUI, the runtime) take small commits from anyone: fetch and merge before each push, never force.
+- A session that finds the coordinator's work in its way (a pin, a version, a workflow) says so by message instead of working around it.
 
 ## Local toolchain (cloud sessions)
 

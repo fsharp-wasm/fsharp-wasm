@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A program the backend cannot compile ends in a diagnostic that names the cause: not in a crash, not in a module.
 # Each case is cases/<name>.fs; its first line is `// expect: <text the compiler's output must contain>`, `// warns: <text>` for a program that compiles
-# and is told about it, or `// silent: <what it is about>` for one that compiles without a warning.
+# and is told about it, or `// silent: <what it is about>` for one that compiles without a warning.  What compiles has a text format that `wasm-tools`
+# (when it is there) accepts: the built-in encoder, which stands in for it, hides a call of a function that was never emitted.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -23,7 +24,7 @@ for case in "$HERE"/cases/*.fs; do
         "// warns: "*)  [ "$code" = 0 ] && grep -qF -- "${first#*: }" <<<"$log" ;;
         *)              [ "$code" = 1 ] && grep -qF -- "${first#*: }" <<<"$log" ;;
     esac
-    if [ $? = 0 ]; then
+    if [ $? = 0 ] && ! grep -qF -- "parse rejected" <<<"$log"; then
         echo "  ✓ $name"
     else
         echo "  ✗ $name (exit $code)"
