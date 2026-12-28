@@ -2603,6 +2603,21 @@ let testSbToStringContent () : int =
     let s = sb.ToString()
     if s = "hello world" then 1 else 0
 
+// Length <-, Insert, Remove and Replace: each once did nothing, without a word
+let testSbEdited () : int =
+    let sb = System.Text.StringBuilder()
+    sb.Append("Hello, world   ") |> ignore
+    while sb.Length > 0 && sb.[sb.Length - 1] = ' ' do sb.Length <- sb.Length - 1
+    let trimmed = sb.ToString()
+    sb.Insert(0, "> ").Insert(sb.Length, '!') |> ignore
+    sb.Remove(2, 7) |> ignore
+    sb.Replace("o", "0").Replace('w', 'W') |> ignore
+    let edited = sb.ToString()
+    sb.Length <- 3
+    sb.Length <- 5
+    let padded = sb.ToString()
+    if trimmed = "Hello, world" && edited = "> W0rld!" && padded = "> W\000\000" && sb.Length = 5 then 1 else 0
+
 let testSbChained () : int =
     let sb = System.Text.StringBuilder()
     sb.Append("a") |> ignore
