@@ -535,6 +535,24 @@ let private throwOutsideBounds (ctx: Ctx) : WExpr =
     let message = "Index was outside the bounds of the array."
     FSharpCoreReplacements.throwMessage ctx (WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false)))
 
+// ── StringBuilder: what every operation on one is made of ───────────────────
+let private sbAppend (ctx: Ctx) (sb: WExpr) (text: WExpr) : WExpr =
+    WExpr.Call(ctx.UseHelper("$sbAppend"), [ sb; text ], WType.Ref(StringBuilderTypeIdx, false))
+
+/// What is put into a StringBuilder, as a text: a char is a text of one character, an integer its decimal text.
+let private sbText (ctx: Ctx) (source: Fable.Type option) (value: WExpr) : WExpr =
+    let strT = WType.Ref(StringTypeIdx, false)
+    match source with
+    | Some Fable.Type.Char -> WExpr.ArrayNew(StringTypeIdx, i32Const 1, value, strT)
+    | Some(Fable.Type.Number _) when exprWType value = WType.I32 -> WExpr.Call(ctx.UseHelper("$intToStr"), [ value ], strT)
+    | _ -> value
+
+/// The text of a StringBuilder from `index` to its end.
+let private sbTail (ctx: Ctx) (sb: WExpr) (index: WExpr) : WExpr =
+    let strT = WType.Ref(StringTypeIdx, false)
+    let length = WExpr.Binary(WBinaryOp.Sub, WExpr.StructGet(sb, 1, WType.I32), index, WType.I32)
+    WExpr.Call(ctx.UseHelper("$strSubstring"), [ WExpr.Call(ctx.UseHelper("$sbToString"), [ sb ], strT); index; length ], strT)
+
 /// `s.IndexOf` / `LastIndexOf` (from an index, optionally), `StartsWith`, `EndsWith` of a text: one place for the arguments of every form, whether the frontend
 /// emitted them as an instance call on the string or as `String.indexOf` with a StringComparison.
 let private searchString (ctx: Ctx) (op: string) (wStr: WExpr) (needle: WExpr) (fromIdx: WExpr option) : WExpr option =
@@ -863,29 +881,65 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
                 "Use a literal format string, or Append / sprintf."
             WExpr.Nop
     | sel, sb :: value :: _, _ when sel.StartsWith("StringBuilder__Append_") ->
-        // sb.Append(x) — returns sb (unit in F# use, but typed as ref $StringBuilder).  Everything is appended as a
-        // string: a char is a one-character string, an integer its decimal text.
-        let strT = WType.Ref(StringTypeIdx, false)
-        let append (s: WExpr) = WExpr.Call(ctx.UseHelper("$sbAppend"), [sb; s], WType.Ref(StringBuilderTypeIdx, false))
-        match info.Args |> List.tryLast |> Option.map (fun a -> a.Type) with
-        | Some Fable.Type.Char -> append (WExpr.ArrayNew(StringTypeIdx, i32Const 1, value, strT))
-        | Some(Fable.Type.Number _) when exprWType value = WType.I32 -> append (WExpr.Call(ctx.UseHelper("$intToStr"), [value], strT))
-        | _ -> append value
+        // sb.Append(x) — returns sb (unit in F# use, but typed as ref $StringBuilder)
+        sbAppend ctx sb (sbText ctx (info.Args |> List.tryLast |> Option.map (fun a -> a.Type)) value)
     // sb.AppendLine() / sb.AppendLine(s): the text, then "\n" (what Environment.NewLine is on Linux and in a browser)
     | sel, sb :: rest, _ when sel.StartsWith("StringBuilder__AppendLine") ->
-        let strT = WType.Ref(StringTypeIdx, false)
-        let sbT = WType.Ref(StringBuilderTypeIdx, false)
-        let append (b: WExpr) (s: WExpr) = WExpr.Call(ctx.UseHelper("$sbAppend"), [b; s], sbT)
-        let newline = WExpr.ArrayNewFixed(StringTypeIdx, [ i32Const 10 ], strT)
+        let newline = WExpr.ArrayNewFixed(StringTypeIdx, [ i32Const 10 ], WType.Ref(StringTypeIdx, false))
         match rest with
-        | [] -> append sb newline
-        | value :: _ ->
-            let text =
-                match info.Args |> List.tryLast |> Option.map (fun a -> a.Type) with
-                | Some Fable.Type.Char -> WExpr.ArrayNew(StringTypeIdx, i32Const 1, value, strT)
-                | Some(Fable.Type.Number _) when exprWType value = WType.I32 -> WExpr.Call(ctx.UseHelper("$intToStr"), [value], strT)
-                | _ -> value
-            append (append sb text) newline
+        | [] -> sbAppend ctx sb newline
+        | value :: _ -> sbAppend ctx (sbAppend ctx sb (sbText ctx (info.Args |> List.tryLast |> Option.map (fun a -> a.Type)) value)) newline
+    // sb.Insert(i, x) and sb.Remove(i, n): the tail is taken aside, the text cut at `i`, and what stays is put back
+    | sel, [sb; index; value], _ when sel.StartsWith("StringBuilder__Insert_") ->
+        let text = sbText ctx (info.Args |> List.tryLast |> Option.map (fun a -> a.Type)) value
+        wasm {
+            let! b = sb
+            let! i = index
+            let! t = text
+            let length = WExpr.StructGet(b, 1, WType.I32)
+            do! WExpr.If(WExpr.Compare(WCompareOp.GtU, i, length), throwOutsideBounds ctx, WExpr.Nop, WType.Void)
+            let! tail = sbTail ctx b i
+            do! WExpr.StructSet(b, 1, i)
+            return sbAppend ctx (sbAppend ctx b t) tail
+        }
+    | sel, [sb; index; count], _ when sel.StartsWith("StringBuilder__Remove_") ->
+        wasm {
+            let! b = sb
+            let! i = index
+            let! n = count
+            let length = WExpr.StructGet(b, 1, WType.I32)
+            let outside a limit = WExpr.Compare(WCompareOp.GtU, a, limit)
+            do! WExpr.If(outside i length, throwOutsideBounds ctx, WExpr.Nop, WType.Void)
+            do! WExpr.If(outside n (WExpr.Binary(WBinaryOp.Sub, length, i, WType.I32)), throwOutsideBounds ctx, WExpr.Nop, WType.Void)
+            let! tail = sbTail ctx b (WExpr.Binary(WBinaryOp.Add, i, n, WType.I32))
+            do! WExpr.StructSet(b, 1, i)
+            return sbAppend ctx b tail
+        }
+    // sb.Replace(old, new), of texts or of characters: replaced in the whole text
+    | sel, [sb; oldValue; newValue], _ when sel.StartsWith("StringBuilder__Replace_") ->
+        let strT = WType.Ref(StringTypeIdx, false)
+        let types = info.Args |> List.map (fun a -> a.Type)
+        let text (n: int) (value: WExpr) = sbText ctx (List.tryItem (types.Length - n) types) value
+        wasm {
+            let! b = sb
+            let! was = text 2 oldValue
+            let! becomes = text 1 newValue
+            let! replaced = WExpr.Call(ctx.UseHelper("$strReplace"), [ WExpr.Call(ctx.UseHelper("$sbToString"), [ b ], strT); was; becomes ], strT)
+            do! WExpr.StructSet(b, 1, i32Const 0)
+            return sbAppend ctx b replaced
+        }
+    // `sb.Length <- n`: a shorter text is cut off, a longer one is filled with '\000', as .NET has it
+    | sel, [sb; length], _ when sel.StartsWith("StringBuilder__set_Length") ->
+        wasm {
+            let! b = sb
+            let! n = length
+            let current = WExpr.StructGet(b, 1, WType.I32)
+            do! WExpr.If(WExpr.Compare(WCompareOp.LtS, n, i32Const 0), throwOutsideBounds ctx, WExpr.Nop, WType.Void)
+            let zeros = WExpr.ArrayNew(StringTypeIdx, WExpr.Binary(WBinaryOp.Sub, n, current, WType.I32), i32Const 0, WType.Ref(StringTypeIdx, false))
+            let! grown = WExpr.If(WExpr.Compare(WCompareOp.GtS, n, current), sbAppend ctx b zeros, b, WType.Ref(StringBuilderTypeIdx, false))
+            do! WExpr.StructSet(grown, 1, n)
+            return WExpr.Nop
+        }
     // `isNull x` / `isNotNull x` of a reference: the base library's RuntimeHelpers.GetHashCode uses it
     | "Operators_IsNull", [x], _ -> WExpr.RefIsNull x
     | "Operators_IsNotNull", [x], _ -> WExpr.Compare(WCompareOp.Eq, WExpr.RefIsNull x, i32Zero)

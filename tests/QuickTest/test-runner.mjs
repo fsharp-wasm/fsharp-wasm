@@ -678,6 +678,7 @@ check("sb.ToString().Length",           3,  exp.testSbToStringLength());
 check("sb grow beyond initial cap",     20, exp.testSbGrow());
 check("sb toString content correct",    1,  exp.testSbToStringContent());
 check("sb 5 chained appends length",    5,  exp.testSbChained());
+check("sb length set, insert, remove, replace", 1, exp.testSbEdited());
 
 console.log("\n─── Math.Atan2 ────────────────────────────────────\n");
 check("atan2(0,  1) × 1e6 = 0",        0,        exp.testAtan2Origin());
