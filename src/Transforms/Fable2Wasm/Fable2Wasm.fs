@@ -344,6 +344,12 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
                 interfaceSlots ctx ent |> Option.iter (fun slots -> VT.getOrRegisterInterface ctx classDecl.Entity.FullName slots |> ignore)
                 ctx
             else
+                if not ent.IsFSharpExceptionDeclaration && classDecl.AttachedMembers |> List.exists (fun m -> m.Name = "System.Exception.get_Message") then
+                    WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics $"`override Message` in a class ({ent.FullName})"
+                        "Pass the message to the base constructor, or declare an F# `exception`."
+                if ent.IsValueType && instanceFields ent |> List.exists (fun f -> f.IsMutable) then
+                    WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics $"a [<Struct>] type with a mutable field ({ent.FullName})"
+                        "A copy of it would share the field here: use a class, or fields that are not mutable."
                 // ── Resolve parent type for struct subtyping ─────────────────────────────
                 // WasmGC requires ALL fields (including inherited) to be declared in the
                 // subtype, with the parent's fields appearing first (prefix layout).
@@ -614,7 +620,8 @@ let processFileIntoCtx (ctx: Ctx) (com: ICompilerCore) (file: Fable.File) (isLas
         let declarations, fields, generic = FableNormalize.staticFields stem isGeneric file.Declarations
         ctx.StaticFields.Clear()
         for KeyValue(owner, ofType) in fields do ctx.StaticFields.[owner] <- ofType
-        declarations, generic
+        let isStruct (e: EntityRef) = com.TryGetEntity(e) |> Option.exists (fun ent -> ent.IsValueType)
+        FableNormalize.structThis isStruct declarations, generic
     for owner in genericOwners do
         WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics $"`static let` / `static member val` in the generic type {owner}"
             "Keep the value in a module, or in a type without type parameters."

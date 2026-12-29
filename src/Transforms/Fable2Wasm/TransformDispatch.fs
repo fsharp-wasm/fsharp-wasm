@@ -525,7 +525,7 @@ let private recordDefault (ctx: Ctx) (typ: Type) (fields: WExpr list) : WExpr =
         else WExpr.StructNew(idx, fields, WType.Ref(idx, false))
     | _ -> WExpr.Nop
 
-/// `Outer(0, "", Inner(0))`: the default of a struct record (the `out` variable of `TryGetValue`, a `let mutable v = Unchecked.defaultof<…>`) is written by the
+/// `Outer(0, "", Inner(0))`: the default of a struct record or struct (the `out` variable of `TryGetValue`, a `let mutable v = Unchecked.defaultof<…>`) is written by the
 /// front end as a call of the record's own name with the default of each field, and that of a struct union as a call of its name with nothing; not as expressions.
 /// None when the call is not one of these.
 let private structDefault (ctx: Ctx) (name: string) (info: CallInfo) (typ: Type) (args: WExpr list) : WExpr option =
@@ -533,8 +533,10 @@ let private structDefault (ctx: Ctx) (name: string) (info: CallInfo) (typ: Type)
     | Fable.Type.DeclaredType(entRef, genArgs) when info.ThisArg.IsNone ->
         match ctx.Compiler.TryGetEntity entRef with
         | Some ent when name = ent.CompiledName ->
-            if ent.IsFSharpRecord && (instanceFields ent).Length = info.Args.Length then Some(recordDefault ctx typ args)
-            elif ent.IsFSharpUnion && ent.IsValueType && info.Args.IsEmpty then Some(TransformConstruct.unionDefault ctx typ entRef genArgs)
+            if ent.IsFSharpUnion then
+                if ent.IsValueType && info.Args.IsEmpty then Some(TransformConstruct.unionDefault ctx typ entRef genArgs) else None
+            // (`S()` of a struct that is no record is written the same way)
+            elif (ent.IsFSharpRecord || ent.IsValueType) && (instanceFields ent).Length = info.Args.Length then Some(recordDefault ctx typ args)
             else None
         | _ -> None
     | _ -> None
@@ -1469,7 +1471,22 @@ let private transformCallCore
             | false, _ -> None
         | _ -> None
 
-    match ifaceDispatch with
+    // `e.Message` where the static type is the exception that overrides it: the override has filled the field when the exception was made
+    let messageRead =
+        match info.MemberRef with
+        | Some(MemberRef(owner, memberInfo))
+            when memberInfo.CompiledName = "get_Message" && (owner.FullName = Net.Exception || (messageOverride ctx owner.FullName).IsSome) ->
+            // (the field of a class is stored nullable and read back as declared)
+            let read (target: Expr) (idx: int) =
+                let stored = WExpr.StructGet(WExpr.Cast(eval ctx target, WType.Ref(idx, false)), 0, WType.Ref(StringTypeIdx, true))
+                WExpr.Cast(stored, WType.Ref(StringTypeIdx, false))
+            Option.map2 read
+                // (the object is the `this` of the call, or the receiver of the member that is applied to nothing)
+                (info.ThisArg |> Option.orElse (match callee with Get(receiver, _, _, _) -> Some receiver | _ -> None))
+                (Map.tryFind Net.Exception ctx.TypeRegistry)
+        | _ -> None
+
+    match messageRead |> Option.orElse ifaceDispatch with
     | Some result -> result
     | None ->
         match callee with
