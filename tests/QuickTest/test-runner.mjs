@@ -18,6 +18,7 @@ const importObject = {
   // In a real app these would come from a Rust-compiled WASM module.
   testEnv: {
     wasmAdd: (a, b) => (a + b) | 0,   wasmMul: (a, b) => (a * b) | 0, },
+  global: { "Math.random": Math.random },   // the seed of an unseeded System.Random
 };
 const { instance } = await WebAssembly.instantiate(buf, importObject);
 // A trap in one test must not hide the rest of the suite: it becomes that test's actual value
@@ -1356,6 +1357,15 @@ check("omitted optional arguments of a constructor and a method", 1, exp.testOmi
 check("%A, %O and string of structured values", 22, exp.testShowStructured());
 check("static let, static member val, static val", -1422581507, exp.testStaticFields());
 check("a caught exception stored, listed and passed on", 11321, exp.testCaughtExceptionAsValue());
+
+check("System.Random: a seed gives .NET's sequence", -1106284955, exp.testRandomNext());
+check("System.Random: Next(max) and Next(min, max)", -2057448727, exp.testRandomRanges());
+check("System.Random: NextDouble and NextSingle", 89.56316746611073, exp.testRandomFloats());
+check("System.Random: NextInt64", 290878909, exp.testRandomInt64());
+check("System.Random: NextBytes", -685117440, exp.testRandomBytes());
+check("System.Random: arguments out of range", 15, exp.testRandomOutOfRange());
+check("System.Random: unseeded and Shared take the host's seed", 1, exp.testRandomUnseeded());
+check("System.Random.Shared is one generator", 1, exp.testRandomSharedIsOne());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
