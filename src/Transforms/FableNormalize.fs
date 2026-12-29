@@ -588,9 +588,25 @@ module FableNormalize =
                 names |> List.rev |> List.fold (fun inner (m, name) -> copy (name, m) inner) rewritten
         | _ -> e
 
+    // ─────────────────────────────────────────────────────────────────
+    // Omitted optional arguments
+    // ─────────────────────────────────────────────────────────────────
+
+    /// Fable drops the trailing `None`s of omitted optional arguments (`Page text` for `Page(text, ?pictures)`), since JavaScript fills a missing argument with `undefined`.  A WebAssembly call
+    /// takes every parameter: the signature the call carries says which are missing, and they are written back.  A host import keeps the arguments the program gave.
+    let private restoreOmitted =
+        visitFromInsideOut (function
+            | Call(callee, info, typ, range) as call when info.SignatureArgTypes.Length > info.Args.Length ->
+                let isHost = match callee with Import(import, _, _) -> Q.isHostImport import | _ -> false
+                let missing = info.SignatureArgTypes |> List.skip info.Args.Length
+                let none = missing |> List.choose (function Type.Option(inner, isStruct) -> Some(Value(NewOption(None, inner, isStruct), None)) | _ -> None)
+                if isHost || none.Length <> missing.Length then call
+                else Call(callee, { info with Args = info.Args @ none }, typ, range)
+            | e -> e)
+
     /// Normalise one function body. `paramNames` are bound by the caller (function arguments).
     let normalizeBody (paramNames: string list) (body: Expr) : Expr =
-        let body = body |> visitFromInsideOut specialiseLocal
+        let body = body |> restoreOmitted |> visitFromInsideOut specialiseLocal
         let namer = UniqueNamer.Create(collectNames paramNames body, paramNames)
 
         body
