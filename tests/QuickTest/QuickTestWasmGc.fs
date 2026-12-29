@@ -7069,3 +7069,16 @@ let private exmRaised (e: exn) : string =
 let testExceptionMessage () : int =
     [ ExmPlain; ExmOne "a"; ExmOne "quoted \"q\""; ExmTwo(1, "x"); ExmNamed(1.5, true); ExmLong [ for i in 1 .. 30 -> "item" + string i ]; ExmCoded 7; ExmFailed "boom" ]
     |> List.fold (fun h e -> (exmRaised e) |> Seq.fold (fun h c -> (h * 31 + int c) % 1000003) h) 17
+
+// Lists of class instances are equal when their elements are the same objects (#18).
+let testClassListEquality () : int =
+    let a = ShNamed "a"
+    let b = ShNamed "a"
+    [ [ a; b ] = [ a; b ]
+      [ a ] <> [ b ]
+      [ a; b ] <> [ b; a ]
+      List.contains a [ b; a ]
+      not (List.contains a [ b ])
+      (List.distinct [ a; b; a ]).Length = 2
+      Some [ a ] = Some [ a ] ]
+    |> List.fold (fun n ok -> n * 2 + (if ok then 1 else 0)) 0
