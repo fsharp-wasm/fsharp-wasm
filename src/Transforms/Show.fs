@@ -450,6 +450,38 @@ let rec private text (ctx: Ctx) (absent: string) (t: Type) (v: WExpr) : WExpr =
             library ctx "brief" [ lit (if name = "list" then "[" else name + " ["); items ])
     | _ -> asStored ()
 
+/// Whether `shown` has a layout for every part of a value of this type.
+let private showable (ctx: Ctx) (t: Type) : bool =
+    let seen = System.Collections.Generic.HashSet<string>()
+    let rec go (t: Type) =
+        let t = resolve ctx t
+        let parts (items: Part list) = items |> List.forall (fun p -> go p.Type)
+        not (seen.Add(typeKey t))      // a recursive type is decided by its other parts
+        || match shapeOf ctx t (mapTypeKnown ctx t) with
+           | Opaque -> false
+           | Fields fields -> parts (List.map snd fields)
+           | Items(_, items) -> parts items
+           | Cases cases -> cases |> List.forall (fun (_, _, items) -> parts items)
+           | Optional inner -> go inner.Type
+           | Collection(_, _, element, _) -> go element
+           | _ -> true
+    go t
+
+/// The `Message` of a new F# exception, as .NET has it: `override this.Message`, else its string field of that name, else its name applied to its fields,
+/// laid out as `%A` lays out a union case.  `draft` is the exception without a message yet, for an override to read.  A message is made for every
+/// exception, printed or not, so a field without a layout (a class, an `exn`) is `...` here and not an error.
+let exceptionMessage (ctx: Ctx) (ent: Entity) (values: WExpr list) (draft: unit -> WExpr) : WExpr =
+    let fields = List.zip (WasmGc.Runtime.Types.instanceFields ent) values
+    let overridden = ctx.Functions |> Seq.tryFind (fun f -> f.Name = ent.FullName + "_System.Exception.get_Message")
+    let named = fields |> List.tryFind (fun (f, v) -> f.Name = "Message" && exprWType v = strRef)
+    let part (f: Field, v: WExpr) =
+        if showable ctx f.FieldType then shown ctx f.FieldType v (i32Const printDepth) else library ctx "word" [ lit "..." ]
+    match overridden, named with
+    | Some get, _ -> WExpr.Call(get.Name, [ draft () ], get.Result)
+    | None, Some(_, message) -> message
+    | None, None when fields.IsEmpty || not (hasLibrary ctx) -> lit ent.DisplayName
+    | None, None -> library ctx "render" [ i32Const 80; library ctx "applied" [ lit ent.DisplayName; listed ctx (List.map part fields) ] ]
+
 /// `string x`, `x.ToString()`, `String(x)`.
 let valueToString (ctx: Ctx) (t: Type) (v: WExpr) : WExpr = text ctx "" t v
 
