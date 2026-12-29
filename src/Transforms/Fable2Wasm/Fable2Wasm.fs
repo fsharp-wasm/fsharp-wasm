@@ -82,6 +82,8 @@ let private wireInterfaces (ctx: Ctx) (classDecl: Fable.ClassDecl) (typeIdx: int
         classDecl.AttachedMembers
         |> List.choose (fun m ->
             match m.ImplementedSignatureRef with
+            // `System.Exception` is a class, not an interface: its `Message` is the field, which an override fills when the exception is made
+            | Some(MemberRef(owner, _)) when owner.FullName = Net.Exception -> None
             | Some(MemberRef(ifaceEntityRef, ifaceMemberInfo)) ->
                 // the compiled function was qualified: TypeFullName_MethodName
                 let qualName = $"{classDecl.Entity.FullName}_{m.Name}"

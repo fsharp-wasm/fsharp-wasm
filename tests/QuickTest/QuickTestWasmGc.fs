@@ -7021,6 +7021,43 @@ let testExceptionMessage () : int =
     [ ExmPlain; ExmOne "a"; ExmOne "quoted \"q\""; ExmTwo(1, "x"); ExmNamed(1.5, true); ExmLong [ for i in 1 .. 30 -> "item" + string i ]; ExmCoded 7; ExmFailed "boom" ]
     |> List.fold (fun h e -> (exmRaised e) |> Seq.fold (fun h c -> (h * 31 + int c) % 1000003) h) 17
 
+// The typed cases of one handler that read what only their own class has (a downcast below `exn`), and the same down a class hierarchy.
+exception TcOne of name: string
+exception TcTwo of count: int * label: string
+
+type TcBase(id: int) =
+    inherit System.Exception("tc")
+    member _.Id = id
+
+type TcLeft(id: int, left: string) =
+    inherit TcBase(id)
+    member _.Left = left
+
+type TcShape(sides: int) =
+    member _.Sides = sides
+
+type TcSquare(edge: int) =
+    inherit TcShape(4)
+    member _.Edge = edge
+
+let testTypedCatchFields () : int =
+    let read (e: exn) =
+        try raise e with
+        | :? TcOne as a -> a.name.Length
+        | :? TcTwo as b -> b.count * 10 + b.label.Length
+        | :? TcLeft as l -> 100 * l.Id + l.Left.Length
+        | :? TcBase as b -> 1000 + b.Id
+        | _ -> 1
+    let area (shape: TcShape) =
+        match shape with
+        | :? TcSquare as q -> q.Edge * q.Edge
+        | _ -> shape.Sides
+    let caught =
+        [ TcOne "abc"; TcTwo(4, "de"); TcLeft(2, "fghi"); TcBase 7; exn "x" ]
+        |> List.fold (fun h e -> (h * 31 + read e) % 1000003) 17
+    let edge = (TcSquare 9 :> TcShape :?> TcSquare).Edge
+    caught * 1000 + area (TcSquare 5) * 10 + area (TcShape 3) + edge
+
 // Lists of class instances are equal when their elements are the same objects (#18).
 let testClassListEquality () : int =
     let a = ShNamed "a"
