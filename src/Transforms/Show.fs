@@ -467,12 +467,16 @@ let private showable (ctx: Ctx) (t: Type) : bool =
            | _ -> true
     go t
 
+/// The compiled `override this.Message` of an exception type, if it has one.
+let messageOverride (ctx: Ctx) (owner: string) =
+    ctx.Functions |> Seq.tryFind (fun f -> f.Name = owner + "_System.Exception.get_Message")
+
 /// The `Message` of a new F# exception, as .NET has it: `override this.Message`, else its string field of that name, else its name applied to its fields,
 /// laid out as `%A` lays out a union case.  `draft` is the exception without a message yet, for an override to read.  A message is made for every
 /// exception, printed or not, so a field without a layout (a class, an `exn`) is `...` here and not an error.
 let exceptionMessage (ctx: Ctx) (ent: Entity) (values: WExpr list) (draft: unit -> WExpr) : WExpr =
     let fields = List.zip (WasmGc.Runtime.Types.instanceFields ent) values
-    let overridden = ctx.Functions |> Seq.tryFind (fun f -> f.Name = ent.FullName + "_System.Exception.get_Message")
+    let overridden = messageOverride ctx ent.FullName
     let named = fields |> List.tryFind (fun (f, v) -> f.Name = "Message" && exprWType v = strRef)
     let part (f: Field, v: WExpr) =
         if showable ctx f.FieldType then shown ctx f.FieldType v (i32Const printDepth) else library ctx "word" [ lit "..." ]

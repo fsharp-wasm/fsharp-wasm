@@ -1361,7 +1361,10 @@ check("messages of argument exceptions name the parameter", 511, exp.testArgumen
 check("exn in a list and a record, own field of a derived class", 7433, exp.testExceptionsInDataAndDerivedFields());
 check("reraise under typed patterns and nested handlers", 7093004, exp.testReraise());
 check("Message of an F# exception, as .NET has it", 399093, exp.testExceptionMessage());
+check("Message on the static type of an F# exception", 683607, exp.testTypedExceptionMessage());
+check("typed catch cases that read their own class's fields, and down a class hierarchy", 943144262, exp.testTypedCatchFields());
 check("lists of class instances are compared by identity", 127, exp.testClassListEquality());
+check("structs that are no records: members, generic, val fields, interface, keys", 511, exp.testStructMembers());
 
 check("System.Random: a seed gives .NET's sequence", -1106284955, exp.testRandomNext());
 check("System.Random: Next(max) and Next(min, max)", -2057448727, exp.testRandomRanges());

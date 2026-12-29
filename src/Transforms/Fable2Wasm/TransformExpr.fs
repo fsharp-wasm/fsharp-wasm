@@ -195,9 +195,13 @@ let private valueInstantiation (ctx: Ctx) (ident: Ident) (value: Fable.Expr) : C
 let private structFieldIndex (ctx: Ctx) (typeIdx: int) (ent: Fable.Entity) (genericArgs: Fable.Type list) (name: string) : int =
     let parentFieldCount = inheritedFieldCount ctx typeIdx
     let before = fieldTypesOf ctx ent genericArgs (instanceFields ent) |> List.takeWhile (fun (f, _) -> f.Name <> name)
-    // a name the entity does not list (a field of a library class) keeps the first slot after the parent's, as it always did
-    let own = if before.Length = (instanceFields ent).Length then 0 else before |> List.filter (fun (_, t) -> t <> WType.Void) |> List.length
-    parentFieldCount + own
+    let unlisted = before.Length = (instanceFields ent).Length
+    // the `Message` of an F# exception is the field it inherits, the first of all
+    if unlisted && ent.IsFSharpExceptionDeclaration && (name = "message" || name = "Message") then 0
+    else
+        // another name the entity does not list (a field of a library class) keeps the first slot after the parent's, as it always did
+        let own = if unlisted then 0 else before |> List.filter (fun (_, t) -> t <> WType.Void) |> List.length
+        parentFieldCount + own
 
 let rec transformExpr (ctx: Ctx) (expr: Fable.Expr) : WExpr =
     let result = transformExprCore ctx expr

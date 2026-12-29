@@ -7070,6 +7070,53 @@ let testExceptionMessage () : int =
     [ ExmPlain; ExmOne "a"; ExmOne "quoted \"q\""; ExmTwo(1, "x"); ExmNamed(1.5, true); ExmLong [ for i in 1 .. 30 -> "item" + string i ]; ExmCoded 7; ExmFailed "boom" ]
     |> List.fold (fun h e -> (exmRaised e) |> Seq.fold (fun h c -> (h * 31 + int c) % 1000003) h) 17
 
+// The same where the static type is the exception itself (#71).
+let testTypedExceptionMessage () : int =
+    let of' (e: exn) =
+        try raise e with
+        | :? ExmCoded as c -> c.Message + string c.Data0
+        | :? ExmOne as o -> o.Message + o.Data0
+        | other -> other.Message
+    [ ExmCoded 3; ExmOne "t"; ExmPlain ]
+    |> List.fold (fun h e -> (of' e) |> Seq.fold (fun h c -> (h * 31 + int c) % 1000003) h) 17
+
+// The typed cases of one handler that read what only their own class has (a downcast below `exn`), and the same down a class hierarchy.
+exception TcOne of name: string
+exception TcTwo of count: int * label: string
+
+type TcBase(id: int) =
+    inherit System.Exception("tc")
+    member _.Id = id
+
+type TcLeft(id: int, left: string) =
+    inherit TcBase(id)
+    member _.Left = left
+
+type TcShape(sides: int) =
+    member _.Sides = sides
+
+type TcSquare(edge: int) =
+    inherit TcShape(4)
+    member _.Edge = edge
+
+let testTypedCatchFields () : int =
+    let read (e: exn) =
+        try raise e with
+        | :? TcOne as a -> a.name.Length
+        | :? TcTwo as b -> b.count * 10 + b.label.Length
+        | :? TcLeft as l -> 100 * l.Id + l.Left.Length
+        | :? TcBase as b -> 1000 + b.Id
+        | _ -> 1
+    let area (shape: TcShape) =
+        match shape with
+        | :? TcSquare as q -> q.Edge * q.Edge
+        | _ -> shape.Sides
+    let caught =
+        [ TcOne "abc"; TcTwo(4, "de"); TcLeft(2, "fghi"); TcBase 7; exn "x" ]
+        |> List.fold (fun h e -> (h * 31 + read e) % 1000003) 17
+    let edge = (TcSquare 9 :> TcShape :?> TcSquare).Edge
+    caught * 1000 + area (TcSquare 5) * 10 + area (TcShape 3) + edge
+
 // Lists of class instances are equal when their elements are the same objects (#18).
 let testClassListEquality () : int =
     let a = ShNamed "a"
@@ -7081,4 +7128,49 @@ let testClassListEquality () : int =
       not (List.contains a [ b ])
       (List.distinct [ a; b; a ]).Length = 2
       Some [ a ] = Some [ a ] ]
+    |> List.fold (fun n ok -> n * 2 + (if ok then 1 else 0)) 0
+
+// Structs that are no records: members (`this` is the value), a generic one, `val` fields with a secondary constructor and `S()`, an interface (#70).
+[<Struct>]
+type StxPoint(x: int) =
+    member _.X = x
+    member p.Twice() = p.X * 2
+    member p.Plus(o: StxPoint) = StxPoint(p.X + o.X)
+[<Struct>]
+type StxSigned =
+    | StxUp of up: int
+    | StxDown of down: int
+    member s.Value = match s with StxUp v -> v | StxDown v -> -v
+[<Struct>]
+type StxRow = { Key: int; Name: string }
+    with member r.Label = r.Name + string r.Key
+type IStxShow = abstract Show: unit -> string
+[<Struct>]
+type StxNamed(name: string) =
+    interface IStxShow with
+        member _.Show() = "<" + name + ">"
+[<Struct>]
+type StxBox<'T>(v: 'T) =
+    member _.Value = v
+[<Struct>]
+type StxVals =
+    val A: int
+    val B: string
+    new(a) = { A = a; B = "n" }
+    member v.Both = v.B + string v.A
+
+let testStructMembers () : int =
+    let p = StxPoint 4
+    let keyed = System.Collections.Generic.Dictionary<StxPoint, int>()
+    keyed.[StxPoint 1] <- 10
+    let points = [ StxPoint 1; StxPoint 2 ]
+    [ p.X = 4 && p.Twice() = 8 && (p.Plus(StxPoint 3)).X = 7
+      (points |> List.sumBy (fun q -> q.X)) = 3
+      (StxUp 3).Value = 3 && (StxDown 5).Value = -5
+      { Key = 1; Name = "r" }.Label = "r1"
+      (StxNamed "s" :> IStxShow).Show() = "<s>"
+      StxBox<int>(5).Value = 5 && StxBox<string>("g").Value = "g"
+      StxVals(7).Both = "n7" && StxVals().A = 0
+      StxPoint 1 = StxPoint 1 && StxPoint 1 <> StxPoint 2
+      keyed.[StxPoint 1] = 10 ]
     |> List.fold (fun n ok -> n * 2 + (if ok then 1 else 0)) 0

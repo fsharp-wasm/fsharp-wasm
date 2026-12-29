@@ -56,6 +56,12 @@ let buildFor
         WExpr.Let("$limit", wLimit,
             WExpr.Loop(label, loopBody, WType.Void)))
 
+/// Whether the struct type `typeIdx` is declared below `ancestor`.
+let rec private descendsFrom (ctx: Ctx) (typeIdx: int) (ancestor: int) : bool =
+    match ctx.TypeDefs.[typeIdx].Def with
+    | WTypeDef.Struct(_, Some parent) -> parent = ancestor || descendsFrom ctx parent ancestor
+    | _ -> false
+
 // ── Type cast ─────────────────────────────────────────
 /// Baut einen TypeCast
 let buildTypeCast (ctx: Ctx) (wExpr: WExpr) (targetFableType: Fable.Type) : WExpr =
@@ -74,6 +80,8 @@ let buildTypeCast (ctx: Ctx) (wExpr: WExpr) (targetFableType: Fable.Type) : WExp
         | WType.Ref(_, _), WType.Ref(typeIdx, _) when VT.isBox ctx srcTy && not (VT.isBox ctx dstTyKnown) -> VT.castTo ctx typeIdx wExpr
         // ── Interface box → an interface it inherits ─
         | WType.Ref(_, _), WType.Ref(typeIdx, _) when VT.isBox ctx srcTy -> VT.upcastBox ctx typeIdx wExpr
+        // ── Down a class hierarchy (`:? Square as s`, `o :?> Square`, the exception a handler caught as `exn`) ─
+        | WType.Ref(source, _), WType.Ref(typeIdx, _) when source <> typeIdx && descendsFrom ctx typeIdx source -> WExpr.Cast(wExpr, WType.Ref(typeIdx, false))
         // ── AnyRef → concrete struct ref: ref.cast (used in exception catch bindings) ─
         | WType.AnyRef, WType.Ref(typeIdx, _) -> WExpr.Cast(wExpr, WType.Ref(typeIdx, false))
         // ── Nullable ref → concrete non-null ref: ref.cast ─
