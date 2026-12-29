@@ -189,7 +189,16 @@ let rec transformValue (ctx: Ctx) (kind: ValueKind) (eval: Ctx -> Fable.Expr -> 
             // (a `unit` value has no field in the struct)
             let kept = wValues |> List.filter (fun w -> exprWType w <> WType.Void)
             let padding = fieldTypes |> List.truncate (max 0 (fieldTypes.Length - kept.Length)) |> List.map makeNumericZero
-            WExpr.StructNew(typeIdx, padding @ wValues, WType.Ref(typeIdx, false))
+            let make (inherited: WExpr list) (own: WExpr list) = WExpr.StructNew(typeIdx, inherited @ own, WType.Ref(typeIdx, false))
+            let ent = ctx.Compiler.GetEntity(entRef)
+            match padding with
+            | [ _ ] when ent.IsFSharpExceptionDeclaration ->
+                // the inherited field is the message, which is made of the exception's own values: each is bound, to be read twice
+                let finish (bound: WExpr list) =
+                    let own = List.rev bound
+                    make [ exceptionMessage ctx ent own (fun () -> make [ stringLiteral "" ] own) ] own
+                List.foldBack (fun w next bound -> Wasm.bind w (fun v -> next (v :: bound))) wValues finish []
+            | _ -> make padding wValues
         | None ->
             // Record type not registered yet — emit stub
             i32Zero

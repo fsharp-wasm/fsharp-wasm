@@ -6994,3 +6994,78 @@ let testRandomUnseeded () : int =
     if a <> b && shared <> draw System.Random.Shared && List.forall (fun v -> v >= 0 && v < 1000000) (a @ b @ shared) then 1 else 0
 
 let testRandomSharedIsOne () : bool = obj.ReferenceEquals(System.Random.Shared, System.Random.Shared)
+
+// The message of an argument exception names the parameter, and .NET orders `(paramName, message)` for the two subclasses (#18).
+type ShRejected(name: string) =
+    inherit System.ArgumentException("rejected", name)
+
+let private messageOf (f: unit -> unit) : string =
+    try f (); "" with e -> e.Message
+
+let testArgumentExceptionMessages () : int =
+    let p = " (Parameter 'p')"
+    [ messageOf (fun () -> raise (System.ArgumentException "x")) = "x"
+      messageOf (fun () -> raise (System.ArgumentException("m", "p"))) = "m" + p
+      messageOf (fun () -> raise (System.ArgumentNullException "p")) = "Value cannot be null." + p
+      messageOf (fun () -> raise (System.ArgumentNullException("p", "boom"))) = "boom" + p
+      messageOf (fun () -> raise (System.ArgumentOutOfRangeException "p")) = "Specified argument was out of the range of valid values." + p
+      messageOf (fun () -> raise (System.ArgumentOutOfRangeException("p", "boom"))) = "boom" + p
+      messageOf (fun () -> invalidArg "p" "boom") = "boom" + p
+      messageOf (fun () -> nullArg "p") = "Value cannot be null." + p
+      messageOf (fun () -> raise (ShRejected "p")) = "rejected" + p ]
+    |> List.fold (fun n ok -> n * 2 + (if ok then 1 else 0)) 0
+
+// An `exn` in a list and in a record, and a derived class whose own field is not the base class's (#18).
+type ShNamed(name: string) =
+    member _.Name = name
+type ShSized(name: string, size: int) =
+    inherit ShNamed(name)
+    member _.Size = size
+type ShFailure = { Cause: exn }
+
+let testExceptionsInDataAndDerivedFields () : int =
+    let listed = [ System.Exception "x"; System.Exception "yy" ]
+    let held = { Cause = System.Exception "zzz" }
+    let sized = ShSized("four", 7)
+    (listed |> List.sumBy (fun e -> e.Message.Length)) + 10 * held.Cause.Message.Length + 100 * sized.Name.Length + 1000 * sized.Size
+
+// `reraise ()` under typed patterns and nested handlers hands on the same exception (#19).
+exception ShCoded of int * string
+exception ShNamedFault of string
+
+let private reraisedThrough (n: int) : int =
+    let mutable seen = 0
+    try
+        try
+            try raise (ShCoded(n, "xy"))
+            with ShCoded(c, s) when c > 5 -> seen <- c + s.Length; reraise ()
+        with
+        | ShNamedFault _ -> -1
+        | ShCoded(c, _) -> c * 100 + seen
+    with _ -> -2
+
+let private reraisedTwice () : int =
+    try
+        try
+            try failwith "deep" with _ -> reraise ()
+        with _ -> reraise ()
+    with e -> e.Message.Length
+
+let testReraise () : int = reraisedThrough 7 * 10000 + reraisedThrough 3 * 10 + reraisedTwice ()
+
+// The `Message` of an F# exception is .NET's: an override, a field named `Message`, else the name applied to the fields (#71).
+exception ExmPlain
+exception ExmOne of string
+exception ExmTwo of int * string
+exception ExmNamed of Value: float * Flag: bool
+exception ExmLong of string list
+exception ExmCoded of int with
+    override this.Message = "code " + string this.Data0
+exception ExmFailed of Message: string
+
+let private exmRaised (e: exn) : string =
+    try raise e with caught -> caught.Message
+
+let testExceptionMessage () : int =
+    [ ExmPlain; ExmOne "a"; ExmOne "quoted \"q\""; ExmTwo(1, "x"); ExmNamed(1.5, true); ExmLong [ for i in 1 .. 30 -> "item" + string i ]; ExmCoded 7; ExmFailed "boom" ]
+    |> List.fold (fun h e -> (exmRaised e) |> Seq.fold (fun h c -> (h * 31 + int c) % 1000003) h) 17
