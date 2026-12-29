@@ -18,6 +18,7 @@ const importObject = {
   // In a real app these would come from a Rust-compiled WASM module.
   testEnv: {
     wasmAdd: (a, b) => (a + b) | 0,   wasmMul: (a, b) => (a * b) | 0, },
+  global: { "Math.random": Math.random },   // the seed of an unseeded System.Random
 };
 const { instance } = await WebAssembly.instantiate(buf, importObject);
 // A trap in one test must not hide the rest of the suite: it becomes that test's actual value
@@ -1364,6 +1365,15 @@ check("Message on the static type of an F# exception", 683607, exp.testTypedExce
 check("typed catch cases that read their own class's fields, and down a class hierarchy", 943144262, exp.testTypedCatchFields());
 check("lists of class instances are compared by identity", 127, exp.testClassListEquality());
 check("structs that are no records: members, generic, val fields, interface, keys", 511, exp.testStructMembers());
+
+check("System.Random: a seed gives .NET's sequence", -1106284955, exp.testRandomNext());
+check("System.Random: Next(max) and Next(min, max)", -2057448727, exp.testRandomRanges());
+check("System.Random: NextDouble and NextSingle", 89.56316746611073, exp.testRandomFloats());
+check("System.Random: NextInt64", 290878909, exp.testRandomInt64());
+check("System.Random: NextBytes", -685117440, exp.testRandomBytes());
+check("System.Random: arguments out of range", 15, exp.testRandomOutOfRange());
+check("System.Random: unseeded and Shared take the host's seed", 1, exp.testRandomUnseeded());
+check("System.Random.Shared is one generator", 1, exp.testRandomSharedIsOne());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
