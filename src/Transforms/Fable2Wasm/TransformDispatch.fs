@@ -17,6 +17,7 @@ open WasmGc.Transforms.ListOps
 open WasmGc.Transforms.MathMap
 
 open WasmGc.Transforms.TransformHelpers
+open WasmGc.Transforms.Show
 
 module RT = WasmGc.Runtime.Runtime
 module VT = WasmGc.Runtime.VTable
@@ -33,7 +34,7 @@ let private missingBaseArg (baseName: string) (derived: string) (position: int) 
         let text =
             if position > 0 || not (baseName.StartsWith "System.") then ""
             else netMessages |> Map.tryFind baseName |> Option.defaultWith (fun () -> $"Exception of type '{derived}' was thrown.")
-        WExpr.ArrayNewFixed(StringTypeIdx, [ for c in text -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
+        stringLiteral text
     | WType.Ref(_, false) -> WExpr.Cast(WExpr.Const(WConst.Null ty), ty)
     | WType.Ref(_, true) | WType.AnyRef -> WExpr.Const(WConst.Null ty)
     | _ -> makeNumericZero ty
@@ -79,8 +80,8 @@ let buildClassCtor
         (name: string)
         : WFuncDecl list =
     let typeIdx = match instTy with WType.Ref(i, _) -> i | _ -> 0
-    let fieldDefs, parentIdx = match ctx.TypeDefs.[typeIdx].Def with WTypeDef.Struct(fs, parent) -> fs, parent | _ -> [], None
-    let inherited = match parentIdx with Some i -> (match ctx.TypeDefs.[i].Def with WTypeDef.Struct(fs, _) -> fs.Length | _ -> 0) | None -> 0
+    let fieldDefs = match ctx.TypeDefs.[typeIdx].Def with WTypeDef.Struct(fs, _) -> fs | _ -> []
+    let inherited = inheritedFieldCount ctx typeIdx
     // Fable renames a parameter that shadows another name of the module (`label` → `label_1`); the field it is kept in still has the plain name
     let isRenamedParam (field: string) (param: string) =
         param.Length > field.Length + 1 && param.StartsWith(field + "_") && param.Substring(field.Length + 1) |> Seq.forall System.Char.IsDigit
@@ -142,16 +143,6 @@ let rec unify (declared: Type) (actual: Type) (acc: Map<string, Type>) : Map<str
     | Type.DeclaredType(de, dargs), Type.DeclaredType(ae, aargs) when libraryTypeName de.FullName = libraryTypeName ae.FullName && dargs.Length = aargs.Length ->
         List.fold2 (fun m d a -> unify d a m) acc dargs aargs
     | _ -> acc
-
-let rec hasGenericParam (t: Type) =
-    match t with
-    | Type.GenericParam _ -> true
-    | Type.List e | Type.Option(e, _) | Type.Array(e, _) -> hasGenericParam e
-    | Type.Tuple(ts, _) -> List.exists hasGenericParam ts
-    | Type.LambdaType(a, r) -> hasGenericParam a || hasGenericParam r
-    | Type.DelegateType(ts, r) -> List.exists hasGenericParam ts || hasGenericParam r
-    | Type.DeclaredType(_, ts) -> List.exists hasGenericParam ts
-    | _ -> false
 
 /// A function type with its arguments one by one: a delegate of two arguments and a function of two curried arguments are the same type to a caller,
 /// and `unify` compares structure.
@@ -247,8 +238,13 @@ let private specializeCore
                         | None -> None
                     | None -> None
                 | GeneratedMemberRef _ -> None
+        let statedTypes =
+            match stated with
+            | Some named when explicit.IsNone && named.Length = info.GenericArgs.Length -> List.zip (List.map fst named) info.GenericArgs
+            | _ -> []
         // … or, when it does not (or states a class's arguments, which the member's own parameter list does not name),
         // the types at the call site say them
+        let mutable fableTypes : (string * Type) list = statedTypes
         let named : (string * WType) list option =
             match stated with
             | Some _ -> stated
@@ -270,6 +266,7 @@ let private specializeCore
                     // a binding to a type parameter that nothing here resolves (`'K` for `'K` outside any specialisation) says nothing;
                     // inside a specialisation (one member of a generic class calling another) TypeSubst resolves it
                     let known = inferred |> List.filter (fun (_, t) -> match t with Type.GenericParam(n, _, _) -> ctx.TypeSubst.ContainsKey n | _ -> true)
+                    fableTypes <- known
                     if known.IsEmpty then None
                     else Some(known |> List.map (fun (n, t) -> n, mapTypeKnown ctx t))
         if System.Environment.GetEnvironmentVariable "WASMGC_TRACE_SPEC" = "1" then
@@ -282,11 +279,18 @@ let private specializeCore
         // 4. Compute the mangled name for this specialization.
         // the registry of plain names grows file by file, so a name that was unique when it was given out may be asked for again by another declaration
         // (`contains` of a Set, then of a Seq): a specialisation belongs to the declaration it was made from
+        // the F# types it is made for, the caller's own type parameters bound
+        let fableSubst = fableTypes |> List.map (fun (n, t) -> n, substitute ctx.FableSubst t) |> Map.ofList
+        let fableKey = fableSubst |> Map.toList |> List.map (fun (n, t) -> n + "=" + typeKey t) |> String.concat ";"
         let mangledName =
             let plain = mangleGenericName uniqueName wTypeArgs
-            match ctx.MonoCache.TryGetValue plain with
-            | true, owner when not (obj.ReferenceEquals(owner, regObj)) -> mangleGenericName (FileKeys.keyOf ctx declCom.CurrentFile + "_" + funcName) wTypeArgs
-            | _ -> plain
+            let owned =
+                match ctx.MonoCache.TryGetValue plain with
+                | true, owner when not (obj.ReferenceEquals(owner, regObj)) -> mangleGenericName (FileKeys.keyOf ctx declCom.CurrentFile + "_" + funcName) wTypeArgs
+                | _ -> plain
+            // a specialisation that shows values of its type parameters is for those F# types only: others with the same WebAssembly types get their own
+            let madeFor name = match ctx.FableSpecs.TryGetValue name with | true, key -> key = fableKey | _ -> true
+            Seq.initInfinite (fun i -> if i = 0 then owned else $"{owned}~{i}") |> Seq.find madeFor
 
         // 5. Pre-evaluate call arguments under the OUTER (non-specialized) ctx.
         //    An instance member's receiver comes in `ThisArg`; the compiled function takes it as its first parameter.
@@ -311,7 +315,10 @@ let private specializeCore
                         |> Map.filter (fun n t ->
                             not (ctx.TypeSubst.ContainsKey n) && genericParamNames t |> List.forall calleeCtx.TypeSubst.ContainsKey)
                     if own.IsEmpty then ctx
-                    else { ctx with TypeSubst = own |> Map.fold (fun m n t -> Map.add n (mapTypeKnown calleeCtx t) m) ctx.TypeSubst }
+                    else
+                        { ctx with
+                            TypeSubst = own |> Map.fold (fun m n t -> Map.add n (mapTypeKnown calleeCtx t) m) ctx.TypeSubst
+                            FableSubst = own |> Map.fold (fun m n t -> Map.add n (substitute ctx.FableSubst t) m) ctx.FableSubst }
                 | _ -> ctx
             receiver
             @ (info.Args
@@ -327,6 +334,7 @@ let private specializeCore
 
         // 6. Already emitted? Just emit a call — body is already in ctx.Functions.
         if ctx.MonoCache.ContainsKey(mangledName) then
+            if ctx.FableSpecs.ContainsKey mangledName then ctx.UsedFableTypes.Value <- true
             Some(WExpr.Call(mangledName, wArgs, retTy))
         else
             // 7. Register sentinel early to handle recursive specializations.
@@ -344,7 +352,9 @@ let private specializeCore
                 | Some (_, _, a) -> a
                 | None -> (match ctx.GenericFuncAliases.TryGetValue funcName with | true, a -> a | _ -> ctx.FuncNameAlias)
             // The caller's boxed locals are names of the caller's scope: a parameter of the specialised function that is called `m` is no cell because the caller has a captured `m`.
-            let ctx' = { ctx with TypeSubst = subst; CurrentFunc = Some mangledName; Compiler = declCom; FuncNameAlias = declAlias; BoxedLocals = Map.empty }
+            let ctx' =
+                { ctx with TypeSubst = subst; FableSubst = fableSubst; UsedFableTypes = ref false
+                           CurrentFunc = Some mangledName; Compiler = declCom; FuncNameAlias = declAlias; BoxedLocals = Map.empty }
             let ctx' =
                 (ctx', memberDecl.Args)
                 ||> List.fold (fun c a -> c.WithLocal(a.Name, mapTypeKnown c a.Type))
@@ -366,6 +376,9 @@ let private specializeCore
             // 10. Translate the specialized function body.
             let retTy' = mapResultTypeKnown ctx' memberDecl.Body.Type
             let wBody = eval ctx' memberDecl.Body
+            if ctx'.UsedFableTypes.Value then
+                ctx.FableSpecs.[mangledName] <- fableKey
+                ctx.UsedFableTypes.Value <- true
 
             // 11. Build params list (filter out unit/void).
             let funcParams =
@@ -452,13 +465,13 @@ let private stringifyItems (ctx: Ctx) (itemsType: Fable.Type) (items: WExpr) : W
     | Fable.Type.List et when not (isString et) ->
         match WasmGc.Runtime.LoopHelpers.tryListTypeInfoFromElemType ctx et, WasmGc.Runtime.LoopHelpers.tryListTypeInfoFromElemType ctx Fable.Type.String with
         | Some(elemWT, elemCons), Some(strWT, strCons) ->
-            WasmGc.Patterns.ListPatterns.listMap (LabelGen "jn") (WasmGc.Patterns.ListShape.mkListShape elemWT elemCons) (WasmGc.Patterns.ListShape.mkListShape strWT strCons) items (primitiveToString ctx et)
+            WasmGc.Patterns.ListPatterns.listMap (LabelGen "jn") (WasmGc.Patterns.ListShape.mkListShape elemWT elemCons) (WasmGc.Patterns.ListShape.mkListShape strWT strCons) items (valueToString ctx et)
         | _ -> items
     | Fable.Type.Array(et, _) when not (isString et) ->
         let elemWT, strWT = mapTypeKnown ctx et, mapTypeKnown ctx Fable.Type.String
         let a = WasmGc.Patterns.ArrayOps.mkArrayShape elemWT (getOrAddArrayType ctx elemWT)
         let ra = WasmGc.Patterns.ArrayOps.mkArrayShape strWT (getOrAddArrayType ctx strWT)
-        WasmGc.Patterns.ArrayOps.arrayMap (LabelGen "jn") a ra items (primitiveToString ctx et)
+        WasmGc.Patterns.ArrayOps.arrayMap (LabelGen "jn") a ra items (valueToString ctx et)
     | _ -> items
 
 /// Does an import path point into the core library?  The path is relative to the importing file ("./Set.fs" inside the
@@ -520,7 +533,7 @@ let private structDefault (ctx: Ctx) (name: string) (info: CallInfo) (typ: Type)
     | Fable.Type.DeclaredType(entRef, genArgs) when info.ThisArg.IsNone ->
         match ctx.Compiler.TryGetEntity entRef with
         | Some ent when name = ent.CompiledName ->
-            if ent.IsFSharpRecord && ent.FSharpFields.Length = info.Args.Length then Some(recordDefault ctx typ args)
+            if ent.IsFSharpRecord && (instanceFields ent).Length = info.Args.Length then Some(recordDefault ctx typ args)
             elif ent.IsFSharpUnion && ent.IsValueType && info.Args.IsEmpty then Some(TransformConstruct.unionDefault ctx typ entRef genArgs)
             else None
         | _ -> None
@@ -535,7 +548,7 @@ let private charAsText (value: WExpr) : WExpr =
 /// What an index outside a string or a buffer throws.
 let private throwOutsideBounds (ctx: Ctx) : WExpr =
     let message = "Index was outside the bounds of the array."
-    FSharpCoreReplacements.throwMessage ctx (WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false)))
+    FSharpCoreReplacements.throwMessage ctx (stringLiteral message)
 
 // ── StringBuilder: what every operation on one is made of ───────────────────
 let private sbAppend (ctx: Ctx) (sb: WExpr) (text: WExpr) : WExpr =
@@ -722,6 +735,9 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     | "Lazy", factory :: _, _ when isLazyType typ -> LazyValues.create ctx ty factory
     | "lazyFromValue", [ value ], _ when isLazyType typ -> LazyValues.ofValue ty value
     // ── `string` of a list (or an array, which Fable hands the same call): "[1; 2; 3]", each element as `string` gives it ──
+    | "seqToString", [ items ], WType.Ref(si, _) when si = StringTypeIdx && not info.Args.IsEmpty
+        && (match (List.last info.Args).Type with Fable.Type.List _ -> hasLibrary ctx | _ -> false) ->
+        valueToString ctx (List.last info.Args).Type items
     | "seqToString", [ items ], WType.Ref(si, _) when si = StringTypeIdx && not info.Args.IsEmpty ->
         let strRef = WType.Ref(StringTypeIdx, false)
         let lit (text: string) = WExpr.ArrayNewFixed(StringTypeIdx, text |> Seq.map (fun c -> WExpr.Const(WConst.I32(int c))) |> Seq.toList, strRef)
@@ -852,7 +868,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         | _ :: Fable.Expr.Value(Fable.ValueKind.StringConstant format, _) :: args ->
             let argText (i: int) =
                 match List.tryItem i args |> Option.map unwrap with
-                | Some a -> Some(primitiveToString ctx a.Type (eval ctx a))
+                | Some a -> Some(valueToString ctx a.Type (eval ctx a))
                 | None -> None
             // pieces: literal text and {n} holes ({{ and }} are the braces themselves)
             let parts = System.Collections.Generic.List<Choice<string, int>>()
@@ -1085,7 +1101,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         | _ ->
             compareValues ctx argTy a b
     // toString for numbers (via LibCall path)
-    | "toString", [arg], _ -> primitiveToString ctx (match info.Args with a :: _ -> a.Type | [] -> Fable.Type.Any) arg
+    | "toString", [arg], _ -> valueToString ctx (match info.Args with a :: _ -> a.Type | [] -> Fable.Type.Any) arg
     // int32ToString / int64ToString (Util module LibCall path)
     | "int32ToString", [arg], _ ->
         WExpr.Call(ctx.UseHelper("$intToStr"), [arg], WType.Ref(StringTypeIdx, false))
@@ -1145,13 +1161,13 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             eprintfn "[WasmGc] interpolate: unexpected arg shape — falling back to Nop"
             WExpr.Nop
         | Some fmt ->
-            let parts, specs = parseFormatSpecs fmt
+            let parts, specs = parseFormatSpecs (holeFormats fmt)
             let nSpecs = List.length specs
             let holeParts =
                 [ for k in 0 .. nSpecs - 1 do
                     yield emitLit parts.[k]
                     if k < valExprs.Length then
-                        yield formatField ctx specs.[k] (WasmGc.Util.FableQuery.isUnsignedInt valExprs.[k].Type) (eval ctx valExprs.[k]) ]
+                        yield formatField ctx specs.[k] (unboxed valExprs.[k]).Type (eval ctx (unboxed valExprs.[k])) ]
             let lastPart = if List.isEmpty parts then "" else List.last parts
             let segments = holeParts @ [emitLit lastPart]
             match segments with
@@ -1459,7 +1475,7 @@ let private transformCallCore
         match callee with
         // `String(x)`: what Fable emits for `x.ToString()` on a float / bool / …
         | IdentExpr { Name = "String" } when (match wArgs with [ _ ] -> true | _ -> false) ->
-            primitiveToString ctx info.Args.Head.Type wArgs.Head
+            valueToString ctx info.Args.Head.Type wArgs.Head
         | IdentExpr ident ->
             // A local variable typed as a closure (ref $AnyFn) is a higher-order call: ClosureApply, not a direct Call.
             // It comes first: a local `add` or `append` shadows a module function of the same name, and the generic
@@ -1564,7 +1580,7 @@ let private transformCallCore
             when fi.Name = "toString"
             && (match numExpr.Type with
                 | Fable.Type.Number _ | Fable.Type.Boolean -> true | _ -> false) ->
-            primitiveToString ctx numExpr.Type (eval ctx numExpr)
+            valueToString ctx numExpr.Type (eval ctx numExpr)
         // ── char.charCodeAt(0) — Fable JS replacement for int(char) conversion ──
         // In WasmGC, chars are already i32 code points; charCodeAt(0) is a no-op.
         | Fable.Expr.Get(thisExpr, GetKind.FieldGet fi, _, _) when fi.Name = "charCodeAt" ->

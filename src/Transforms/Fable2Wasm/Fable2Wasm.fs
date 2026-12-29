@@ -10,6 +10,7 @@ open WasmGc.Builder.Core
 open WasmGc.Runtime.Locals
 
 open WasmGc.Runtime.Types
+open WasmGc.Transforms.Show
 module RT = WasmGc.Runtime.Runtime
 module VT = WasmGc.Runtime.VTable
 module Val = WasmGc.Pipeline.Validator
@@ -161,6 +162,19 @@ let private reserveTypes (ctx: Ctx) (decls: Declaration list) : Ctx =
             else c
         | _ -> c)
 
+/// A wasm global for a value of type `typ`: zero or null until the start function has run the initialiser.
+let private declareGlobal (ctx: Ctx) (name: string) (typ: WType) : unit =
+    let stored = match typ with WType.Ref(idx, _) -> WType.Ref(idx, true) | t -> t
+    ctx.MutableGlobals.[name] <- typ
+    ctx.GlobalDecls.Add { Name = name; Type = stored; Init = WasmGc.Builder.Core.makeNumericZero stored; Mutable = true; Exported = false }
+
+/// The globals of a type's static fields.  Declared as soon as the type has its index (a field may be of the type itself),
+/// and before its members and constructor are compiled, which read them.
+let private declareStatics (ctx: Ctx) (owner: ClassDecl) : unit =
+    match ctx.StaticFields.TryGetValue owner.Name with
+    | true, fields -> for name, typ in fields do declareGlobal ctx name (mapTypeKnown ctx typ)
+    | _ -> ()
+
 /// Process one Fable declaration into the shared ctx (mutates ctx.TypeDefs/Functions).
 /// Returns the updated immutable record (KnownFuncs accumulates across declarations).
 let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
@@ -173,9 +187,7 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
         let qualified = ctx.FuncNameAlias |> Map.tryFind func.Name |> Option.defaultValue func.Name
         let initName = qualified + "$init"
         ctx.Functions.Add { func with Name = initName; Exported = false }
-        let stored = match func.Result with WType.Ref(idx, _) -> WType.Ref(idx, true) | t -> t
-        ctx.MutableGlobals.[qualified] <- func.Result
-        ctx.GlobalDecls.Add { Name = qualified; Type = stored; Init = WasmGc.Builder.Core.makeNumericZero stored; Mutable = true; Exported = false }
+        declareGlobal ctx qualified func.Result
         ctx.InitSteps.Add(WExpr.GlobalSet(qualified, WExpr.Call(initName, [], func.Result)))
         // known like any function of this file — a reference from another file finds it by (file, name) — but as a value
         let byPath =
@@ -255,12 +267,13 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
                 | Fable.Type.Array _ -> true      // arrays and ResizeArray<T>
                 | _ -> false
             let fields =
-                ent.FSharpFields
+                (instanceFields ent)
                 |> List.map (fun f ->
                     let ty = match mapTypeKnown ctx' f.FieldType with WType.Ref(i, false) when admitsNull f.FieldType -> WType.Ref(i, true) | t -> t
                     { Name = f.Name; Type = ty; Mutable = f.IsMutable })
                 |> List.filter (fun f -> f.Type <> WType.Void)      // a `unit` field has no value to keep
             ctx.TypeDefs.[typeIdx] <- { Name = classDecl.Entity.FullName; Def = WTypeDef.Struct(fields, None) }
+            declareStatics ctx' classDecl
             let ctx'' =
                 (ctx', classDecl.AttachedMembers)
                 ||> List.fold (fun c m ->
@@ -279,7 +292,9 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
         elif ent.IsFSharpUnion then
             let cases = ent.UnionCases
             let isEnumLike = cases |> List.forall (fun c -> c.UnionCaseFields.IsEmpty)
-            if isEnumLike then ctx
+            if isEnumLike then
+                declareStatics ctx classDecl
+                ctx
             else
                 let reserved = reservedSlot ctx classDecl.Entity.FullName
                 let baseIdx = reserved |> Option.defaultValue ctx.TypeDefs.Count
@@ -293,6 +308,7 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
                     addUnionBase ctx classDecl.Entity.FullName
                     cases |> List.iteri (fun i _ ->
                         ctx.TypeDefs.Add({ Name = $"{classDecl.Entity.FullName}#{i}"; Def = WTypeDef.Struct([], Some baseIdx) }))
+                declareStatics ctx'' classDecl
                 cases |> List.iteri (fun i case ->
                     let dataFields =
                         case.UnionCaseFields
@@ -322,36 +338,42 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
             if ent.IsInterface then
                 // register the vtable at the declaration: a value of the interface type (a parameter, a field) is the box,
                 // and a call dispatches, wherever it comes in the compile order relative to any implementation
+                declareStatics ctx classDecl
                 interfaceSlots ctx ent |> Option.iter (fun slots -> VT.getOrRegisterInterface ctx classDecl.Entity.FullName slots |> ignore)
                 ctx
             else
                 // ── Resolve parent type for struct subtyping ─────────────────────────────
                 // WasmGC requires ALL fields (including inherited) to be declared in the
                 // subtype, with the parent's fields appearing first (prefix layout).
+                // `inherit Box<int>(…)`: the parent is that instantiation, which the inherited members take — registered
+                // before this class takes its index, as a supertype comes first
+                let parentIdx =
+                    ent.BaseType
+                    |> Option.bind (fun baseT ->
+                        let instance =
+                            if baseT.GenericArgs.IsEmpty || List.exists hasGenericParam baseT.GenericArgs then None
+                            else
+                                match mapTypeKnown ctx (Fable.Type.DeclaredType(baseT.Entity, baseT.GenericArgs)) with
+                                | WType.Ref(i, _) -> Some i
+                                | _ -> None
+                        instance |> Option.orElseWith (fun () -> Map.tryFind baseT.Entity.FullName ctx.TypeRegistry))
                 let typeIdx = ctx.TypeDefs.Count
                 ctx.TypeDefs.Add({ Name = classDecl.Entity.FullName; Def = WTypeDef.Struct([], None) })    // reserved, see above
                 let ctx' = ctx.WithTypeEntry(classDecl.Entity.FullName, typeIdx)
 
                 // Look up parent struct (skip System.Object / System.Exception from BCL)
                 let parentStructInfo =
-                    match ent.BaseType with
-                    | Some baseT ->
-                        let parentName = baseT.Entity.FullName
-                        // Use ctx (NOT ctx') so we don't find our own self-registered index
-                        // which was added to ctx' before TypeDefs.Add has run.
-                        match Map.tryFind parentName ctx.TypeRegistry with
-                        | Some parentIdx when parentIdx < ctx.TypeDefs.Count ->
-                            match ctx.TypeDefs.[parentIdx].Def with
-                            | WTypeDef.Struct(parentFields, _) -> Some(parentIdx, parentFields)
-                            | _ -> None
-                        | _ -> None
-                    | None -> None
+                    parentIdx
+                    |> Option.bind (fun idx ->
+                        match ctx.TypeDefs.[idx].Def with
+                        | WTypeDef.Struct(parentFields, _) -> Some(idx, parentFields)
+                        | _ -> None)
 
                 // Child's own fields declared in this class body
                 // A class field of reference type is stored nullable: the instance exists before its constructor has
                 // initialised the fields (`let items = Array.zeroCreate 4`), and reads cast back to the declared type.
                 let ownFields =
-                    ent.FSharpFields
+                    (instanceFields ent)
                     |> List.map (fun f ->
                         let ty = match mapTypeKnown ctx' f.FieldType with WType.Ref(i, _) -> WType.Ref(i, true) | t -> t
                         // mutable in the struct whatever F# says: the constructor body assigns every field once
@@ -365,6 +387,7 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
                     | None -> ownFields, None
 
                 ctx.TypeDefs.[typeIdx] <- { Name = classDecl.Entity.FullName; Def = WTypeDef.Struct(allFields, superTypeOpt) }
+                declareStatics ctx' classDecl
                 // ── Synthesize constructor: takes field values, returns struct.new ──
                 // Fable's constructor body is OOP/JS-style (field sets); we replace
                 // it with a direct struct.new that matches the struct field layout.
@@ -439,9 +462,8 @@ let private raiseHelpers (ctx: Ctx) (called: System.Collections.Generic.HashSet<
     [ for name in called |> Seq.filter (fun n -> n.StartsWith(RaisePrefix, System.StringComparison.Ordinal)) |> Seq.sort ->
         let error = name.Substring RaisePrefix.Length
         let message = netMessages |> Map.tryFind error |> Option.defaultValue "Exception of type was thrown."
-        let text = WExpr.ArrayNewFixed(StringTypeIdx, [ for c in message -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
         { Name = name; Params = []; Result = WType.Void; Locals = []
-          Body = FSharpCoreReplacements.throwObject (FSharpCoreReplacements.exceptionObject ctx error text)
+          Body = FSharpCoreReplacements.throwObject (FSharpCoreReplacements.exceptionObject ctx error (stringLiteral message))
           Exported = false } ]
 
 /// Build the final WModule from accumulated ctx state.
@@ -585,10 +607,19 @@ let processFileIntoCtx (ctx: Ctx) (com: ICompilerCore) (file: Fable.File) (isLas
             // name already — `let tests` in several test modules is legal F#; the later ones are prefixed like library functions
             let taken (name: string) = baseCtx.KnownFuncs.ContainsKey name || baseCtx.MutableGlobals.ContainsKey name
             { baseCtx with FuncNameAlias = collectMembers taken Map.empty file.Declarations }
-    preScanGenerics ctx file.Declarations
+    let declarations, genericOwners =
+        let isGeneric (e: EntityRef) = com.GetEntity(e).GenericParameters |> List.exists (fun p -> not p.IsMeasure)
+        let declarations, fields, generic = FableNormalize.staticFields stem isGeneric file.Declarations
+        ctx.StaticFields.Clear()
+        for KeyValue(owner, ofType) in fields do ctx.StaticFields.[owner] <- ofType
+        declarations, generic
+    for owner in genericOwners do
+        WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics $"`static let` / `static member val` in the generic type {owner}"
+            "Keep the value in a module, or in a type without type parameters."
+    preScanGenerics ctx declarations
     // the builder of the structural `=`, `compare` and `hash` asks the dispatch for the bindings of a Set or a Map it meets as a field or an element
     collectionBindingsHook <- fun c w -> TransformDispatch.collectionBindings c transformExpr w
-    for decl in file.Declarations do
+    for decl in declarations do
         for name in FableNormalize.assignedIdents decl do
             ctx.AssignedIdents.Add name |> ignore
 
@@ -596,10 +627,10 @@ let processFileIntoCtx (ctx: Ctx) (com: ICompilerCore) (file: Fable.File) (isLas
     // Build ScopeMaps for all member functions so Scope.resolve can distinguish
     // LocalGet vs CapturedVar correctly in Phase 3.
     // Must run BEFORE processDecl so ctx.ScopeMaps is populated on first use.
-    let scopeMaps = WasmGc.Pipeline.ScopeAnalyzer.analyzeModuleScope ctx file.Declarations
+    let scopeMaps = WasmGc.Pipeline.ScopeAnalyzer.analyzeModuleScope ctx declarations
     let ctx = { ctx with ScopeMaps = Map.fold (fun m k v -> Map.add k v m) ctx.ScopeMaps scopeMaps }
 
-    (reserveTypes ctx file.Declarations, file.Declarations) ||> List.fold processDecl
+    (reserveTypes ctx declarations, declarations) ||> List.fold processDecl
 
 
 /// Compile one file from scratch, producing a WModule. Used for single-file projects

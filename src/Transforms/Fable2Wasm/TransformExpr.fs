@@ -18,6 +18,7 @@ module Q  = WasmGc.Util.FableQuery
 
 open WasmGc.Transforms.MathMap
 open WasmGc.Transforms.ArrayReplacements
+open WasmGc.Transforms.Show
 
 open TransformConstruct
 open TransformClosures
@@ -113,24 +114,24 @@ let private lambdaUse (name: string) (e: Fable.Expr) : (Fable.Type * (Ident -> (
     | _ -> None
 
 /// What the type parameters of a let-bound generic lambda are, where it is used at the type `applied`.
-let private instanceAt (ctx: Ctx) (ident: Ident) (applied: Fable.Type) : Map<string, WType> =
+let private instanceAt (ctx: Ctx) (ident: Ident) (applied: Fable.Type) : Map<string, Fable.Type> =
     // an instance that names a type parameter of the enclosing function is as good as a concrete one in a specialisation: it is known there
     let known (t: Fable.Type) = genericParamNames t |> List.forall ctx.TypeSubst.ContainsKey
     unify ident.Type applied Map.empty
     |> Map.filter (fun name t -> not (ctx.TypeSubst.ContainsKey name) && known t)
-    |> Map.map (fun _ t -> mapTypeKnown ctx t)
+    |> Map.map (fun _ t -> substitute ctx.FableSubst t)
 
 /// Two instances that say the same about every parameter both of them name are one.
-let private agree (a: Map<string, WType>) (b: Map<string, WType>) =
-    a |> Map.forall (fun name t -> match Map.tryFind name b with Some other -> other = t | None -> true)
+let private agree (a: Map<string, Fable.Type>) (b: Map<string, Fable.Type>) =
+    a |> Map.forall (fun name t -> match Map.tryFind name b with Some other -> typeKey other = typeKey t | None -> true)
 
 /// A let-bound generic lambda — `let mk id kind f = f (newNode id kind)` has the result of `f` as its type parameter `'a` — has a closure signature of concrete
 /// types only.  They are what its uses in `body` state (`mk 1 KLabel (fun n -> …)` returns a `Node`): the instances they ask for, each with a type it is used at.
 /// Empty for a lambda that is not generic, or whose uses state nothing.
-let private lambdaInstances (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (body: Fable.Expr) : (Map<string, WType> * Fable.Type) list =
+let private lambdaInstances (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (body: Fable.Expr) : (Map<string, Fable.Type> * Fable.Type) list =
     match value with
     | (Fable.Expr.Lambda _ | Fable.Expr.Delegate _) when not ident.IsMutable && hasGenericParam ident.Type ->
-        let mutable instances : (Map<string, WType> * Fable.Type) list = []
+        let mutable instances : (Map<string, Fable.Type> * Fable.Type) list = []
         body
         |> Fable.Transforms.AST.visitFromInsideOut (fun e ->
             match lambdaUse ident.Name e with
@@ -150,12 +151,14 @@ let private lambdaInstances (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (body:
     | _ -> []
 
 /// The context a lambda of that instance is compiled in.
-let private instantiated (ctx: Ctx) (subst: Map<string, WType>) : Ctx =
-    { ctx with TypeSubst = subst |> Map.fold (fun m name t -> Map.add name t m) ctx.TypeSubst }
+let private instantiated (ctx: Ctx) (subst: Map<string, Fable.Type>) : Ctx =
+    { ctx with
+        TypeSubst = subst |> Map.fold (fun m name t -> Map.add name (mapTypeKnown ctx t) m) ctx.TypeSubst
+        FableSubst = subst |> Map.fold (fun m name t -> Map.add name t m) ctx.FableSubst }
 
 /// `let f = <generic lambda> in body` used at several instances (`styled (fun s -> s.Level)` and `styled (fun s -> s.List)`): a closure has one signature, so
 /// each instance is a binding of its own, and every use names the one it asks for.
-let private bindingPerInstance (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (body: Fable.Expr) (instances: (Map<string, WType> * Fable.Type) list)
+let private bindingPerInstance (ctx: Ctx) (ident: Ident) (value: Fable.Expr) (body: Fable.Expr) (instances: (Map<string, Fable.Type> * Fable.Type) list)
     : (Ident * Fable.Expr * Ctx) list * Fable.Expr =
     let binders =
         instances |> List.mapi (fun i (subst, at) -> { ident with Name = ident.Name + "~" + string i; Type = at }, subst)
@@ -183,21 +186,17 @@ let private valueInstantiation (ctx: Ctx) (ident: Ident) (value: Fable.Expr) : C
             unify ident.Type value.Type Map.empty
             |> Map.filter (fun name t -> not (ctx.TypeSubst.ContainsKey name) && known t)
         if fresh.IsEmpty then ctx
-        else { ctx with TypeSubst = fresh |> Map.fold (fun m name t -> Map.add name (mapTypeKnown ctx t) m) ctx.TypeSubst }
+        else instantiated ctx (fresh |> Map.map (fun _ t -> substitute ctx.FableSubst t))
 
 /// The index of the field `name` in the struct of the declared type `typeIdx` (an entity applied to `genericArgs`).  A subtype repeats the fields of its parent
 /// first, so its own fields start after them: counted in the parent's struct, because the parent entity's F# fields leave out what a library class keeps in
 /// its constructor (`System.Exception`'s message), and an exception of the program, a subtype of it, has its payload after that.  A field of type `unit` has no
 /// slot in the struct, so the fields before `name` count only when they hold a value.
 let private structFieldIndex (ctx: Ctx) (typeIdx: int) (ent: Fable.Entity) (genericArgs: Fable.Type list) (name: string) : int =
-    let parentFieldCount =
-        match ctx.TypeDefs.[typeIdx].Def with
-        | WTypeDef.Struct(_, Some parentIdx) ->
-            (match ctx.TypeDefs.[parentIdx].Def with WTypeDef.Struct(fields, _) -> fields.Length | _ -> 0)
-        | _ -> 0
-    let before = fieldTypesOf ctx ent genericArgs ent.FSharpFields |> List.takeWhile (fun (f, _) -> f.Name <> name)
+    let parentFieldCount = inheritedFieldCount ctx typeIdx
+    let before = fieldTypesOf ctx ent genericArgs (instanceFields ent) |> List.takeWhile (fun (f, _) -> f.Name <> name)
     // a name the entity does not list (a field of a library class) keeps the first slot after the parent's, as it always did
-    let own = if before.Length = ent.FSharpFields.Length then 0 else before |> List.filter (fun (_, t) -> t <> WType.Void) |> List.length
+    let own = if before.Length = (instanceFields ent).Length then 0 else before |> List.filter (fun (_, t) -> t <> WType.Void) |> List.length
     parentFieldCount + own
 
 let rec transformExpr (ctx: Ctx) (expr: Fable.Expr) : WExpr =
@@ -322,7 +321,7 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
                 match rest with
                 | [] -> transformExpr ctx body
                 | (binder, value, own) :: more ->
-                    let wValue = transformExpr { ctx with TypeSubst = own.TypeSubst } value
+                    let wValue = transformExpr { ctx with TypeSubst = own.TypeSubst; FableSubst = own.FableSubst } value
                     let ty = mapTypeKnown own binder.Type
                     WExpr.Let(binder.Name, wValue, bind (ctx.WithLocal(binder.Name, ty)) more)
             bind ctx bindings
@@ -819,7 +818,7 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
                 [ for k in 0 .. nSpecs - 1 do
                     yield emitLit partsList.[k]
                     if k < args.Length then
-                        yield formatField ctx specsList.[k] (Q.isUnsignedInt args.[k].Type) (transformExpr ctx args.[k]) ]
+                        yield formatField ctx specsList.[k] (unboxed args.[k]).Type (transformExpr ctx (unboxed args.[k])) ]
             let lastPart = if List.isEmpty partsList then "" else List.last partsList
             let segments = holeParts @ [emitLit lastPart]
             let formattedStr =
@@ -869,14 +868,19 @@ and private transformExprCore (ctx: Ctx) (expr: Fable.Expr) : WExpr =
     // ── Try/Catch ─────────────────────────────────────────
     | Fable.Expr.TryCatch(body, catch, finalizer, _range) ->
         let wBody = transformExpr ctx body
-        let wCatch = catch |> Option.map (fun (ident, expr) ->
-            // Type the catch ident as anyref so TypeTest (ref.test) works against typed exceptions.
-            // The ident value is loaded from $fsharp_exn_carrier at the start of the handler.
-            let ctxWithIdent = ctx.WithLocal(ident.Name, WType.AnyRef)
-            let wHandlerExpr = transformExpr ctxWithIdent expr
-            let wHandlerWithCarrier =
-                WExpr.Let(ident.Name, globalGet "$fsharp_exn_carrier" WType.AnyRef, wHandlerExpr)
-            ident.Name, wHandlerWithCarrier)
+        let wCatch = catch |> Option.map (fun (ident, handler) ->
+            // The thrown object is in $fsharp_exn_carrier.  The handler's ident gets the type the program gives it, `exn`, so that it goes
+            // wherever an exception goes: everything the program throws is one.  A JavaScript error leaves no object there: it arrives as an
+            // exception of its own.  Without the base library `exn` has no struct, and the value stays untyped.
+            let carrier = globalGet "$fsharp_exn_carrier" WType.AnyRef
+            let caughtType, caught =
+                match Map.tryFind Net.Exception ctx.TypeRegistry with
+                | Some idx ->
+                    let typed = WType.Ref(idx, false)
+                    let fromHost = FSharpCoreReplacements.exceptionObject ctx Net.Exception (stringLiteral "A host error was thrown.")
+                    typed, WExpr.If(WExpr.RefIsNull carrier, fromHost, WExpr.Cast(carrier, typed), typed)
+                | None -> WType.AnyRef, carrier
+            ident.Name, WExpr.Let(ident.Name, caught, transformExpr (ctx.WithLocal(ident.Name, caughtType)) handler))
         let wFinally = finalizer |> Option.map (transformExpr ctx)
         // `mapTypeKnown`, not `mapType`: a `try … with` that yields a record or union is typed as that struct, not as an i32
         let ty = mapTypeKnown ctx body.Type

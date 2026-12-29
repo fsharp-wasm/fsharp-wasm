@@ -31,6 +31,8 @@
     <!-- the software transcendentals (asin, acos, atan, sinh, cosh, tanh) that the backend calls -->
     <Compile Include="$(FSharpWasmCoreDir)/Math/MathHelpers.fs" />
     <Compile Include="$(FSharpWasmCoreDir)/Math/ParseHelpers.fs" />
+    <!-- the layout of %A; .NET has its own -->
+    <Compile Include="$(FSharpWasmCoreDir)/Text/ShowHelpers.fs" Condition="'$(FABLE_COMPILER_WASMGC)' == 'True'" />
     <Compile Include="QuickTestWasmGc.fs" />
   </ItemGroup>
 

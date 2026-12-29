@@ -46,6 +46,7 @@ open System.Collections.Generic
 open WasmGc.Core
 open Fable.AST.Fable
 open Fable.Transforms // AutoOpen `AST` module: visit, visitFromInsideOut
+open WasmGc.Transforms.Show
 
 module FableNormalize =
 
@@ -250,6 +251,17 @@ module FableNormalize =
         | Value((NumberConstant _ | StringConstant _ | BoolConstant _ | CharConstant _ | UnitConstant), _) -> true
         | _ -> false
 
+    /// A value made of atoms only (`(1, "a")`, `[ 1; 2 ]`, `None`, a record literal): making it later has no effect that could be seen.
+    let rec private isConstruction (e: Expr) =
+        isAtom e
+        || match e with
+           | TypeCast(inner, _) -> isConstruction inner
+           | Value((Null _ | NewOption(None, _, _) | NewList(None, _)), _) -> true
+           | Value(NewOption(Some v, _, _), _) -> isConstruction v
+           | Value(NewList(Some(head, tail), _), _) -> isConstruction head && isConstruction tail
+           | Value((NewTuple(vs, _) | NewRecord(vs, _, _) | NewUnion(vs, _, _, _) | NewArray(ArrayValues vs, _, _)), _) -> List.forall isConstruction vs
+           | _ -> false
+
     // ─────────────────────────────────────────────────────────────
     // What the uses of a generalised local say its type parameters are (passes 0 and 3).
     // ─────────────────────────────────────────────────────────────
@@ -279,7 +291,7 @@ module FableNormalize =
     /// A lambda moves to its one use with the types that use states: `let make x = Ok x` has the error for a type parameter of its own, and
     /// left at it the closure is not the one the use takes (an illegal cast when it is called).
     let private atItsUse (ident: Ident) (value: Expr) (body: Expr) : Expr =
-        if not (TransformDispatch.hasGenericParam ident.Type) then value
+        if not (hasGenericParam ident.Type) then value
         else
             let says (name: string, t: Type) : bool =
                 match t with
@@ -299,7 +311,8 @@ module FableNormalize =
     let private inlinable (i: Ident) (value: Expr) (body: Expr) =
         not i.IsMutable
         && (match value with
-            | Q.PrintfApply(_, _, applied) -> List.forall isAtom applied
+            // (a formatter that stays bound with a value in it would format with what it has and be called with the rest)
+            | Q.PrintfApply(_, _, applied) -> List.forall isAtom applied || countRefs i.Name body = 1 && List.forall isConstruction applied
             | _ -> isLambda value && countRefs i.Name body = 1 && countRefs i.Name value = 0)   // not a `let rec`
 
     /// Top-down on purpose: substituting `clo` exposes `let clo_1 = <formatter> a` one level further in,
@@ -552,9 +565,9 @@ module FableNormalize =
 
     let private specialiseLocal (e: Expr) : Expr =
         match e with
-        | Let(ident, (Lambda _ | Delegate _ as value), body) when not ident.IsMutable && TransformDispatch.hasGenericParam ident.Type ->
+        | Let(ident, (Lambda _ | Delegate _ as value), body) when not ident.IsMutable && hasGenericParam ident.Type ->
             // a use that states every type parameter it has (and not by naming a parameter of the function it is in)
-            let known (m: Map<string, Type>) : bool = not m.IsEmpty && m |> Map.forall (fun _ t -> t <> Type.Any && not (TransformDispatch.hasGenericParam t))
+            let known (m: Map<string, Type>) : bool = not m.IsEmpty && m |> Map.forall (fun _ t -> t <> Type.Any && not (hasGenericParam t))
             let distinct = instancesOf ident body |> List.filter known |> List.distinct
             if distinct.Length < 2 then e
             else
@@ -641,6 +654,42 @@ module FableNormalize =
     /// Tuples that are only taken apart go away here too: `d.TryGetValue(k, &v)` becomes the tuple `(found, v)` only in
     /// Fable's own transforms.
     let finishDeclaration (decl: Declaration) : Declaration = mapBodies (fun _ -> inlineStreams >> foreachLoops >> inlineStreams >> scalarTuples) decl
+
+    /// A static field of a type (`static let`, `static member val`, `static val`) is a module value under another name.  Fable reads and
+    /// writes it as a field of the type's name (`H.Count@`); here it becomes the mutable value `<file>_H_Count@`, so that globals,
+    /// initialisation order and closures treat it like any other.  Returns the declarations, the fields of each type (by its
+    /// declaration name), and the generic types among them: .NET keeps a field per instantiation, which one global cannot do.
+    let staticFields (file: string) (isGeneric: EntityRef -> bool) (decls: Declaration list) : Declaration list * Map<string, (string * Type) list> * string list =
+        let rec classes decls =
+            decls |> List.collect (function
+                | ClassDeclaration c -> [ c.Name, c.Entity ]
+                | ModuleDeclaration m -> classes m.Members
+                | _ -> [])
+        let owners = Map.ofList (classes decls)
+        let fields = System.Collections.Generic.Dictionary<string, string * Type>()   // global name → (type's name, field type)
+        let generic = System.Collections.Generic.HashSet<string>()
+
+        let field (owner: Ident) (name: string) (typ: Type) =
+            let entity = owners.[owner.Name]
+            if isGeneric entity then generic.Add entity.FullName |> ignore
+            let id = { owner with Name = $"{file}_{owner.Name}_{name}"; Type = typ; IsMutable = true }
+            fields.TryAdd(id.Name, (owner.Name, typ)) |> ignore
+            id
+
+        let isOwner (i: Ident) = i.Type = Type.Any && owners.ContainsKey i.Name
+        let rewrite =
+            visitFromInsideOut (function
+                | Get(IdentExpr owner, FieldGet info, typ, _) when isOwner owner ->
+                    if typ = Type.Unit then Value(UnitConstant, None) else IdentExpr(field owner info.Name typ)
+                | Set(IdentExpr owner, FieldSet name, typ, value, range) when isOwner owner ->
+                    if typ = Type.Unit then value else Set(IdentExpr(field owner name typ), ValueSet, typ, value, range)
+                | e -> e)
+
+        let decls = if owners.IsEmpty then decls else List.map (mapBodies (fun _ -> rewrite)) decls
+        let byType =
+            (Map.empty, fields)
+            ||> Seq.fold (fun m (KeyValue(name, (owner, typ))) -> Map.add owner ((name, typ) :: (Map.tryFind owner m |> Option.defaultValue [])) m)
+        decls, byType, List.ofSeq generic
 
     /// Is the mutable local `name` both assigned and used inside a closure within `body`? (The analysis is in FreeVars, which the fusion of comprehensions needs as well.)
     let capturedAndAssigned (name: string) (body: Expr) : bool = WasmGc.Runtime.FreeVars.capturedAndAssigned name body

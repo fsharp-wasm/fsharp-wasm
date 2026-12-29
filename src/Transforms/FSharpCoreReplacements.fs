@@ -168,7 +168,7 @@ let tryHandleException (ctx: Ctx) (selector: string) (wArgs: WExpr list) (ty: WT
     exnFullName
     |> Option.map (fun fullName ->
         // the first argument is the message; no argument, the empty one
-        exceptionObject ctx fullName (List.tryHead wArgs |> Option.defaultWith (fun () -> WExpr.ArrayNewFixed(StringTypeIdx, [], WType.Ref(StringTypeIdx, false)))))
+        exceptionObject ctx fullName (List.tryHead wArgs |> Option.defaultWith (fun () -> stringLiteral "")))
 
 /// `e.Message` of an exception whose class is not part of the program (there is no base library, so no `System.Exception` class): its struct is
 /// the one that `failwith`, `failwithf` and `Exception(msg)` make, and the message is its first field.  The cast holds for what those make; an
