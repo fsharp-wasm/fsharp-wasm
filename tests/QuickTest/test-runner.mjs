@@ -1363,6 +1363,7 @@ check("reraise under typed patterns and nested handlers", 7093004, exp.testRerai
 check("Message of an F# exception, as .NET has it", 399093, exp.testExceptionMessage());
 check("Message on the static type of an F# exception", 683607, exp.testTypedExceptionMessage());
 check("typed catch cases that read their own class's fields, and down a class hierarchy", 943144262, exp.testTypedCatchFields());
+check("a record struct is copied: writes, byrefs, static and module values", 31139, exp.testStructCopies());
 check("lists of class instances are compared by identity", 127, exp.testClassListEquality());
 check("structs that are no records: members, generic, val fields, interface, keys", 511, exp.testStructMembers());
 
