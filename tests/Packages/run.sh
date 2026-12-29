@@ -24,6 +24,7 @@ dotnet pack "$DIR/cache" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
 dotnet pack "$DIR/tea" -c Release -o "$DIR/feed" --nologo -v q > /dev/null
 # the base library as a package, from the checkout of it that this repository carries (a version of its own, so that no released package is what is tested)
 dotnet pack "$ROOT/core/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release -p:Version=0.0.1-fixture -o "$DIR/feed" --nologo -v q > /dev/null
+dotnet pack "$ROOT/core/FSharp.Wasm.Core/FSharp.Wasm.Core.fsproj" -c Release -p:Version=0.0.2-fixture -o "$DIR/feed" --nologo -v q > /dev/null   # and a newer one (the fifth program)
 # the same sources once more, as a library that names the base library as its dependency (restored from the feed that was just made)
 dotnet pack "$DIR/cache" -c Release -p:WithCoreDependency=true -p:PackageId=Fixture.CacheDep -p:RestoreAdditionalProjectSources="$DIR/feed" -o "$DIR/feed" --nologo -v q > /dev/null
 dotnet pack "$DIR/top" -c Release -p:RestoreAdditionalProjectSources="$DIR/feed" -o "$DIR/feed" --nologo -v q > /dev/null
@@ -72,3 +73,13 @@ echo "==> Compiling the program that has the base library only through a library
 dotnet "$CLI" . --outDir out --noCache
 if command -v wasm-tools >/dev/null; then wasm-tools validate out/consumer4.wasm --features gc; fi
 node "$HERE/check-cache.mjs" out/consumer4.wasm
+
+# the fifth program: a project reference restores a base library of its own, older than the program's (a submodule that was not raised with the program).  NuGet gives .NET
+# the program's version; the module has to be built from that one too, not from both (duplicate types, 2026-12-29).
+cp -r "$HERE/Consumer5" "$DIR/five"
+cp "$DIR/app/nuget.config" "$DIR/five/"
+cd "$DIR/five/App"
+echo "==> Compiling the program whose project reference restores an older base library..."
+dotnet "$CLI" . --outDir out --noCache
+if command -v wasm-tools >/dev/null; then wasm-tools validate out/consumer5.wasm --features gc; fi
+node "$HERE/check-cache.mjs" out/consumer5.wasm
