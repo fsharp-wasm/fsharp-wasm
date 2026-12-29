@@ -1356,6 +1356,9 @@ check("omitted optional arguments of a constructor and a method", 1, exp.testOmi
 check("%A, %O and string of structured values", 22, exp.testShowStructured());
 check("static let, static member val, static val", -1422581507, exp.testStaticFields());
 check("a caught exception stored, listed and passed on", 11321, exp.testCaughtExceptionAsValue());
+check("messages of argument exceptions name the parameter", 511, exp.testArgumentExceptionMessages());
+check("exn in a list and a record, own field of a derived class", 7433, exp.testExceptionsInDataAndDerivedFields());
+check("reraise under typed patterns and nested handlers", 7093004, exp.testReraise());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
