@@ -1360,6 +1360,7 @@ check("messages of argument exceptions name the parameter", 511, exp.testArgumen
 check("exn in a list and a record, own field of a derived class", 7433, exp.testExceptionsInDataAndDerivedFields());
 check("reraise under typed patterns and nested handlers", 7093004, exp.testReraise());
 check("Message of an F# exception, as .NET has it", 399093, exp.testExceptionMessage());
+check("lists of class instances are compared by identity", 127, exp.testClassListEquality());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
