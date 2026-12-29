@@ -333,6 +333,7 @@ let rec dumpModule (decls: Declaration list) : string =
     |> List.collect (function
         | Declaration.MemberDeclaration md -> [ dumpFuncDecl md ]
         | Declaration.ModuleDeclaration m -> [ dumpModule m.Members ]
+        | Declaration.ActionDeclaration a -> [ "[Action]\n" + dumpExpr 2 a.Body ]
         | Declaration.ClassDeclaration c ->
             // the class's constructor is not a member: it is what initialises the fields (`let` bindings of the class)
             [ yield $"[Class] %s{c.Entity.FullName}"
@@ -342,8 +343,7 @@ let rec dumpModule (decls: Declaration list) : string =
               match c.BaseCall with
               | Some call -> yield "  BaseCall:\n" + dumpExpr 4 call
               | None -> ()
-              for m in c.AttachedMembers do yield "  " + (dumpFuncDecl m).Replace("\n", "\n  ") ]
-        | _ -> [])
+              for m in c.AttachedMembers do yield "  " + (dumpFuncDecl m).Replace("\n", "\n  ") ])
     |> String.concat "\n\n"
 
 /// Write the Fable AST dump to a file.

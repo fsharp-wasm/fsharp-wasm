@@ -6,6 +6,7 @@ open Fable.AST.Fable
 open WasmGc.Core.AST
 open WasmGc.Runtime.Types
 open WasmGc.Builder.Core
+open WasmGc.Transforms.Show
 
 module VT = WasmGc.Runtime.VTable
 
@@ -140,17 +141,7 @@ let rec transformValue (ctx: Ctx) (kind: ValueKind) (eval: Ctx -> Fable.Expr -> 
         let emitStr (s: string) =
             if s.Length = 0 then WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)
             else WExpr.ArrayNewFixed(StringTypeIdx, s |> Seq.map (fun c -> WExpr.Const(WConst.I32(int c))) |> Seq.toList, strRef)
-        let holeToStr (h: Fable.Expr) =
-            let wh = eval ctx h
-            match exprWType wh with
-            | WType.Ref(idx, _) when idx = StringTypeIdx -> wh
-            | WType.I32 -> WExpr.Call(ctx.UseHelper("$intToStr"), [wh], strRef)
-            | WType.I64 -> WExpr.Call(ctx.UseHelper("$intToStr"), [WExpr.Unary(WUnaryOp.WrapI64, wh, WType.I32)], strRef)
-            | WType.F64 -> WExpr.Call(ctx.UseHelper("$floatToStr"), [wh; WExpr.Const(WConst.I32 0)], strRef)
-            | WType.F32 ->
-                let wf64 = WExpr.Unary(WUnaryOp.PromoteF32, wh, WType.F64)
-                WExpr.Call(ctx.UseHelper("$floatToStr"), [wf64; WExpr.Const(WConst.I32 1)], strRef)
-            | _ -> WExpr.Call(ctx.UseHelper("$intToStr"), [wh], strRef)
+        let holeToStr (h: Fable.Expr) = valueToString ctx (unboxed h).Type (eval ctx (unboxed h))
         // Build list: [part0; holeStr0; part1; holeStr1; ...; partN]
         let nHoles = List.length holes
         let partsForHoles = if nHoles = 0 then [] else List.take nHoles parts

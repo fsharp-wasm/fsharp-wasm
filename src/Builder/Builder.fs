@@ -67,6 +67,10 @@ type LabelGen(prefix: string) =
 
 // ── Constants ────────────────────────────────────────────────────────────────
 let inline i32Const (n: int)     = WExpr.Const(WConst.I32 n)
+
+/// The string object of a literal.
+let stringLiteral (text: string) : WExpr =
+    WExpr.ArrayNewFixed(StringTypeIdx, [ for c in text -> i32Const (int c) ], WType.Ref(StringTypeIdx, false))
 let inline i64Const (n: int64)   = WExpr.Const(WConst.I64 n)
 let inline f32Const (v: float32) = WExpr.Const(WConst.F32 v)
 let inline f64Const (v: float)   = WExpr.Const(WConst.F64 v)

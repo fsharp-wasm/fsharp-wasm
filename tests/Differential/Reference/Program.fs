@@ -108,6 +108,11 @@ let main argv =
     let env name (d: int) = match Environment.GetEnvironmentVariable name with | null | "" -> d | v -> int v
     let cases, seed = env "DIFF_CASES" 300, env "DIFF_SEED" 12345
     let asm = Assembly.LoadFrom(Path.GetFullPath dll)
+    // An Exe initialises the values and static fields of its last file when `main` runs; wasm does it in its start function.  Run it once,
+    // so that the functions called by reflection see the program as it is when it runs.
+    match asm.EntryPoint with
+    | null -> ()
+    | entry -> entry.Invoke(null, Array.init (entry.GetParameters().Length) (fun _ -> box [||])) |> ignore
 
     let functions =
         asm.GetTypes()

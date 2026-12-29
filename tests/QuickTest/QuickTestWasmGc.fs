@@ -6865,3 +6865,83 @@ let testNamesakeFunctions () : int =
           digits (Seq.mapi2 (fun i a b -> i * 100 + a * 10 + b) s [ 4; 5 ]); Seq.foldBack2 (fun a b acc -> acc * 100 + a * 10 + b) s [ 4; 5 ] 0
           digits (Seq.map (fun (a, b, c) -> a * 100 + b * 10 + c) (Seq.zip3 s [ 4; 5; 6 ] [ 7; 8 ])) ]
 
+
+// ── %A, %O and string of structured values ──────────────────────────────────
+type ShRec = { ShId: int; ShName: string }
+type ShShape = ShDot | ShBox of w: float * h: float | ShTag of string
+
+let private shText (x: 'T) : string = sprintf "%A" x
+
+let private shMatching (checks: (string * string) list) : int =
+    checks |> List.sumBy (fun (actual, expected) -> if actual = expected then 1 else 0)
+
+let testShowStructured () : int =
+    let r = { ShId = 1; ShName = "x" }
+    shMatching [
+        sprintf "%A" r, "{ ShId = 1\n  ShName = \"x\" }"
+        sprintf "%A" (Some 3), "Some 3"
+        sprintf "%A" (Some(Some -1)), "Some (Some -1)"
+        sprintf "%A" [ 1; 2; 3 ], "[1; 2; 3]"
+        sprintf "%A" ([]: int list), "[]"
+        sprintf "%A" (1, "a"), "(1, \"a\")"
+        sprintf "%A" [| ShDot; ShBox(1.0, 2.5); ShTag "t" |], "[|ShDot; ShBox (1.0, 2.5); ShTag \"t\"|]"
+        sprintf "%A" (true, 'c', 1.5, 2L, 3uy, 4u, 5.0f), "(true, 'c', 1.5, 2L, 3uy, 4u, 5.0f)"
+        sprintf "%A" (Set.ofList [ 2; 1 ], Map.ofList [ 1, "a" ]), "(set [1; 2], map [(1, \"a\")])"
+        sprintf "%0A" r, "{ ShId = 1 ShName = \"x\" }"
+        string (sprintf "%A" [ 1 .. 120 ]).Length, "401"
+        sprintf "%O %O" (1, "a") (Some 2), "(1, a) Some(2)"
+        sprintf "[%O]" (None: int option), "[<null>]"
+        "[" + string (None: int option) + "]", "[]"
+        string [ 1; 2; 3; 4 ], "[1; 2; 3; ... ]"
+        $"{[ 1; 2 ]} {r.ShId} {true} {1.5}", "[1; 2] 1 True 1.5"
+        $"%d{42}-%s{r.ShName} %A{Some r.ShName}", "42-x Some \"x\""
+        shText r, "{ ShId = 1\n  ShName = \"x\" }"
+        shText 'z', "'z'"
+        shText "s", "\"s\""
+        shText 2.0, "2.0"
+        (try failwithf "bad %A" (Some "v") with ex -> ex.Message), "bad Some \"v\""
+    ]
+
+// ── static let, static member val, static val ───────────────────────────────
+type ShCounter() =
+    static let mutable hits = 0
+    static let table = [| 10; 20 |]
+    static member Hit() = hits <- hits + 1; hits + table.Length
+    static member val Start = 40 + 2
+    static member val Label = "n" with get, set
+
+type ShMade(n: int) =
+    static let made = ref 0
+    do made.Value <- made.Value + 1
+    member _.N = n
+    static member Made = made.Value
+    static member val Zero : ShMade = ShMade 0
+
+type ShOrigin = { ShX: int } with
+    static member val Origin = { ShX = 7 }
+
+type ShTotal() =
+    [<DefaultValue>] static val mutable private total: int
+    static member Add(n: int) = ShTotal.total <- ShTotal.total + n; ShTotal.total
+
+let testStaticFields () : int =
+    ShCounter.Label <- "mm"
+    let first = ShCounter.Hit()
+    let second = ShCounter.Hit()
+    let made = ShMade 5
+    [ first; second; ShCounter.Start; ShCounter.Label.Length; made.N; ShMade.Zero.N; ShMade.Made; ShOrigin.Origin.ShX; ShTotal.Add 3; ShTotal.Add 4 ]
+    |> List.fold (fun acc n -> acc * 31 + n) 0
+
+// ── a caught exception goes wherever an exception goes ──────────────────────
+exception ShBoom of string
+type ShHolder = { mutable ShLast: exn }
+
+let private shMessage (e: exn) : string = e.Message
+
+let testCaughtExceptionAsValue () : int =
+    let holder = { ShLast = System.Exception "none" }
+    let stored = try failwith "a" with ex -> holder.ShLast <- ex; ex
+    let listed = try failwith "bb" with ex -> [ ex ]
+    let passed = try raise (System.InvalidOperationException "ccc") with ex -> shMessage ex
+    let tested = try raise (ShBoom "x") with :? System.ArgumentException -> 0 | ShBoom m -> m.Length
+    holder.ShLast.Message.Length + 10 * listed.Head.Message.Length + 100 * passed.Length + 1000 * tested + 10000 * stored.Message.Length

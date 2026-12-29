@@ -130,6 +130,7 @@
     <Compile Include="Transforms/CheckedOps.fs" />
     <Compile Include="Transforms/FSharpCoreReplacements.fs" />
     <Compile Include="Transforms/TransformHelpers.fs" />
+    <Compile Include="Transforms/Show.fs" />
     <Compile Include="Transforms/BigIntMap.fs" />
 
     <!-- New modularized Fable2Wasm components -->

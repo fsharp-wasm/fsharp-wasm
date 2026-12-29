@@ -1353,6 +1353,10 @@ check("a struct union's default: TryGetValue and defaultof", 1, exp.testStructUn
 
 check("omitted optional arguments of a constructor and a method", 1, exp.testOmittedOptional());
 
+check("%A, %O and string of structured values", 22, exp.testShowStructured());
+check("static let, static member val, static val", -1422581507, exp.testStaticFields());
+check("a caught exception stored, listed and passed on", 11321, exp.testCaughtExceptionAsValue());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

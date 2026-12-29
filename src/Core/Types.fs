@@ -150,6 +150,16 @@ type Ctx =
         /// Empty outside generic function bodies.
         /// Key: F# generic param name ("T", "U", ...); Value: concrete WType.
         TypeSubst: Map<string, WType>
+        /// The same parameters as F# types: what `TypeSubst` does not tell (`bool`, `char` and `int` are one WebAssembly type) and `%A` and `ToString` have to know.
+        FableSubst: Map<string, Fable.Type>
+        /// Set when the specialisation being compiled read `FableSubst`: its code is for these F# types, not only for their WebAssembly types.
+        UsedFableTypes: bool ref
+        /// Such a specialisation (by name) → the F# types it was made for.
+        FableSpecs: System.Collections.Generic.Dictionary<string, string>
+        /// The static fields of the types of the file being compiled, by the type's declaration name (FableNormalize.staticFields)
+        StaticFields: System.Collections.Generic.Dictionary<string, (string * Fable.AST.Fable.Type) list>
+        /// The functions that show the parts of a value (`Show.fs`): what each is for → its name.
+        Shows: System.Collections.Generic.Dictionary<string, string>
         /// Mutable locals that a closure captures AND something assigns: name → the type of the value.  They live in a
         /// shared ref cell (`Locals` holds the cell), read through `struct.get` and written through `struct.set`.
         BoxedLocals: Map<string, WType>
@@ -334,6 +344,11 @@ type Ctx =
             GenericDeclsByFile = System.Collections.Generic.Dictionary<string * string, ICompilerCore * obj * Map<string, string>>()
             MonoCache = System.Collections.Generic.Dictionary<string, obj>()
             TypeSubst = Map.empty
+            FableSubst = Map.empty
+            UsedFableTypes = ref false
+            FableSpecs = System.Collections.Generic.Dictionary<string, string>()
+            StaticFields = System.Collections.Generic.Dictionary<string, (string * Fable.AST.Fable.Type) list>()
+            Shows = System.Collections.Generic.Dictionary<string, string>()
             BoxedLocals = Map.empty
             Compiler = com
             IsLibraryContext = false
@@ -738,6 +753,18 @@ let libraryTypeName (fullName: string) : string =
     elif fullName.StartsWith "Microsoft.FSharp.Collections.FSharpSet" then "SetModule.SetHandle`1"
     else fullName
 
+/// How many fields the struct `typeIdx` takes from a base class.  An instance of a generic class is declared
+/// a subtype of the class itself where their layouts agree (`registerGenericClass`), and inherits nothing from it.
+let inheritedFieldCount (ctx: Ctx) (typeIdx: int) : int =
+    match ctx.TypeDefs.[typeIdx].Def with
+    | WTypeDef.Struct(_, Some parent) when not (ctx.TypeDefs.[typeIdx].Name.StartsWith(ctx.TypeDefs.[parent].Name + "<")) ->
+        (match ctx.TypeDefs.[parent].Def with WTypeDef.Struct(fields, _) -> fields.Length | _ -> 0)
+    | _ -> 0
+
+/// The fields an object of this type holds.  Its static fields are listed among the entity's fields too, but live in globals.
+let instanceFields (ent: Fable.Entity) : Fable.Field list =
+    ent.FSharpFields |> Seq.filter (fun f -> not f.IsStatic) |> List.ofSeq
+
 let rec mapTypeKnown (ctx: Ctx) (t: Fable.Type) : WType =
     match t with
     // Resolve generic parameters from active type substitution (Sprint 5: monomorphization)
@@ -889,12 +916,18 @@ and registerGenericClass (ctx: Ctx) (entRef: Fable.EntityRef) (genericArgs: Fabl
         ctx.GenericDuRegistry.[instKey] <- idx
         ctx.TypeDefs.Add({ Name = instKey; Def = WTypeDef.Struct([], None) })   // slot, filled below
         let fields =
-            fieldTypesOf ctx ent genericArgs ent.FSharpFields
+            fieldTypesOf ctx ent genericArgs (instanceFields ent)
             |> List.filter (fun (_, t) -> t <> WType.Void)
             |> List.map (fun (f, t) ->
                 let ty = match t with WType.Ref(i, _) -> WType.Ref(i, true) | t -> t
                 { Name = f.Name; Type = ty; Mutable = true })
-        ctx.TypeDefs.[idx] <- { Name = instKey; Def = WTypeDef.Struct(fields, None) }
+        // An instance with the layout of the generic class is declared as its subtype: the constructor that a class inheriting `Box<int>`
+        // calls is compiled for the generic class, the members for the instance, and an object of the heir must be both.
+        let generic =
+            Map.tryFind entRef.FullName ctx.TypeRegistry
+            |> Option.filter (fun g ->
+                g < idx && (match ctx.TypeDefs.[g].Def with WTypeDef.Struct(inner, None) -> inner = fields | _ -> false))
+        ctx.TypeDefs.[idx] <- { Name = instKey; Def = WTypeDef.Struct(fields, generic) }
         Some idx
     | _ -> None
 
@@ -944,7 +977,7 @@ and registerGenericRecord (ctx: Ctx) (entRef: Fable.EntityRef) (genericArgs: Fab
         ctx.GenericDuRegistry.[instKey] <- idx                         // first: a recursive field finds itself
         ctx.TypeDefs.Add({ Name = instKey; Def = WTypeDef.Struct([], None) })   // slot, filled below
         let fields =
-            fieldTypesOf ctx ent genericArgs ent.FSharpFields
+            fieldTypesOf ctx ent genericArgs (instanceFields ent)
             |> List.map (fun (f, t) -> { Name = f.Name; Type = t; Mutable = f.IsMutable })
             |> List.filter (fun f -> f.Type <> WType.Void)
         ctx.TypeDefs.[idx] <- { Name = instKey; Def = WTypeDef.Struct(fields, None) }
