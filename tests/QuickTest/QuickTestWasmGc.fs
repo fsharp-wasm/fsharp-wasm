@@ -7068,6 +7068,68 @@ let testTypedCatchFields () : int =
     let edge = (TcSquare 9 :> TcShape :?> TcSquare).Edge
     caught * 1000 + area (TcSquare 5) * 10 + area (TcShape 3) + edge
 
+// A struct is a value: a write to a field of a record struct does not reach the other holders (#74), and what is reached through a byref is the
+// value in the cell.
+[<Struct>]
+type ScpPoint =
+    { mutable X: int; mutable Y: int }
+    member this.Sum = this.X + this.Y
+
+[<Struct>]
+type ScpLine = { mutable A: ScpPoint; B: ScpPoint }
+
+[<Struct>]
+type ScpGeneric<'T> = { mutable V: 'T; N: int }
+
+type ScpBox = { mutable At: ScpPoint }
+
+type ScpCounter() =
+    static let mutable total = { X = 0; Y = 9 }
+    static member Add() = total.X <- total.X + 1
+    static member Total = total.X + total.Y * 100
+
+let mutable scpOrigin = { X = 1; Y = 1 }
+
+let scpRead (p: byref<ScpPoint>) = let v = p in p.X * 10 + p.Sum + v.Y
+let scpBump (p: byref<ScpPoint>) = p.X <- p.X + 100
+let scpReplace (p: byref<ScpPoint>) = p <- { p with Y = p.Y + 1 }
+
+let testStructCopies () : int =
+    let a = { X = 1; Y = 2 }
+    let mutable b = a
+    b.X <- 10
+    let arr = [| a; a |]
+    let first = arr.[0]
+    let mutable calls = 0
+    let next () =
+        calls <- calls + 1
+        0
+    arr.[next ()].Y <- 20
+    let box = { At = a }
+    let seen = box.At
+    box.At.X <- 30
+    let mutable line = { A = a; B = a }
+    let copy = line
+    line.A.X <- 40
+    let mutable g = { V = "a"; N = 1 }
+    let g2 = g
+    g.V <- "bcd"
+    let origin = scpOrigin
+    scpOrigin.X <- 5
+    ScpCounter.Add()
+    ScpCounter.Add()
+    let mutable c = a
+    let read = scpRead &c
+    scpBump &c
+    scpReplace &c
+    let mutable order = { X = 0; Y = 0 }
+    order.X <-
+        (order.Y <- 7
+         3)
+    [ a.X; a.Y; b.X; arr.[0].Y; arr.[1].Y; first.Y; calls; box.At.X; seen.X; line.A.X; copy.A.X; g.V.Length; g2.V.Length; origin.X; scpOrigin.X
+      ScpCounter.Total; read; c.X; c.Y; order.X; order.Y ]
+    |> List.fold (fun h v -> (h * 31 + v) % 1000003) 17
+
 // Lists of class instances are equal when their elements are the same objects (#18).
 let testClassListEquality () : int =
     let a = ShNamed "a"

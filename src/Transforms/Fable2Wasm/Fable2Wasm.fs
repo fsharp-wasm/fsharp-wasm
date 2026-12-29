@@ -621,7 +621,23 @@ let processFileIntoCtx (ctx: Ctx) (com: ICompilerCore) (file: Fable.File) (isLas
         ctx.StaticFields.Clear()
         for KeyValue(owner, ofType) in fields do ctx.StaticFields.[owner] <- ofType
         let isStruct (e: EntityRef) = com.TryGetEntity(e) |> Option.exists (fun ent -> ent.IsValueType)
-        FableNormalize.structThis isStruct declarations, generic
+        let copied (t: Type) =
+            match t with
+            | Type.DeclaredType(entity, args) ->
+                com.TryGetEntity(entity)
+                |> Option.filter (fun ent -> ent.IsValueType && ent.IsFSharpRecord && ent.FSharpFields |> List.exists (fun f -> f.IsMutable))
+                |> Option.map (fun ent ->
+                    let bound = Map.ofList (List.zip (ent.GenericParameters |> List.map (fun p -> p.Name)) args)
+                    entity, args, [ for f in ent.FSharpFields -> f.Name, substitute bound f.FieldType ])
+            | _ -> None
+        let structs: FableNormalize.Structs =
+            { IsStruct = isStruct
+              Copied = copied
+              Refuse =
+                fun name ->
+                    WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics $"a write to a [<Struct>] that cannot reach its holder ({name})"
+                        "Assign the whole value where it is held (a mutable binding, a field, an array element), or return the new value." }
+        FableNormalize.structValues structs (FableNormalize.structThis isStruct declarations), generic
     for owner in genericOwners do
         WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics $"`static let` / `static member val` in the generic type {owner}"
             "Keep the value in a module, or in a type without type parameters."

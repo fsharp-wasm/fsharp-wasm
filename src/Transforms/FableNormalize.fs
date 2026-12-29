@@ -681,6 +681,98 @@ module FableNormalize =
                 ClassDeclaration { c with Constructor = Option.map member' c.Constructor; AttachedMembers = List.map member' c.AttachedMembers }
         List.map declaration decls
 
+    /// What the back end knows about the structs of a program.
+    type Structs =
+        { IsStruct: EntityRef -> bool
+          /// The entity, type arguments and fields of a record struct that has a mutable field: what a write to it copies
+          Copied: Type -> (EntityRef * Type list * (string * Type) list) option
+          Refuse: string -> unit }
+
+    /// A struct is a value: .NET copies it, so a write to a field must not reach the other holders of the same value.  A record struct is a
+    /// reference here, so `x.F <- v` makes the new value and puts it where the old one was (`x <- { x with F = v }`): a mutable binding or
+    /// module value, a field, an array element, a byref.  And a member or a field of a struct that is reached through a byref is that of the
+    /// value in the cell (Fable names it on the reference itself, as an address).  Run after `structThis`.
+    let structValues (structs: Structs) (decls: Declaration list) : Declaration list =
+        let contents = FieldInfo.Create "contents"
+        let isCell = function
+            | Type.DeclaredType(cell, _) -> WasmGc.Runtime.Types.isRefCellEntity cell.FullName
+            | _ -> false
+        // the object of a field or of a member: the value, not the address of the place that holds it
+        let value (e: Expr) =
+            match e with
+            // `&total` of a static or module value, `&x.Inner` of a field: the address is read as what it reads
+            | Call(Import(info, _, _), { Args = [ (Delegate(_, held, _, _) | Lambda(_, held, _)); _ ] }, _, _)
+                when info.Selector = "FSharpRef" && (match held.Type with Type.DeclaredType(t, _) -> structs.IsStruct t | _ -> false) -> held
+            | _ ->
+            match e.Type with
+            | Type.DeclaredType(_, (Type.DeclaredType(entity, _) as inner) :: _) when isCell e.Type && structs.IsStruct entity ->
+                Get(e, contents, inner, None)
+            | _ -> e
+        let isElement (callee: Expr) =
+            match callee with
+            | Import(info, _, _) -> info.Selector = "item" && info.Path.EndsWith "Array.fs"
+            | _ -> false
+
+        let temps = ref 0
+        let once (e: Expr) (use': Expr -> Expr) =
+            match e with
+            | IdentExpr _ | Value((ThisValue _ | NumberConstant _ | BoolConstant _), _) -> use' e
+            | _ ->
+                temps.Value <- temps.Value + 1
+                let id =
+                    { Name = $"copy${temps.Value}"; Type = e.Type; IsMutable = false; IsThisArgument = false; IsCompilerGenerated = true; Range = None; IsInlineIfLambda = false }
+                Let(id, e, use' (IdentExpr id))
+
+        // `location` with what it is made of evaluated once: the same place, safe to read and then to write
+        let rec settle (location: Expr) (use': Expr -> Expr) : Expr =
+            match location with
+            | IdentExpr _ -> use' location
+            | Get(owner, FieldGet info, typ, range) when (structs.Copied owner.Type).IsSome -> settle owner (fun o -> use' (Get(o, FieldGet info, typ, range)))
+            | Get(owner, FieldGet info, typ, range) -> once owner (fun o -> use' (Get(o, FieldGet info, typ, range)))
+            | Get(array, ExprGet index, typ, range) -> once array (fun a -> once index (fun i -> use' (Get(a, ExprGet i, typ, range))))
+            | Call(item, ({ Args = [ index; array ] } as call), typ, range) when isElement item ->
+                once array (fun a -> once index (fun i -> use' (Call(item, { call with Args = [ i; a ] }, typ, range))))
+            | _ -> once location use'
+
+        let rec store (location: Expr) (v: Expr) : Expr option =
+            match location with
+            // only a mutable binding holds what is written; a temporary, or an element read through a call (`grid.[i,j]`), has no place to write back to
+            | IdentExpr id when id.IsMutable && not id.IsThisArgument -> Some(Set(location, ValueSet, location.Type, v, None))
+            | Get(owner, FieldGet info, typ, _) when info.Name = "contents" && isCell owner.Type -> Some(Set(owner, FieldSet info.Name, typ, v, None))
+            | Get(owner, FieldGet info, typ, _) -> Some(setField owner info.Name typ v)
+            | Get(array, ExprGet index, typ, _) -> Some(Set(array, ExprSet index, typ, v, None))
+            | Call(item, { Args = [ index; array ] }, typ, _) when isElement item -> Some(Set(array, ExprSet index, typ, v, None))
+            | _ -> None
+
+        and setField (owner: Expr) (name: string) (typ: Type) (v: Expr) : Expr =
+            let inPlace = Set(owner, FieldSet name, typ, v, None)
+            match structs.Copied owner.Type with
+            | None -> inPlace
+            | Some(entity, args, fields) ->
+                let written =
+                    settle owner (fun place ->
+                        once v (fun v ->
+                            let values = [ for field, t in fields -> if field = name then v else Get(place, FieldInfo.Create field, t, None) ]
+                            match store place (Value(NewRecord(values, entity, args), None)) with
+                            | Some stored -> stored
+                            | None ->
+                                structs.Refuse entity.FullName
+                                inPlace))
+                written
+
+        let rewrite =
+            visitFromInsideOut (function
+                | Get(owner, FieldGet info, typ, range) when info.Name <> "contents" -> Get(value owner, FieldGet info, typ, range)
+                | Set(owner, FieldSet name, typ, v, _) when name <> "contents" -> setField (value owner) name typ v
+                // `this <- …` in a member of a struct would only rebind the parameter
+                | Set(IdentExpr id, ValueSet, _, _, _) as e when id.IsThisArgument && (match id.Type with Type.DeclaredType(t, _) -> structs.IsStruct t | _ -> false) ->
+                    structs.Refuse(match id.Type with Type.DeclaredType(t, _) -> t.FullName | _ -> id.Name)
+                    e
+                | Call(callee, ({ ThisArg = Some self } as call), typ, range) -> Call(callee, { call with ThisArg = Some(value self) }, typ, range)
+                | e -> e)
+
+        List.map (mapBodies (fun _ -> rewrite)) decls
+
     /// A static field of a type (`static let`, `static member val`, `static val`) is a module value under another name.  Fable reads and
     /// writes it as a field of the type's name (`H.Count@`); here it becomes the mutable value `<file>_H_Count@`, so that globals,
     /// initialisation order and closures treat it like any other.  Returns the declarations, the fields of each type (by its
