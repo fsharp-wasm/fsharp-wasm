@@ -20,6 +20,7 @@
     <Compile Include="$(FSharpWasmCoreDir)/Interop.fs" />
     <!-- the exception classes the library raises as WebAssembly; .NET has its own -->
     <Compile Include="$(FSharpWasmCoreDir)/Exception.fs" Condition="'$(FABLE_COMPILER_WASMGC)' == 'True'" />
+    <Compile Include="$(FSharpWasmCoreDir)/Random.fs" Condition="'$(FABLE_COMPILER_WASMGC)' == 'True'" />
     <Compile Include="$(FSharpWasmCoreDir)/Collections/Map.fs" />
     <Compile Include="$(FSharpWasmCoreDir)/Collections/Set.fs" />
     <Compile Include="$(FSharpWasmCoreDir)/Collections/List.fs" />

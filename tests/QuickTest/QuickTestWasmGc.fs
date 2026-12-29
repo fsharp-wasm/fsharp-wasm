@@ -6946,6 +6946,55 @@ let testCaughtExceptionAsValue () : int =
     let tested = try raise (ShBoom "x") with :? System.ArgumentException -> 0 | ShBoom m -> m.Length
     holder.ShLast.Message.Length + 10 * listed.Head.Message.Length + 100 * passed.Length + 1000 * tested + 10000 * stored.Message.Length
 
+// ── System.Random: a seed gives .NET's sequence (fsharp-wasm#67) ────────────
+let private hashed (values: int list) : int = values |> List.fold (fun h v -> h * 31 + v) 17
+let private hashed64 (values: int64 list) : int = hashed [ for v in values do yield int v; yield int (v >>> 32) ]
+
+let testRandomNext () : int =
+    hashed [ for seed in [ 0; 1; 7; -5; 2147483647; -2147483648 ] do
+                 let r = System.Random seed
+                 for _ in 1 .. 70 -> r.Next() ]
+
+let testRandomRanges () : int =
+    let r = System.Random 42
+    hashed [ for i in 1 .. 60 do
+                 yield r.Next(i)
+                 yield r.Next(-i, i * 1000)
+                 yield r.Next(-2147483648, 2147483647)
+                 yield r.Next(5, 5) ]
+
+let testRandomFloats () : float =
+    let r = System.Random 123
+    List.sum [ for _ in 1 .. 100 -> r.NextDouble() + float (r.NextSingle()) ]
+
+let testRandomInt64 () : int =
+    let r = System.Random 99
+    hashed64 [ for _ in 1 .. 40 do
+                   yield r.NextInt64()
+                   yield r.NextInt64(1000000000000L)
+                   yield r.NextInt64(-5L, 5L)
+                   yield r.NextInt64(System.Int64.MinValue, System.Int64.MaxValue)
+                   yield r.NextInt64(3L, 4L) ]
+
+let testRandomBytes () : int =
+    let buffer : byte[] = Array.zeroCreate 100
+    (System.Random 2024).NextBytes buffer
+    hashed [ for b in buffer -> int b ]
+
+let testRandomOutOfRange () : int =
+    let raises (f: unit -> int) = try f () |> ignore; 0 with :? System.ArgumentOutOfRangeException -> 1
+    let r = System.Random 1
+    raises (fun () -> r.Next -1) + 2 * raises (fun () -> r.Next(2, 1)) + 4 * raises (fun () -> int (r.NextInt64 -1L)) + 8 * raises (fun () -> int (r.NextInt64(2L, 1L))) + 16 * raises (fun () -> r.Next 0)
+
+// unseeded: there is nothing to compare the numbers with, only that they are numbers of the range and that two generators differ
+let testRandomUnseeded () : int =
+    let draw (r: System.Random) = [ for _ in 1 .. 8 -> r.Next 1000000 ]
+    let a, b = draw (System.Random()), draw (System.Random())
+    let shared = draw System.Random.Shared
+    if a <> b && shared <> draw System.Random.Shared && List.forall (fun v -> v >= 0 && v < 1000000) (a @ b @ shared) then 1 else 0
+
+let testRandomSharedIsOne () : bool = obj.ReferenceEquals(System.Random.Shared, System.Random.Shared)
+
 // The message of an argument exception names the parameter, and .NET orders `(paramName, message)` for the two subclasses (#18).
 type ShRejected(name: string) =
     inherit System.ArgumentException("rejected", name)

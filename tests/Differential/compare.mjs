@@ -22,6 +22,7 @@ const known = new Map(
 const imports = {
   env: { consolePrint: () => {} },
   testEnv: { wasmAdd: (a, b) => (a + b) | 0, wasmMul: (a, b) => (a * b) | 0 },
+  global: { "Math.random": Math.random },
 };
 const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), imports);
 
