@@ -911,7 +911,7 @@ and registerGenericClass (ctx: Ctx) (entRef: Fable.EntityRef) (genericArgs: Fabl
     match ent with
     | Some ent when not ent.IsFSharpRecord && not ent.IsFSharpUnion && not ent.IsInterface
                     && ent.GenericParameters.Length = genericArgs.Length
-                    && (match ent.BaseType with None -> true | Some b -> b.Entity.FullName = "System.Object") ->
+                    && (match ent.BaseType with None -> true | Some b -> b.Entity.FullName = "System.Object" || b.Entity.FullName = "System.ValueType") ->
         let idx = ctx.TypeDefs.Count
         ctx.GenericDuRegistry.[instKey] <- idx
         ctx.TypeDefs.Add({ Name = instKey; Def = WTypeDef.Struct([], None) })   // slot, filled below

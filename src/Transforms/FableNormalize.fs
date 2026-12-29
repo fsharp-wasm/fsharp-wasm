@@ -655,6 +655,32 @@ module FableNormalize =
     /// Fable's own transforms.
     let finishDeclaration (decl: Declaration) : Declaration = mapBodies (fun _ -> inlineStreams >> foreachLoops >> inlineStreams >> scalarTuples) decl
 
+    /// The `this` of a member (and of the constructor) of a struct is typed as a reference to it (`byref<S>`), which the back end reads as a
+    /// ref cell, while a caller hands over the value.  A struct is a reference here already, so `this` is the value.  Other byrefs are cells.
+    let structThis (isStruct: EntityRef -> bool) (decls: Declaration list) : Declaration list =
+        let value (t: Type) =
+            match t with
+            | Type.DeclaredType(cell, (Type.DeclaredType(entity, _) as inner) :: _)
+                when WasmGc.Runtime.Types.isRefCellEntity cell.FullName && isStruct entity -> Some inner
+            | _ -> None
+        let ident (id: Ident) =
+            match value id.Type with
+            | Some inner when id.IsThisArgument -> { id with Type = inner }
+            | _ -> id
+        let retype =
+            visitFromInsideOut (function
+                | IdentExpr id -> IdentExpr(ident id)
+                | Value(ThisValue t, range) as e -> value t |> Option.fold (fun _ inner -> Value(ThisValue inner, range)) e
+                | e -> e)
+        let member' (m: MemberDecl) = { m with Args = List.map ident m.Args; Body = retype m.Body }
+        let rec declaration = function
+            | ModuleDeclaration m -> ModuleDeclaration { m with Members = List.map declaration m.Members }
+            | ActionDeclaration a -> ActionDeclaration { a with Body = retype a.Body }
+            | MemberDeclaration m -> MemberDeclaration(member' m)
+            | ClassDeclaration c ->
+                ClassDeclaration { c with Constructor = Option.map member' c.Constructor; AttachedMembers = List.map member' c.AttachedMembers }
+        List.map declaration decls
+
     /// A static field of a type (`static let`, `static member val`, `static val`) is a module value under another name.  Fable reads and
     /// writes it as a field of the type's name (`H.Count@`); here it becomes the mutable value `<file>_H_Count@`, so that globals,
     /// initialisation order and closures treat it like any other.  Returns the declarations, the fields of each type (by its
