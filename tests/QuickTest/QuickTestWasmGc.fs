@@ -7003,3 +7003,20 @@ let private reraisedTwice () : int =
     with e -> e.Message.Length
 
 let testReraise () : int = reraisedThrough 7 * 10000 + reraisedThrough 3 * 10 + reraisedTwice ()
+
+// The `Message` of an F# exception is .NET's: an override, a field named `Message`, else the name applied to the fields (#71).
+exception ExmPlain
+exception ExmOne of string
+exception ExmTwo of int * string
+exception ExmNamed of Value: float * Flag: bool
+exception ExmLong of string list
+exception ExmCoded of int with
+    override this.Message = "code " + string this.Data0
+exception ExmFailed of Message: string
+
+let private exmRaised (e: exn) : string =
+    try raise e with caught -> caught.Message
+
+let testExceptionMessage () : int =
+    [ ExmPlain; ExmOne "a"; ExmOne "quoted \"q\""; ExmTwo(1, "x"); ExmNamed(1.5, true); ExmLong [ for i in 1 .. 30 -> "item" + string i ]; ExmCoded 7; ExmFailed "boom" ]
+    |> List.fold (fun h e -> (exmRaised e) |> Seq.fold (fun h c -> (h * 31 + int c) % 1000003) h) 17

@@ -1359,6 +1359,7 @@ check("a caught exception stored, listed and passed on", 11321, exp.testCaughtEx
 check("messages of argument exceptions name the parameter", 511, exp.testArgumentExceptionMessages());
 check("exn in a list and a record, own field of a derived class", 7433, exp.testExceptionsInDataAndDerivedFields());
 check("reraise under typed patterns and nested handlers", 7093004, exp.testReraise());
+check("Message of an F# exception, as .NET has it", 399093, exp.testExceptionMessage());
 
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
