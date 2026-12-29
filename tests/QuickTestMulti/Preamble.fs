@@ -148,6 +148,19 @@ let distanceFromOrigin (p: Point) : float =
 
 type Rect = { TopLeft: Point; BottomRight: Point }
 
+/// a class another file constructs without its optional argument
+type Shelf(label: string, ?depth: int) =
+    member _.Total = label.Length + defaultArg depth 7
+
+/// struct unions another file takes the default of
+[<Struct>]
+type Badge = Badge of uint32
+
+[<Struct>]
+type Side =
+    | Port of port: int
+    | Starboard of starboard: int
+
 let rectWidth (r: Rect) : float =
     r.BottomRight.X - r.TopLeft.X
 

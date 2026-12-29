@@ -114,7 +114,7 @@ let buildTypeCast (ctx: Ctx) (wExpr: WExpr) (targetFableType: Fable.Type) : WExp
             | _ -> wExpr
 
 /// convert Fable consts in Wasm consts
-let transformValue (ctx: Ctx) (kind: ValueKind) (eval: Ctx -> Fable.Expr -> WExpr) : WExpr =
+let rec transformValue (ctx: Ctx) (kind: ValueKind) (eval: Ctx -> Fable.Expr -> WExpr) : WExpr =
     match kind with
     | UnitConstant -> WExpr.Nop
     // `this` inside a constructor body: the instance the constructor is initialising (see Fable2Wasm, class constructors)
@@ -323,3 +323,20 @@ let transformValue (ctx: Ctx) (kind: ValueKind) (eval: Ctx -> Fable.Expr -> WExp
                 WExpr.StructNew(listConsIdx, [wHead; wTail], listBaseRefT)
             | _ -> WExpr.Nop
     | _ -> WExpr.Nop // TODO: other values
+
+/// The default of a struct union (the `out` variable of `TryGetValue`, `Unchecked.defaultof<…>`): .NET zeroes it, which is its first case with the default of each field.  As for a struct record,
+/// a case with a field that cannot be null (its default would be) leaves the whole default null — what a cell holds until it is assigned.
+let unionDefault (ctx: Ctx) (typ: Fable.Type) (entRef: Fable.EntityRef) (genArgs: Fable.Type list) : WExpr =
+    let union (values: Fable.Expr list) (eval: Ctx -> Fable.Expr -> WExpr) = transformValue ctx (NewUnion(values, 0, entRef, genArgs)) eval
+    // the case's struct says what its fields are: build it with no values, which registers the type, then fill its fields with zeros
+    match union [] (fun _ _ -> WExpr.Nop) with
+    | WExpr.StructNew(caseIdx, [ tag ], (WType.Ref(baseIdx, _) as ty)) ->
+        let zeros =
+            match (ctx.TypeDefs :> System.Collections.Generic.IList<_>).[caseIdx].Def with
+            | WTypeDef.Struct(_ :: fields, _) -> fields |> List.map (fun f -> f.Type, makeNumericZero f.Type)
+            | _ -> []
+        let impossible = zeros |> List.exists (function WType.Ref(_, false), _ -> true | _ -> false)
+        if impossible then WExpr.Const(WConst.Null(WType.Ref(baseIdx, true)))
+        else WExpr.StructNew(caseIdx, tag :: List.map snd zeros, ty)
+    // a union without data: its tag is its value
+    | other -> other

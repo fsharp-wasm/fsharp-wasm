@@ -136,7 +136,16 @@ let testDuDataEqDiffCtor () : int =
 
 // ─── Suite runner ──────────────────────────────────────────────
 
+// ─── the default of a struct union of another file: the front end writes it as a call of the union's name ───
+
+let testStructUnionDefaultOfAnotherFile () : int =
+    let (Badge n) = Unchecked.defaultof<Badge>
+    match Unchecked.defaultof<Side> with
+    | Port 0 when n = 0u -> 1
+    | _ -> 0
+
 let runDUTests (check: string -> (unit -> unit) -> unit) : unit =
+    check "testStructUnionDefaultOfAnotherFile" (fun () -> if testStructUnionDefaultOfAnotherFile () <> 1 then failwith "not the first case with defaults")
     check "testShapeAreaCircle" (fun () -> ignore (testShapeAreaCircle 3.0))
     check "testShapeAreaSquare" (fun () -> ignore (testShapeAreaSquare 2.0))
     check "testShapeAreaRect" (fun () -> ignore (testShapeAreaRect 2.0 3.0))

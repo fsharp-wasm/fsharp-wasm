@@ -2603,6 +2603,39 @@ let testSbToStringContent () : int =
     let s = sb.ToString()
     if s = "hello world" then 1 else 0
 
+// the default of a struct union (the out of TryGetValue, Unchecked.defaultof) is its first case with the default of each field
+[<Struct>]
+type Badge = Badge of uint32
+
+let testStructUnionDefault () : int =
+    let badges = System.Collections.Generic.Dictionary<string, Badge>()
+    let mint (name: string) =
+        match badges.TryGetValue name with
+        | true, known -> known
+        | _ ->
+            let next = Badge(uint32 badges.Count)
+            badges.[name] <- next
+            next
+    let (Badge a) = mint "a"
+    let (Badge b) = mint "b"
+    let (Badge again) = mint "a"
+    let (Badge zero) = Unchecked.defaultof<Badge>
+    if a = 0u && b = 1u && again = 0u && zero = 0u then 1 else 0
+
+// an omitted optional argument: Fable drops the trailing None, a wasm call takes every parameter
+type Sizer =
+    abstract Size: int
+
+type Sheet(text: string, ?sizer: Sizer) =
+    let size = match sizer with Some s -> s.Size | None -> 7
+    member _.Total = text.Length + size
+    member _.Plus(n: int, ?m: int) = n + defaultArg m 100
+
+let testOmittedOptional () : int =
+    let sheet = Sheet "abc"
+    let sized = Sheet("ab", { new Sizer with member _.Size = 1 })
+    if sheet.Total = 10 && sized.Total = 3 && sheet.Plus 1 = 101 && sheet.Plus(1, 2) = 3 then 1 else 0
+
 // Length <-, Insert, Remove and Replace: each once did nothing, without a word
 let testSbEdited () : int =
     let sb = System.Text.StringBuilder()

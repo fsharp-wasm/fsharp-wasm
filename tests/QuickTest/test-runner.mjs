@@ -1349,6 +1349,10 @@ check("Seq.concat of arrays, ResizeArrays and lists", 12476235, exp.testSeqConca
 check("a string literal longer than array.new_fixed takes", 1100009, exp.testLongStringLiteral());
 check("lazy: made once, read by Value, Force and IsValueCreated", 11101898, exp.testLazy());
 
+check("a struct union's default: TryGetValue and defaultof", 1, exp.testStructUnionDefault());
+
+check("omitted optional arguments of a constructor and a method", 1, exp.testOmittedOptional());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

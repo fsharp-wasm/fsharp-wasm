@@ -145,7 +145,16 @@ let testOptionModuleCountSome () : int =
 /// Test: Result.isOk (Ok 5) = true → 1
 
 // ── Suite runner ──────────────────────────────────────────────────────────
+// ─── an omitted optional argument of a class of another file, constructed inside a class of this one ───
+
+type Cupboard(label: string) =
+    member val Shelf = Shelf label
+
+let testOmittedOptionalOfAnotherFile () : int =
+    if (Cupboard "ab").Shelf.Total = 9 && (Shelf "abc").Total = 10 && Shelf("a", depth = 1).Total = 2 then 1 else 0
+
 let runOptionTests (check: string -> (unit -> unit) -> unit) =
+    check "testOmittedOptionalOfAnotherFile" (fun () -> if testOmittedOptionalOfAnotherFile () <> 1 then failwith "a missing optional argument was not None")
     check "testOptionSome" (fun () -> ignore (testOptionSome 5 0))
     check "testOptionNone" (fun () -> ignore (testOptionNone 7))
     check "testOptionDoubleSome" (fun () -> ignore (testOptionDoubleSome 5))

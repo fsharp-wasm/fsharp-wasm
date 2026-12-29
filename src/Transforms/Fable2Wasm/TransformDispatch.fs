@@ -178,7 +178,7 @@ let rec genericParamNames (t: Type) : string list =
 let private inferTypeArgs (memberDecl: MemberDecl) (info: CallInfo) (resultFableType: Type) : (string * Type) list =
     let actuals = (info.ThisArg |> Option.toList |> List.map (fun t -> t.Type)) @ (info.Args |> List.map (fun a -> a.Type))
     let declared = memberDecl.Args |> List.map (fun a -> a.Type)
-    // a declared `unit` parameter (`ToSeqList()`) or an omitted optional one has no actual: the leading pairs line up
+    // a declared `unit` parameter (`ToSeqList()`) has no actual: the leading pairs line up
     let n = min actuals.Length declared.Length
     let fromArgs = List.fold2 (fun m d a -> unify d a m) Map.empty (List.truncate n declared) (List.truncate n actuals)
     unify memberDecl.Body.Type resultFableType fromArgs |> Map.toList
@@ -290,17 +290,13 @@ let private specializeCore
 
         // 5. Pre-evaluate call arguments under the OUTER (non-specialized) ctx.
         //    An instance member's receiver comes in `ThisArg`; the compiled function takes it as its first parameter.
-        //    Fable drops the trailing `None`s of omitted optional arguments (`HashSet<int>()` for `?items`): they are filled in.
-        let isOptional (a: Ident) = match a.Type with Type.Option _ -> true | _ -> false
-        let omittedOptional (given: int) = memberDecl.Args |> List.skip (min given memberDecl.Args.Length) |> List.forall isOptional
         let wArgs =
             match explicit with
             | Some(_, given) -> given
             | None ->
             let receiver =
                 match info.ThisArg with
-                | Some t when memberDecl.Args.Length = info.Args.Length + 1
-                              || (memberDecl.Args.Length > info.Args.Length + 1 && omittedOptional (info.Args.Length + 1)) -> [ eval ctx t ]
+                | Some t when memberDecl.Args.Length = info.Args.Length + 1 -> [ eval ctx t ]
                 | _ -> []
             // A lambda written in the argument (`within at (fun items i -> … None) roots`) can have a type variable of its own that nothing in
             // the lambda fixes: the `None` above is `'b option`, and the callee's parameter type says what `'b` is.  Left alone it would be compiled
@@ -317,12 +313,14 @@ let private specializeCore
                     if own.IsEmpty then ctx
                     else { ctx with TypeSubst = own |> Map.fold (fun m n t -> Map.add n (mapTypeKnown calleeCtx t) m) ctx.TypeSubst }
                 | _ -> ctx
-            let given = receiver @ (info.Args |> List.mapi (fun i a -> eval (argCtx i a) a))
-            let substCtx = { ctx with TypeSubst = List.zip paramNames wTypeArgs |> Map.ofList }
-            let missing = memberDecl.Args |> List.skip (min given.Length memberDecl.Args.Length)
-            if not missing.IsEmpty && missing |> List.forall isOptional then
-                given @ (missing |> List.map (fun a -> WExpr.Const(WConst.Null(mapTypeKnown substCtx a.Type))))
-            else given
+            receiver
+            @ (info.Args
+               |> List.mapi (fun i a ->
+                   match a, List.tryItem (i + receiver.Length) memberDecl.Args with
+                   // a `None` for a parameter that mentions the callee's type variables (an omitted optional argument, written back by FableNormalize, says them in the
+                   // callee's terms): the null of the type the callee takes
+                   | Value(NewOption(None, _, _), _), Some declared when hasGenericParam declared.Type -> WExpr.Const(WConst.Null(mapTypeKnown calleeCtx declared.Type))
+                   | _ -> eval (argCtx i a) a))
         let retTy =
             if explicit.IsSome then mapResultTypeKnown { ctx with TypeSubst = List.zip paramNames wTypeArgs |> Map.ofList } memberDecl.Body.Type
             else mapTypeKnown ctx resultFableType
@@ -505,16 +503,6 @@ let private disposeCall (ctx: Ctx) (wObj: WExpr) : WExpr =
         | None -> WExpr.Nop
     | _ -> WExpr.Nop
 
-/// `Outer(0, "", Inner(0))`: the default of a struct record (the `out` variable of `TryGetValue`, a `let mutable v = Unchecked.defaultof<…>`) is written by the
-/// front end as a call of the record's own name with the default of each field, not as a record expression.
-let private isRecordConstructorCall (ctx: Ctx) (name: string) (info: CallInfo) (typ: Type) : bool =
-    match typ with
-    | Fable.Type.DeclaredType(entRef, _) when info.ThisArg.IsNone ->
-        match ctx.Compiler.TryGetEntity entRef with
-        | Some ent -> ent.IsFSharpRecord && name = ent.CompiledName && ent.FSharpFields.Length = info.Args.Length
-        | None -> false
-    | _ -> false
-
 /// The record such a call makes: its fields' defaults.  A field whose default is null (a union or a class: .NET zeroes it as well) cannot be put into a record whose
 /// fields are not nullable, so the default of the whole is null then — what a cell (the `out` variable) holds until it is assigned.
 let private recordDefault (ctx: Ctx) (typ: Type) (fields: WExpr list) : WExpr =
@@ -523,6 +511,20 @@ let private recordDefault (ctx: Ctx) (typ: Type) (fields: WExpr list) : WExpr =
         if fields |> List.exists (function WExpr.Const(WConst.Null _) -> true | _ -> false) then WExpr.Const(WConst.Null(WType.Ref(idx, true)))
         else WExpr.StructNew(idx, fields, WType.Ref(idx, false))
     | _ -> WExpr.Nop
+
+/// `Outer(0, "", Inner(0))`: the default of a struct record (the `out` variable of `TryGetValue`, a `let mutable v = Unchecked.defaultof<…>`) is written by the
+/// front end as a call of the record's own name with the default of each field, and that of a struct union as a call of its name with nothing; not as expressions.
+/// None when the call is not one of these.
+let private structDefault (ctx: Ctx) (name: string) (info: CallInfo) (typ: Type) (args: WExpr list) : WExpr option =
+    match typ with
+    | Fable.Type.DeclaredType(entRef, genArgs) when info.ThisArg.IsNone ->
+        match ctx.Compiler.TryGetEntity entRef with
+        | Some ent when name = ent.CompiledName ->
+            if ent.IsFSharpRecord && ent.FSharpFields.Length = info.Args.Length then Some(recordDefault ctx typ args)
+            elif ent.IsFSharpUnion && ent.IsValueType && info.Args.IsEmpty then Some(TransformConstruct.unionDefault ctx typ entRef genArgs)
+            else None
+        | _ -> None
+    | _ -> None
 
 /// A `char` argument of a string method that works on strings (`s.Replace('a', 'b')`) is the text of that one character.
 let private charAsText (value: WExpr) : WExpr =
@@ -643,7 +645,9 @@ let private isLazyType (t: Type) =
     | _ -> false
 
 let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) (wArgs: WExpr list) : WExpr =
-    if isRecordConstructorCall ctx importInfo.Selector info typ then recordDefault ctx typ wArgs else
+    match structDefault ctx importInfo.Selector info typ wArgs with
+    | Some zero -> zero
+    | None ->
     let ty = mapTypeKnown ctx typ
     let path = importInfo.Path
     // ── External Wasm FFI — [<Import("name","module")>] on nativeOnly, before anything that matches by name ──
@@ -1468,8 +1472,10 @@ let private transformCallCore
                 // the ClosureBase is created on demand so closureTypeIdx is never 0.
                 ClosureBuilder.applyClosure ctx ident.Type wClosure (info.Args |> List.map (fun a -> a.Type)) wArgs ty
             | _ ->
-            // a record of this file written as a call of its name (see recordConstructorCall)
-            if isRecordConstructorCall ctx ident.Name info typ then recordDefault ctx typ wArgs else
+            // the default of a struct of this file, written as a call of its name (see structDefault)
+            match structDefault ctx ident.Name info typ wArgs with
+            | Some zero -> zero
+            | None ->
             // Sprint 5: demand-driven generic specialization.
             match trySpecializeCall ctx eval ident.Name (Some ctx.Compiler.CurrentFile) info typ with
             | Some specialized -> specialized
