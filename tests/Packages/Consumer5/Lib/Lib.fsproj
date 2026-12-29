@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A library the program references as a project (a submodule, a sibling) that restores a base library of its own, older than the program's: run.sh. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Stock.fs" />
+    <PackageReference Include="FSharp.Wasm.Core" Version="0.0.1-fixture" PrivateAssets="none" ExcludeAssets="compile;runtime" />
+  </ItemGroup>
+</Project>

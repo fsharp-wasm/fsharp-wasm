@@ -11,6 +11,15 @@ fsharp-wasm-gui (the app shell and the widgets of applications: `FSharp.Gui`), f
 fsharp-wasm-edge (the JS host and the platform adapters), fsharp-wasm-accounting (the accounting grid), fsharp-wasm-scada (SCADA and programmable control), fsharp-wasm-saas (the SaaS boilerplate), fsharp-wasm-workflow (the workflow engine and its editor), fsharp-wasm-ecommerce (the shop system), fsharp-wasm-codec (media codecs; no code yet), fsharp-wasm-medical (planning core of a medical information system), fsharp-wasm-lumen (a game on the stack), fsharp-wasm-teach (school management; since 2026-12-24), fsharp-wasm-logistic (warehouses, deliveries and fiscal invoices; since 2026-12-24), fsharp-wasm-outreach (a private working space for technical partnership outreach; no code), fsharp-wasm-finance-connectors (mobile money and ZRA Smart Invoice for Zambia; since 2026-12-26), amano.tui (a terminal UI, .NET only), fsharp-wasm-sci (scientific computing; no code yet), fsharp-wasm-embedded (the universal shell: desktop and mobile hosts; the device probe), fsharp-wasm-mobile (the device APIs for iOS and Android, television later), fsharp-wasmecto (the test framework), fsharp-wasm.github.io (the site), `.github` (the organisation's defaults: profile, contributing, templates, owner scripts), fsharp-zero (an F#-compatible compiler without C#; started 2026-12-22, see 12). The forks `fsharp` and `Fable`
 have their own rules (fork policy in the AGENTS.md of the Fable fork).
 
+## Philosophy
+
+The maintainer, 2026-12-29 (his words to the plan-editor session, in the platform's language): *build all the steps, press on, we need something fat, something wow that has not been seen; so simple and so structured, so powerful because it is simple and made of blocks, and yet so integrated, so futuristic and yet stable, like our whole stack.  We do everything better than what exists; developer-friendly and user-friendly.*  So:
+
+- **We do everything better than what exists**, or we do not do it: look at what is there first, say what it does badly, and build the version that does not.
+- **Simple and structured, and powerful because it is simple**: small blocks that compose, no special cases; the same model everywhere (one way to do one thing).
+- **Integrated as one stack, and stable**: ahead of its time but never at the cost of what works; what is released passes its tests under .NET and as WebAssembly GC.
+- **Friendly to the developer and to the person who uses it**: the API a developer would write by hand, and the screen a person who does not work with computers can use (15).
+
 ## 1. Talking to the maintainer
 
 - The maintainer writes German; **answer in German**, professionally, plainly, in short paragraphs. Code, comments, commit messages and documentation are English.
@@ -86,7 +95,7 @@ pause releases (he did on 2026-11-21, until drag and drop, editing in place and 
 
 ## 8. Outward-facing things wait for a go
 
-No deploy (Cloudflare, Vercel, Netlify, Pages beyond what is set up; a Pages workflow that runs from `main` runs when the pull request is merged, not before), no issue or comment, no release (a push, a pull request and a merge need no go: 5 and 17), nothing sent anywhere, unless the maintainer asked for it. Secrets are
+**fsharp-wasm-edge deploys when a pull request is merged to its `main`** (its `Deploy` workflow runs after the CI of `main`, with the repository variable `CD_ENABLED`, to Cloudflare, Vercel and Netlify): a merge there is a deploy and needs his go, like any other.  No deploy (Cloudflare, Vercel, Netlify, Pages beyond what is set up; a Pages workflow that runs from `main` runs when the pull request is merged, not before), no issue or comment, no release (a push, a pull request and a merge need no go: 5 and 17), nothing sent anywhere, unless the maintainer asked for it. Secrets are
 never handled in the chat: he sets them in the repository settings; you may name which ones a workflow needs. Personal data of anyone does not go into files, commits, issues or requests to
 outside services.
 
@@ -178,6 +187,7 @@ The maintainer, 2026-12-28: the sessions do not wait and do not ask for push, me
 makes the platform releases, the compiler, `tools/fw`, the applications, the backend, the site and `.github` are its own); the others work on one project each.
 
 - **Standing, no go needed**: push to `develop`; the pull request `develop` → `main`; its squash merge when the pinned checks of the head are green; `develop` taking `main` back (`git merge -X ours origin/main`, the tree unchanged).
+- **The team lead** (the maintainer, 2026-12-29: "you are the team lead and coordinator"): the coordinator sets the order of the work and decides pull requests and merges.  What builds goes to `develop`; what is stable goes by pull request and squash to `main`.  **A release is made only when it is necessary**: when a shared library (core, graphics, GUI, runtime, the compiler) carries a fix or a feature that others need; the applications are not released for their own sake.  **Priority**: compiler features and faults first, then the SDK stack, then the applications.
 - **The coordinator's**: a release (tag, NuGet and npm publish) is made in one order per platform release (core, GlyphAura and the compiler; then graphics, runtime, Wasmecto and the backend; then the GUI; the applications after), by the
   coordinator, on the maintainer's go for that release. A session whose repository is on `main` and ready tells the coordinator by message; it does not release.
 - **The maintainer's**: secrets, repository settings (visibility, default branch, branch rules) and deploy targets; a session that needs one sends it to the coordinator, which passes it on, and goes on working.
