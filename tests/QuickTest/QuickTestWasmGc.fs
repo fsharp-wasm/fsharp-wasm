@@ -4898,6 +4898,21 @@ let testTrimChars () : int =
     let f = "  padded ".Trim() = "padded"                                 // the ones without an argument still work
     (if a then 1 else 0) + (if b then 10 else 0) + (if c then 100 else 0) + (if d then 1000 else 0) + (if e then 10000 else 0) + (if f then 100000 else 0)    // 111111
 
+/// `IndexOfAny` with a set of characters, from a start and within a count; what is outside the text is refused
+let testStringIndexOfAny () : int =
+    let marks = [| '/'; '?'; '#' |]
+    let text = "a.b/c?d#"
+    let refused (search: unit -> int) =
+        try
+            search () |> ignore
+            false
+        with _ -> true
+    let digit (place: int) (holds: bool) = if holds then place else 0
+    digit 1 (text.IndexOfAny marks = 3)
+    + digit 10 (text.IndexOfAny(marks, 4) = 5 && text.IndexOfAny(marks, 6) = 7)
+    + digit 100 (text.IndexOfAny(marks, 4, 1) = -1 && text.IndexOfAny(marks, 8) = -1 && "".IndexOfAny marks = -1 && text.IndexOfAny [||] = -1)
+    + digit 1000 (refused (fun () -> text.IndexOfAny(marks, 9)) && refused (fun () -> text.IndexOfAny(marks, -1)) && refused (fun () -> text.IndexOfAny(marks, 4, 5)))
+
 // An array pattern over an array of unions: the test that the array is not null was a call of the union array's structural equality with a null (the module did not validate)
 type PatV =
     | PN of float
