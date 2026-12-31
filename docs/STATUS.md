@@ -80,6 +80,7 @@ fuzz and the pass tests' random programs add several hundred thousand generated 
 
 Measured while writing tests; each is a program that does not compile or a method that is not mapped yet:
 
+- **`System.DateTime` is not mapped** (measured 2026-12-31 while building the forecast app of fsharp-wasm-accounting): `let y = System.DateTime.UtcNow.Year` stops the compiler with `WGC008` ("compiled to Nop"), for `.Year` and `.Month` alike. The app reads the year from the host's clock (`Browser.Timing.jsNow`) until it is.
 - **A call of a function that was never emitted ends in a module, not in an error** (measured 2026-12-27, found by the missing `$strCompare` below): `wasm-tools parse` rejects the text, the built-in encoder takes over and writes `unreachable` for the call, and the exit code is 0. The module it wrote for a program with JS string builtins did not instantiate at all (`fromCharCodeArray` has incorrect signature).
 - **Type tests against a value typed as `obj` or `exn`** (measured 2026-12-22 by the tests of the twin exceptions, one program each): `match box x with :? C -> …` (also `(o: obj)`) and `match (e: exn) with Missing _ -> …` (an exception pattern in a `match`, not in `try … with`) give an invalid module ("ref.test: local.get of type i32"). (The third case of this entry, a type test of an interface value, is closed below.)
 - `System.Array.Reverse`, `Sort`, `Clear` and `Resize` (the front end rejects the static methods: use `Array.rev`, `Array.sort`, `Array.fill`), `System.Array.CopyTo`
