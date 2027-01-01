@@ -6,9 +6,16 @@ All notable changes to the compiler are documented here (newest first). The sibl
 
 ## [Unreleased]
 
+## [0.2.10-preview] - 2027-01-01
+
 ### Fixed
 
 - 2027-01-01: **`pown` on a `float`, `float32` or `int64` base** emitted an invalid module (fsharp-wasm#84): the exponent is an `int` whatever the base is. `**`, `pown` and `Math.Pow` are lowered by one function, `$pown` works in 64 bits, and the quotation walker, which wrote `i32.mul` for `int64` operands, follows their type. QuickTest `testPownFloat` and four siblings.
+
+## [0.2.9-preview] - 2027-01-01
+
+### Fixed
+
 - 2027-01-01: **`String.Split` with a separator array that is not one literal** took its first element as a string and ignored the options: invalid WebAssembly for a `char[]`, wrong pieces otherwise (fsharp-wasm#80). Every form .NET has is there: chars or strings, a count, `RemoveEmptyEntries`, `TrimEntries`, `null` for white space. QuickTest `testStringSplitForms`.
 - 2027-01-01: **`Trim`, `TrimStart`, `TrimEnd` and `IsNullOrWhiteSpace` take off what .NET calls white space**, not the characters up to 32: a no-break or typographic space stayed. QuickTest `testStringTrimWhite`.
 - 2027-01-01: **the compile time of a call no longer doubles with every nesting** (fsharp-wasm#81): `transformCallCore` translated every argument up front and the instantiation of a generic (`List.append`, a generic of ours) or a lambda inliner translated it again.  The arguments are translated on demand, once.  Measured by the Logistic session on 2027-01-01: the whole `Libs.WasmTests` of the core (which never finished before) compiles in 75 s and passes 579 of 579; 23 appends 52 s to 10 s; `List.collect` at depth 18 93 s and 16.7 MB to 9 s and 34 KB.  A new diagnostics case with a bound of 180 s times out without the fix.  The compiler's CI now compiles the whole core test project (the core gate).
