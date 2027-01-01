@@ -351,10 +351,11 @@ let private specializeCore
                 match byFile with
                 | Some (_, _, a) -> a
                 | None -> (match ctx.GenericFuncAliases.TryGetValue funcName with | true, a -> a | _ -> ctx.FuncNameAlias)
-            // The caller's boxed locals are names of the caller's scope: a parameter of the specialised function that is called `m` is no cell because the caller has a captured `m`.
+            // The caller's locals, plain and boxed, are names of the caller's scope: a function the body names must not be taken for a local of the caller that has its name, and a
+            // parameter of the specialised function that is called `m` is no cell because the caller has a captured `m`.
             let ctx' =
                 { ctx with TypeSubst = subst; FableSubst = fableSubst; UsedFableTypes = ref false
-                           CurrentFunc = Some mangledName; Compiler = declCom; FuncNameAlias = declAlias; BoxedLocals = Map.empty }
+                           CurrentFunc = Some mangledName; Compiler = declCom; FuncNameAlias = declAlias; Locals = Map.empty; BoxedLocals = Map.empty }
             let ctx' =
                 (ctx', memberDecl.Args)
                 ||> List.fold (fun c a -> c.WithLocal(a.Name, mapTypeKnown c a.Type))
