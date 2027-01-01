@@ -6,6 +6,6 @@
   <ItemGroup>
     <Compile Include="Hello.fs" />
     <!-- Dictionary, HashSet, Stack, Queue, StringComparer … of the .NET base library: this package brings them (their sources are compiled with your program) -->
-    <PackageReference Include="FSharp.Wasm.Core" Version="0.1.1-preview" />
+    <PackageReference Include="FSharp.Wasm.Core" Version="0.2.10-preview" />
   </ItemGroup>
 </Project>
