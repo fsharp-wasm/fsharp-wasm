@@ -237,7 +237,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: fsharp-wasm/fsharp-wasm-core
-          ref: 224bea35a692ad1de3d59e48e71514c06b520d7a
+          ref: fe0cef05e8435bfedc66c54ae9e81e187812039f
           path: .deps/fsharp-wasm-core
 
       - name: Dogfood - FSharp.Wasm.Data, FSharp.Wasm.Ui and FSharp.Wasm.Edit
