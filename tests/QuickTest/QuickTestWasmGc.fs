@@ -1814,6 +1814,39 @@ let testExternMul () : int =
 let testExternChain () : int =
     externWasmMul (externWasmAdd 2 3) 4
 
+// ── String.Split with several separators, a count and options ──────────────
+let private shownParts (parts: string[]) : string = "[" + String.concat "|" parts + "]"
+
+let private everySplit (s: string) (chars: char[]) (words: string[]) (c: char) (n: int) (options: System.StringSplitOptions) : string =
+    [ s.Split(chars); s.Split(chars, options); s.Split(chars, n); s.Split(chars, n, options)
+      s.Split(words, options); s.Split(words, n, options)
+      s.Split(c); s.Split(c, options); s.Split(c, n); s.Split(c, n, options)
+      s.Split([| ' '; '\t' |], options); s.Split([| ' '; c |], n, options); s.Split([| "::"; ":"; "" |], options)
+      s.Split(([||]: char[]), options); s.Split((null: char[]), n, options) ]
+    |> List.map shownParts
+    |> String.concat ""
+
+/// Every form over texts with runs, edges and white space, every count and every option (#80): one number of all the pieces
+let testStringSplitForms () : int =
+    let mutable sum = 17
+    for s in [ "a  b\t c"; " ::x:: y : "; ""; "   "; "a,b;c"; ",,a,, ,b,,"; "é\u00a0f\u2003g" ] do
+        for n in [ 0; 1; 2; 3; 10 ] do
+            for options in [ System.StringSplitOptions.None; System.StringSplitOptions.RemoveEmptyEntries
+                             System.StringSplitOptions.TrimEntries
+                             System.StringSplitOptions.RemoveEmptyEntries ||| System.StringSplitOptions.TrimEntries ] do
+                for ch in everySplit s [| ','; ';'; ':' |] [| "::"; ", "; "b" |] ':' n options do
+                    sum <- sum * 31 + int ch
+    sum
+
+/// `Trim` and its sides take off what .NET calls white space, the no-break and the typographic spaces too: one number of all the results
+let testStringTrimWhite () : int =
+    let mutable sum = 17
+    for s in [ "\u00a0a b\u2003"; "\t\r\n x \u3000"; "\u0001y\u0001"; "   "; ""; "z" ] do
+        for trimmed in [ s.Trim(); s.TrimStart(); s.TrimEnd(); s.Trim([||]: char[]); (if System.String.IsNullOrWhiteSpace s then "blank" else "text") ] do
+            for ch in trimmed + "|" do
+                sum <- sum * 31 + int ch
+    sum
+
 // ── String.Split tests ─────────────────────────────────────────────────────
 
 /// Test: "a,b,c".Split([|","|]) → 3 parts

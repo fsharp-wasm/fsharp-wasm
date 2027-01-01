@@ -2,10 +2,31 @@
 
 All notable changes to the compiler are documented here (newest first). The sibling repositories keep their own.
 
+*The sections per release were cut on 2027-01-01 from one long `[Unreleased]`: an entry stands under the first release whose `CHANGELOG.md` already contained it.  The releases 0.2.2 to 0.2.7 wrote nothing here (their changes are in `docs/STATUS.md`, in the closed list with dates), so everything up to 0.2.1 is one section.  From 0.2.8 on the section is cut when the release is made (AGENTS.md, 7).*
+
 ## [Unreleased]
 
+### Fixed
+
+- 2027-01-01: **`String.Split` with a separator array that is not one literal** took its first element as a string and ignored the options: invalid WebAssembly for a `char[]`, wrong pieces otherwise (fsharp-wasm#80). Every form .NET has is there: chars or strings, a count, `RemoveEmptyEntries`, `TrimEntries`, `null` for white space. QuickTest `testStringSplitForms`.
+- 2027-01-01: **`Trim`, `TrimStart`, `TrimEnd` and `IsNullOrWhiteSpace` take off what .NET calls white space**, not the characters up to 32: a no-break or typographic space stayed. QuickTest `testStringTrimWhite`.
+- 2027-01-01: **the compile time of a call no longer doubles with every nesting** (fsharp-wasm#81): `transformCallCore` translated every argument up front and the instantiation of a generic (`List.append`, a generic of ours) or a lambda inliner translated it again.  The arguments are translated on demand, once.  Measured by the Logistic session on 2027-01-01: the whole `Libs.WasmTests` of the core (which never finished before) compiles in 75 s and passes 579 of 579; 23 appends 52 s to 10 s; `List.collect` at depth 18 93 s and 16.7 MB to 9 s and 34 KB.  A new diagnostics case with a bound of 180 s times out without the fix.  The compiler's CI now compiles the whole core test project (the core gate).
+
+## [0.2.8-preview] - 2027-01-01
+
+### Fixed
+
+- 2027-01-01: **a generic function of another project was compiled among the locals of its caller** and gave an invalid module (found by the Plots session; QuickTestProjects `a generic of a library does not see the locals of its caller` fails without the change).
+- 2027-01-01: **a `TryGetValue` beside other values in a tuple pattern trapped with "illegal cast" on a miss** (found by the WebAssembly GC run of the CSV reader of `FSharp.Wasm.Forecast`; in `FableNormalize.scalarTuples`; QuickTest 1102 of 1102 with one new test that traps without the fix).
+
 ### Added
+
 - 2026-12-31: **`String.IndexOfAny`** (with a start and a count): the compiler stopped with WGC008 on it. A start or count outside the text throws, as on .NET. QuickTest `testStringIndexOfAny`.
+
+## [0.2.1-preview] - 2026-12-25 (and every entry before it)
+
+### Added
+
 - **`bool[]`, `byte[]` and their ResizeArrays are stored in 8 bits** (`(array (mut i8))`, read with `array.get_u`) instead of 32: a quarter of the memory,
   and the benchmark's sieve — a `bool[]` written with a stride — runs in 44 ms instead of 69 (1.08× JavaScript instead of 0.63×). `getOrAddArrayTypeFor` /
   `getOrAddResizeArrayTypeFor` decide, from the F# element type, which array type a value has; the arrays a library routine makes for itself stay 32-bit.
@@ -37,6 +58,7 @@ All notable changes to the compiler are documented here (newest first). The sibl
   library directory, is still read).
 
 ### Fixed
+
 - **`Array.blit` and `System.Array.Copy` did nothing.** Fable asks for the library routines `copyTo` / `copyToArray`; they were an unhandled import call —
   compiled to nothing, with only a warning (WGC002). They are `array.copy` now (overlapping ranges move correctly; out of range traps where .NET throws).
 - `List.sortBy` / `sortByDescending` were an insertion sort (O(n²): 80 000 elements took 2 s) and compared keys numerically only, so a string
@@ -46,8 +68,13 @@ All notable changes to the compiler are documented here (newest first). The sibl
   module did not validate); they give a `char` array now (`$strToChars`).
 - A string literal pattern, `match s with "" -> … | v -> …`, no longer emits a null compare against the non-null `$strEq`
   (the module did not validate): a null literal in a string comparison is a null check.
+- Wasm validation and run-time failures found by compiling the FSharp.Graphics stack (a 220 KB module): non-nullable
+  references set in the branches of a shared match target and read after them; references stored in ref cells (`out`
+  arguments) and module globals; `{ s with … }` on a struct record through a `byref` alias; `Append(char)`; `ToString` of a
+  `StringBuilder`; an interface property read.
 
 ### Changed
+
 - **Licence: Apache-2.0** (it was MIT) — `LICENSE`, `NOTICE` (which names the two forks that keep MIT, `vendor/Fable` and `vendor/fsharp`) and the
   package metadata. Versions before this change were published under the MIT License.
 - **The F# base library moved to its own repository**, [fsharp-wasm-core](https://github.com/fsharp-wasm/fsharp-wasm-core)
@@ -62,9 +89,3 @@ All notable changes to the compiler are documented here (newest first). The sibl
 - Dead duplicates removed: `src/Pipeline/TypeResolver.fs` (a second type mapper with its own `getOrAddRefCellType` and friends that nothing
   called) and `src/Core/Interop.fs` (a third copy of the Fable.Core stubs, already commented out of its project).
 - String equality is null-aware (a `string option` is a nullable string); one `getOrAddTupleType` replaces five registrations.
-
-### Fixed
-- Wasm validation and run-time failures found by compiling the FSharp.Graphics stack (a 220 KB module): non-nullable
-  references set in the branches of a shared match target and read after them; references stored in ref cells (`out`
-  arguments) and module globals; `{ s with … }` on a struct record through a `byref` alias; `Append(char)`; `ToString` of a
-  `StringBuilder`; an interface property read.

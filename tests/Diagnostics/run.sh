@@ -16,7 +16,8 @@ for case in "$HERE"/cases/*.fs; do
     dir="$HERE/output/$name"
     rm -rf "$dir" && mkdir -p "$dir"
     printf '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>\n  <ItemGroup><Compile Include="%s" /></ItemGroup>\n</Project>\n' "$case" > "$dir/$name.fsproj"
-    log=$(dotnet run --no-build --project "$CLI" -- "$dir" --outDir "$dir/out" --noCache 2>&1)
+    # a case that takes this long is a failure too (work that doubles with the depth of a program never ends)
+    log=$(timeout 180 dotnet run --no-build --project "$CLI" -- "$dir" --outDir "$dir/out" --noCache 2>&1)
     code=$?
     first=$(sed -n '1p' "$case")
     case "$first" in

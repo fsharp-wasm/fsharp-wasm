@@ -47,16 +47,21 @@ let private deps : (string * string list) list = [
     "$strLastIndexOf",     ["$strLastIndexOfUpTo"]
     "$strReplace",   ["$strIndexOfFrom"]
     "$strSplit",     ["$strIndexOfFrom"; "$strSubstring"]
+    "$strSepAt",     ["$strMatchesAt"; "$charIsWhitespace"]
+    "$strSkipSpace", ["$charIsWhitespace"]
+    "$strBackSpace", ["$charIsWhitespace"]
+    "$strSplitBy",   ["$strSepAt"; "$strSkipSpace"; "$strBackSpace"; "$strSubstring"]
+    "$strEachChar",  ["$strSubstring"]
     "$int64ToStr",   []
     "$uintToRadix",  []
     "$parseInt",     ["$strSubstring"]
-    "$strTrimStart", ["$strIndexOf"]
-    "$strTrimEnd",   ["$strLastIndexOf"]
-    "$strTrim",      ["$strTrimStart"; "$strTrimEnd"]
+    "$strTrimStart", ["$strSkipSpace"; "$strSubstring"]
+    "$strTrimEnd",   ["$strBackSpace"; "$strSubstring"]
+    "$strTrim",      ["$strSkipSpace"; "$strBackSpace"; "$strSubstring"]
     "$strTrimChar",      []
     "$strTrimStartChar", []
     "$strTrimEndChar",   []
-    "$strTrimSet",       []
+    "$strTrimSet",       ["$charIsWhitespace"]
     "$strIndexOfAny",    []
 ]
 
@@ -109,6 +114,11 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$strReplace",        StringHelpers.makeStrReplaceHelper
         "$strCompare",        StringHelpers.makeStrCompareHelper
         "$strSplit",          StringHelpers.makeStrSplitHelper strArrTypeIdx
+        "$strSepAt",          StringHelpers.makeStrSepAtHelper strArrTypeIdx
+        "$strSkipSpace",      StringHelpers.makeStrSkipSpaceHelper
+        "$strBackSpace",      StringHelpers.makeStrBackSpaceHelper
+        "$strSplitBy",        StringHelpers.makeStrSplitByHelper strArrTypeIdx
+        "$strEachChar",       StringHelpers.makeStrEachCharHelper strArrTypeIdx
         "$strToChars",        StringHelpers.makeStrToCharsHelper charArrTypeIdx
         "$strFromChars",      StringHelpers.makeStrFromCharsHelper charArrTypeIdx
         "$strJoin",           StringHelpers.makeStrJoinHelper  strArrTypeIdx

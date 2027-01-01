@@ -16,6 +16,9 @@ module Locals = WasmGc.Runtime.Locals
 let private intToStr     (_n: int)                               : WasmStr = WasmStr
 let private strConcat    (_a: WasmStr) (_b: WasmStr)             : WasmStr = WasmStr
 let private strSubstring (_s: WasmStr) (_start: int) (_len: int) : WasmStr = WasmStr
+let private charIsWhitespace (_c: int) : bool = false
+let private strSkipSpace (_s: WasmStr) (_at: int) (_stop: int)       : int = 0
+let private strBackSpace (_s: WasmStr) (_start: int) (_at: int)      : int = 0
 let private strMatchesAt        (_ha: WasmStr) (_ne: WasmStr) (_at: int)   : int = 0
 let private strIndexOfFrom      (_ha: WasmStr) (_ne: WasmStr) (_from: int) : int = 0
 let private strLastIndexOfUpTo  (_ha: WasmStr) (_ne: WasmStr) (_last: int) : int = 0
@@ -124,41 +127,26 @@ let makeStrSubstringHelper () : WFuncDecl =
             wsCopy res 0 src start len
             res @>
 
-/// Runtime helper: $strTrim(s) → strip leading/trailing whitespace (chars ≤ 32).
+/// Runtime helper: $strTrim(s) → without the white space at both ends (.NET's, see $charIsWhitespace).
 let makeStrTrimHelper () : WFuncDecl =
     q "$strTrim"
         <@ fun (src: WasmStr) ->
             let len = wsLen src
-            let mutable s = 0
-            let mutable e = len
-            while s < len && wsGet src s <= 32 do s <- s + 1
-            while e > s && wsGet src (e - 1) <= 32 do e <- e - 1
-            let resLen = e - s
-            let res = wsCreate resLen
-            wsCopy res 0 src s resLen
-            res @>
+            let first = strSkipSpace src 0 len
+            strSubstring src first (strBackSpace src first len - first) @>
 
-/// Runtime helper: $strTrimStart(s) → strip leading whitespace (chars ≤ 32).
+/// Runtime helper: $strTrimStart(s) → without the white space in front.
 let makeStrTrimStartHelper () : WFuncDecl =
     q "$strTrimStart"
         <@ fun (src: WasmStr) ->
             let len = wsLen src
-            let mutable s = 0
-            while s < len && wsGet src s <= 32 do s <- s + 1
-            let res = wsCreate (len - s)
-            wsCopy res 0 src s (len - s)
-            res @>
+            let first = strSkipSpace src 0 len
+            strSubstring src first (len - first) @>
 
-/// Runtime helper: $strTrimEnd(s) → strip trailing whitespace (chars ≤ 32).
+/// Runtime helper: $strTrimEnd(s) → without the white space at the end.
 let makeStrTrimEndHelper () : WFuncDecl =
     q "$strTrimEnd"
-        <@ fun (src: WasmStr) ->
-            let len = wsLen src
-            let mutable e = len
-            while e > 0 && wsGet src (e - 1) <= 32 do e <- e - 1
-            let res = wsCreate e
-            wsCopy res 0 src 0 e
-            res @>
+        <@ fun (src: WasmStr) -> strSubstring src 0 (strBackSpace src 0 (wsLen src)) @>
 
 /// Runtime helper: $strTrimSet(s, set, atStart, atEnd) → strip the characters of `set` from the ends asked for (`s.Trim('a', 'b')`);
 /// an empty set means white space, as .NET has it.
@@ -174,13 +162,13 @@ let makeStrTrimSetHelper () : WFuncDecl =
                 let c = wsGet src s
                 let mutable i = 0
                 while i < n && wsGet set i <> c do i <- i + 1
-                if i < n || (n = 0 && c <= 32) then s <- s + 1 else go <- 0
+                if i < n || (n = 0 && charIsWhitespace c) then s <- s + 1 else go <- 0
             go <- atEnd
             while go = 1 && e > s do
                 let c = wsGet src (e - 1)
                 let mutable i = 0
                 while i < n && wsGet set i <> c do i <- i + 1
-                if i < n || (n = 0 && c <= 32) then e <- e - 1 else go <- 0
+                if i < n || (n = 0 && charIsWhitespace c) then e <- e - 1 else go <- 0
             let res = wsCreate (e - s)
             wsCopy res 0 src s (e - s)
             res @>
@@ -540,6 +528,120 @@ let makeStrSplitHelper (arrTypeIdx: int) () : WFuncDecl =
                             arrGet
                         ])))
                 ])))))
+
+// ── String.Split with several separators, a count and options ────────────────
+
+/// Phantom of an array of strings in a quoted helper: its type index is a module's own, so it is bound when the helper is built.
+type WasmStrs = WasmStrs
+
+[<WasmIntrinsic("$strs_length")>]
+let private strsLength (_a: WasmStrs) : int = 0
+[<WasmIntrinsic("$strs_get")>]
+let private strsGet (_a: WasmStrs) (_i: int) : WasmStr = WasmStr
+[<WasmIntrinsic("$strs_set")>]
+let private strsSet (_a: WasmStrs) (_i: int) (_v: WasmStr) : unit = ()
+[<WasmIntrinsic("$strs_create")>]
+let private strsCreate (_n: int) : WasmStrs = WasmStrs
+
+let private strSepAt     (_s: WasmStr) (_words: WasmStrs) (_at: int) : int = 0
+
+/// `q` for a helper that also takes or makes arrays of strings.
+let private qStrs (arrTypeIdx: int) (name: string) (qexpr: Microsoft.FSharp.Quotations.Expr) : WFuncDecl =
+    let strRef = WType.Ref(StringTypeIdx, false)
+    let arrRef = WType.Ref(arrTypeIdx, false)
+    let intrinsics =
+        [ "$strs_length", (function [ a ] -> arrayLen a | args -> failwithf "$strs_length: %d arguments" args.Length)
+          "$strs_get",    (function [ a; i ] -> arrayGet a i strRef | args -> failwithf "$strs_get: %d arguments" args.Length)
+          "$strs_set",    (function [ a; i; v ] -> arraySet a i v | args -> failwithf "$strs_set: %d arguments" args.Length)
+          "$strs_create", (function [ n ] -> arrayNew arrTypeIdx n (WExpr.ArrayNewFixed(StringTypeIdx, [], strRef)) arrRef | args -> failwithf "$strs_create: %d arguments" args.Length) ]
+        |> List.fold (fun m (key, build) -> Map.add key build m) (standardIntrinsics StringTypeIdx StringBuilderTypeIdx)
+    let types = { runtimeTypeMap () with ResolveCustom = fun t -> if t = typeof<WasmStrs> then Some arrRef else None }
+    translateReflected name types intrinsics qexpr |> resolveLocals
+
+/// The length of the separator that starts at `at`: the first word that is not empty and stands there, in the array's order, as .NET tries them; with no words at
+/// all, white space separates.  0 where none starts.
+let makeStrSepAtHelper (arrTypeIdx: int) () : WFuncDecl =
+    qStrs arrTypeIdx "$strSepAt"
+        <@ fun (src: WasmStr) (words: WasmStrs) (at: int) ->
+            let n = strsLength words
+            if n = 0 then (if charIsWhitespace (wsGet src at) then 1 else 0)
+            else
+                let mutable k = 0
+                let mutable size = 0
+                while size = 0 && k < n do
+                    let word = strsGet words k
+                    if wsLen word > 0 && strMatchesAt src word at <> 0 then size <- wsLen word
+                    k <- k + 1
+                size @>
+
+/// The first index from `at` that is not white space, at most `stop`.
+let makeStrSkipSpaceHelper () : WFuncDecl =
+    q "$strSkipSpace"
+        <@ fun (src: WasmStr) (at: int) (stop: int) ->
+            let mutable i = at
+            while i < stop && charIsWhitespace (wsGet src i) do i <- i + 1
+            i @>
+
+/// The end of `start .. at` without the white space before `at`.
+let makeStrBackSpaceHelper () : WFuncDecl =
+    q "$strBackSpace"
+        <@ fun (src: WasmStr) (start: int) (at: int) ->
+            let mutable i = at
+            while i > start && charIsWhitespace (wsGet src (i - 1)) do i <- i - 1
+            i @>
+
+/// Runtime helper: $strSplitBy(src, words, count, options) → `Split` as .NET does it; options: 1 RemoveEmptyEntries, 2 TrimEntries.
+/// The first pass counts the pieces, the second writes them.
+let makeStrSplitByHelper (arrTypeIdx: int) () : WFuncDecl =
+    qStrs arrTypeIdx "$strSplitBy"
+        <@ fun (src: WasmStr) (words: WasmStrs) (count: int) (options: int) ->
+            let len = wsLen src
+            let removeEmpty = options &&& 1
+            let trim = options &&& 2
+            let mutable res = strsCreate 0
+            let mutable n = 0
+            let mutable pass = 0
+            while pass < 2 do
+                if pass = 1 then res <- strsCreate n
+                n <- 0
+                let mutable from = 0
+                // one piece (or none) is wanted: nothing is looked for
+                let mutable i = if count > 1 then 0 else len
+                while i < len do
+                    let size = strSepAt src words i
+                    if size = 0 then i <- i + 1
+                    else
+                        let first = if trim = 0 then from else strSkipSpace src from i
+                        let stop = if trim = 0 then i else strBackSpace src first i
+                        let kept = removeEmpty = 0 || stop > first
+                        // the last piece that is wanted is all that is left, separators and all
+                        if kept && n = count - 1 then i <- len
+                        else
+                            if kept then
+                                if pass = 1 then strsSet res n (strSubstring src first (stop - first))
+                                n <- n + 1
+                            i <- i + size
+                            from <- i
+                if count > 0 then
+                    let first = if trim = 0 then from else strSkipSpace src from len
+                    let stop = if trim = 0 then len else strBackSpace src first len
+                    if removeEmpty = 0 || stop > first then
+                        if pass = 1 then strsSet res n (strSubstring src first (stop - first))
+                        n <- n + 1
+                pass <- pass + 1
+            res @>
+
+/// Runtime helper: $strEachChar(chars) → each character as a string of its own (the separators of a `char[]`).
+let makeStrEachCharHelper (arrTypeIdx: int) () : WFuncDecl =
+    qStrs arrTypeIdx "$strEachChar"
+        <@ fun (chars: WasmStr) ->
+            let n = wsLen chars
+            let res = strsCreate n
+            let mutable i = 0
+            while i < n do
+                strsSet res i (strSubstring chars i 1)
+                i <- i + 1
+            res @>
 
 /// Runtime helper: $strToChars(src) → the characters of src as an array of i32 — what `s.ToCharArray()` and `for c in s` give
 /// (Fable asks for `s.split("")` and types the result char[]; the array of one-character strings that $strSplit makes is wrong here).
