@@ -15,3 +15,14 @@ let words () : int =
 let ofTheProgram () : int = App.Look.number 4 // 3: the program's own Look.fs
 
 let ofThePackage () : int = Shelf.Look.shelved (Shelf.Look.number 4) // 1400: the package's Look.number, not the program's
+
+let private counter () =
+    let seen = ResizeArray<int>()
+    let tell (n: int) = seen.Add n
+    tell 40
+    seen, tell
+
+let callerNames () : int =
+    let seen, tell = counter () // a closure of the caller's with the name of a function the library's generic names
+    tell 2
+    LibA.Look.differ 1 2 + seen.[0] + seen.[1] // 11 + 40 + 2
