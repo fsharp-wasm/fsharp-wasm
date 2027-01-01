@@ -16,6 +16,9 @@ module Locals = WasmGc.Runtime.Locals
 let private intToStr     (_n: int)                               : WasmStr = WasmStr
 let private strConcat    (_a: WasmStr) (_b: WasmStr)             : WasmStr = WasmStr
 let private strSubstring (_s: WasmStr) (_start: int) (_len: int) : WasmStr = WasmStr
+let private charIsWhitespace (_c: int) : bool = false
+let private strSkipSpace (_s: WasmStr) (_at: int) (_stop: int)       : int = 0
+let private strBackSpace (_s: WasmStr) (_start: int) (_at: int)      : int = 0
 let private strMatchesAt        (_ha: WasmStr) (_ne: WasmStr) (_at: int)   : int = 0
 let private strIndexOfFrom      (_ha: WasmStr) (_ne: WasmStr) (_from: int) : int = 0
 let private strLastIndexOfUpTo  (_ha: WasmStr) (_ne: WasmStr) (_last: int) : int = 0
@@ -124,41 +127,26 @@ let makeStrSubstringHelper () : WFuncDecl =
             wsCopy res 0 src start len
             res @>
 
-/// Runtime helper: $strTrim(s) → strip leading/trailing whitespace (chars ≤ 32).
+/// Runtime helper: $strTrim(s) → without the white space at both ends (.NET's, see $charIsWhitespace).
 let makeStrTrimHelper () : WFuncDecl =
     q "$strTrim"
         <@ fun (src: WasmStr) ->
             let len = wsLen src
-            let mutable s = 0
-            let mutable e = len
-            while s < len && wsGet src s <= 32 do s <- s + 1
-            while e > s && wsGet src (e - 1) <= 32 do e <- e - 1
-            let resLen = e - s
-            let res = wsCreate resLen
-            wsCopy res 0 src s resLen
-            res @>
+            let first = strSkipSpace src 0 len
+            strSubstring src first (strBackSpace src first len - first) @>
 
-/// Runtime helper: $strTrimStart(s) → strip leading whitespace (chars ≤ 32).
+/// Runtime helper: $strTrimStart(s) → without the white space in front.
 let makeStrTrimStartHelper () : WFuncDecl =
     q "$strTrimStart"
         <@ fun (src: WasmStr) ->
             let len = wsLen src
-            let mutable s = 0
-            while s < len && wsGet src s <= 32 do s <- s + 1
-            let res = wsCreate (len - s)
-            wsCopy res 0 src s (len - s)
-            res @>
+            let first = strSkipSpace src 0 len
+            strSubstring src first (len - first) @>
 
-/// Runtime helper: $strTrimEnd(s) → strip trailing whitespace (chars ≤ 32).
+/// Runtime helper: $strTrimEnd(s) → without the white space at the end.
 let makeStrTrimEndHelper () : WFuncDecl =
     q "$strTrimEnd"
-        <@ fun (src: WasmStr) ->
-            let len = wsLen src
-            let mutable e = len
-            while e > 0 && wsGet src (e - 1) <= 32 do e <- e - 1
-            let res = wsCreate e
-            wsCopy res 0 src 0 e
-            res @>
+        <@ fun (src: WasmStr) -> strSubstring src 0 (strBackSpace src 0 (wsLen src)) @>
 
 /// Runtime helper: $strTrimSet(s, set, atStart, atEnd) → strip the characters of `set` from the ends asked for (`s.Trim('a', 'b')`);
 /// an empty set means white space, as .NET has it.
@@ -174,13 +162,13 @@ let makeStrTrimSetHelper () : WFuncDecl =
                 let c = wsGet src s
                 let mutable i = 0
                 while i < n && wsGet set i <> c do i <- i + 1
-                if i < n || (n = 0 && c <= 32) then s <- s + 1 else go <- 0
+                if i < n || (n = 0 && charIsWhitespace c) then s <- s + 1 else go <- 0
             go <- atEnd
             while go = 1 && e > s do
                 let c = wsGet src (e - 1)
                 let mutable i = 0
                 while i < n && wsGet set i <> c do i <- i + 1
-                if i < n || (n = 0 && c <= 32) then e <- e - 1 else go <- 0
+                if i < n || (n = 0 && charIsWhitespace c) then e <- e - 1 else go <- 0
             let res = wsCreate (e - s)
             wsCopy res 0 src s (e - s)
             res @>
@@ -555,10 +543,7 @@ let private strsSet (_a: WasmStrs) (_i: int) (_v: WasmStr) : unit = ()
 [<WasmIntrinsic("$strs_create")>]
 let private strsCreate (_n: int) : WasmStrs = WasmStrs
 
-let private charIsWhitespace (_c: int) : bool = false
 let private strSepAt     (_s: WasmStr) (_words: WasmStrs) (_at: int) : int = 0
-let private strSkipSpace (_s: WasmStr) (_at: int) (_stop: int)       : int = 0
-let private strBackSpace (_s: WasmStr) (_start: int) (_at: int)      : int = 0
 
 /// `q` for a helper that also takes or makes arrays of strings.
 let private qStrs (arrTypeIdx: int) (name: string) (qexpr: Microsoft.FSharp.Quotations.Expr) : WFuncDecl =

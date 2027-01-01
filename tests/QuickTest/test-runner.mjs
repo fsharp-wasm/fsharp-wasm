@@ -514,6 +514,7 @@ check("externMul: 6 × 7 = 42", 42, exp.testExternMul());
 check("externChain: (2+3)*4 = 20", 20, exp.testExternChain());
 
 console.log("\n─── String.Split Tests ──────────────────────────\n");
+check("Trim takes off what .NET calls white space", -397865302, exp.testStringTrimWhite());
 check("every form of Split gives the pieces .NET gives", -1682040586, exp.testStringSplitForms());
 check("strSplitLen: 'a,b,c'.Split(',') → 3 parts", 3, exp.testStrSplitLen());
 check("strSplitFirst: first part 'a' has length 1", 1, exp.testStrSplitFirst());

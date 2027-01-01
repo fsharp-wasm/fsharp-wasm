@@ -1838,6 +1838,15 @@ let testStringSplitForms () : int =
                     sum <- sum * 31 + int ch
     sum
 
+/// `Trim` and its sides take off what .NET calls white space, the no-break and the typographic spaces too: one number of all the results
+let testStringTrimWhite () : int =
+    let mutable sum = 17
+    for s in [ "\u00a0a b\u2003"; "\t\r\n x \u3000"; "\u0001y\u0001"; "   "; ""; "z" ] do
+        for trimmed in [ s.Trim(); s.TrimStart(); s.TrimEnd(); s.Trim([||]: char[]); (if System.String.IsNullOrWhiteSpace s then "blank" else "text") ] do
+            for ch in trimmed + "|" do
+                sum <- sum * 31 + int ch
+    sum
+
 // ── String.Split tests ─────────────────────────────────────────────────────
 
 /// Test: "a,b,c".Split([|","|]) → 3 parts
