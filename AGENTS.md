@@ -59,7 +59,7 @@ of them (what a pin is, and what is built against the latest state instead: 16).
 
 ## 4. Do not write it twice
 
-Before writing something, look whether it exists: the scene graph already picks and routes (`Hit`), GlyphAura already finds the glyph under a pixel, `FSharp.Wasm.Data` already
+**Look first, with the tool, and say that you did (18).**  Before writing something, look whether it exists: the scene graph already picks and routes (`Hit`), GlyphAura already finds the glyph under a pixel, `FSharp.Wasm.Data` already
 parses JSON. Put new code in the lowest layer all its users can reach, and never let a dependency point upward. When a copy is found, merge it by the steps of
 `fsharp-wasm-core/docs/consolidation.md`: characterise both first, merge by union, keep the old surface for a while, move the consumers one repository at a time, nothing lost,
 nothing broken.
@@ -90,8 +90,10 @@ nothing broken.
 ## 7. Tags and releases
 
 Every stable version is tagged on `main` (`vX.Y.Z`, `-suffix` for a pre-release) and released with its binaries (the compiler: `release.yml`, four platforms, NuGet, `SHA256SUMS`, a smoke
-test of the packed binary). Before tagging: CI green on `main`, a dry run of `release.yml` (workflow_dispatch builds everything and publishes nothing), and the maintainer's current go. He can
+test of the packed binary). Before tagging: the catalogue and the stack map regenerated (`node tools/stack-map/catalogue.mjs ..`, `stack-map.mjs ..`: they are what 18 searches), CI green on `main`, a dry run of `release.yml` (workflow_dispatch builds everything and publishes nothing), and the maintainer's current go. He can
 pause releases (he did on 2026-11-21, until drag and drop, editing in place and icons exist); then nothing is tagged.
+
+**The maintainer's standing go (2027-01-01, in his words: *"ja, freigeben was benötigt wird - das darfst du jederzeit"*):** the coordinator releases what is needed, when it is needed (a shared library, the compiler or the glue carries something that others need), **without asking for each release**, in the order above, after the dry run and with CI green; it tells him afterwards what it released and why.  It does not reach secrets, repository settings and deploy targets (8), and it does not make a release out of a session's wish: a session asks the coordinator, who decides whether it is needed.  A release of a new package that no application uses yet is not needed.
 
 ## 8. Outward-facing things wait for a go
 
@@ -195,6 +197,17 @@ makes the platform releases, the compiler, `tools/fw`, the applications, the bac
   repositories (the core, the compiler, graphics, the GUI, the runtime) take small commits from anyone: fetch and merge before each push, never force.
 - A session that finds the coordinator's work in its way (a pin, a version, a workflow) says so by message instead of working around it.
 - **Work is tracked as issues**, one per task in the repository it belongs to; the coordination issue (fsharp-wasm#60, 2026-12-28) lists them all, and the coordinator keeps it.  A session picks its work from the issues of its repository, says in the issue what it did and measured, and closes it when the check is green; an issue that only the maintainer can settle (a secret, a repository setting, a name) says so and waits for him, and the session goes on with something else.
+- **The work is in the issues, not in a chat** (the maintainer, 2027-01-01: he scrolled back to the first day of a session and found countless open tasks).  A list of tasks in a chat does not survive the chat, and nobody else can read it.  So: (1) a session **starts** from the open issues of its repository (and of the layer it builds on), picks one, and says in it that it has begun; (2) a task that is found on the way, or that is open when the session stops, **is an issue before the session stops** (title, what, when it is done, the repository it belongs to), never only a line in a list; (3) **every commit that does work of an issue names it** (`Refs fsharp-wasm/<repo>#<n>`, or `Closes` when the check is green); (4) when a slice is on develop the session says in the issue **what it did and measured**; (5) the chat list, where a session keeps one, holds only the steps of the turn, and each of its open lines has an issue next to it; (6) the coordinator keeps the umbrella issue (fsharp-wasm#60) current and closes what is done, with the evidence.
+
+## 18. Before you write: look, and say that you looked
+
+The maintainer, 2027-01-01: *we build things twice again and again instead of sharing our know-how across the repositories; I suspect that is why we have so many unused libraries; I bring ideas and then nobody listens, and things are developed like country bumpkins.*  He is right, and the rule that should have prevented it (4, 14) had no tool and no check.  Now it has a tool, and the check is his eyes on the commit message.
+
+- **Before a new type, function, widget or library**, run `node <fsharp-wasm>/tools/stack-map/find.mjs <words> --root=<the folder that holds the checkouts>`.  It asks the catalogue of the libraries (`docs/sdk-catalogue.md`) and the declarations of every checkout beside you, by name and by doc comment (`ellipse diamond shape` finds `Shapes.diamond` of GlyphAura and `EllipseStyle` of `FSharp.Graphics.Primitives`: what the document editor built again in 2026-12-31).  Use two or three words for what the thing *does* and the words you would give it.
+- **Say what you found**, in the message of the commit that adds the thing (or the pull request): `Looked for: <words> -> <what exists and is used>` or `-> nothing`.  A commit that adds a type, a project or a widget without that line is sent back by whoever reads it (the coordinator, a reviewer, the maintainer).
+- **A hit is the default**: use it; if it is almost right, improve it where it lives (and its consumers follow); a copy is the last resort and says why in the same line.
+- **What cannot be found by name is found by asking**: the coordinator knows the catalogue; a session that is unsure sends it a message before it writes a line of the new thing.
+- **A library is also finished by being told of**: when a library is added or changed so that others should use it, the commit says which applications should move onto it and the coordinator puts that on their list.  A library nobody is told of is how 14 of 69 came to have no application.
 
 ## Local toolchain (cloud sessions)
 
