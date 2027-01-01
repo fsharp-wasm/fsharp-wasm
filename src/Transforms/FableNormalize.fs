@@ -458,11 +458,13 @@ module FableNormalize =
 
     let rec private scalarTuples (e: Expr) : Expr =
         match e with
-        | Let(tup, Value(NewTuple(elems, _), _), body) when not tup.IsMutable ->
+        | Let(tup, (Value(NewTuple(elems, _), _) as tuple), body) when not tup.IsMutable ->
+            // the body first: a pattern over several values binds a tuple of them that nobody reads, and its mention of this one must not keep this one
+            let body = scalarTuples body
             let isElementGet (x: Expr) = match x with Get(IdentExpr i, TupleIndex _, _, _) -> i.Name = tup.Name | _ -> false
             let gets = ref 0
             body |> visitFromInsideOut (fun x -> (if isElementGet x then gets.Value <- gets.Value + 1); x) |> ignore
-            if countRefs tup.Name body <> gets.Value then visit scalarTuples e   // the tuple itself is used: keep it
+            if countRefs tup.Name body <> gets.Value then Let(tup, visit scalarTuples tuple, body)   // the tuple itself is used: keep it
             else
                 let assigned = assignedNames body
                 // (element, the name it is read by, whether it needs a binding of its own)
@@ -478,7 +480,7 @@ module FableNormalize =
                     match x with
                     | Get(IdentExpr i, TupleIndex k, _, _) when i.Name = tup.Name && k < slots.Length -> IdentExpr(fst slots.[k])
                     | _ -> x
-                let body' = body |> visitFromInsideOut read |> scalarTuples
+                let body' = body |> visitFromInsideOut read
                 List.foldBack (fun (id, bound) acc -> match bound with Some el -> Let(id, scalarTuples el, acc) | None -> acc) slots body'
         | _ -> visit scalarTuples e
 

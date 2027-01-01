@@ -2383,6 +2383,29 @@ let testStructRecordDefault () : int =
     let z : SrOuter = Unchecked.defaultof<SrOuter>
     (if found = 7 then 1000 else 0) + (if missing = -1 then 100 else 0) + (if z.SrA = 0 then 10 else 0) + (if z.SrI.SrN = 0 then 1 else 0)
 
+/// A `TryGetValue` that stands beside other values in a pattern: a miss leaves the `out` variable unassigned, and nothing may read it then.
+type MissedRow = { MissedN: int }
+
+let private missedOutRows () =
+    let d = System.Collections.Generic.Dictionary<string, MissedRow>()
+    d["a"] <- { MissedN = 1 }
+    d
+
+let private besideOne (key: string) : int =
+    match (missedOutRows ()).TryGetValue key, 2 with
+    | (false, _), _ -> 20
+    | (true, v), k -> v.MissedN + k
+
+let private besideTwo (key: string) (text: string) : int =
+    let positive (t: string) = if t.Length > 0 then Some t.Length else None
+    match (missedOutRows ()).TryGetValue key, positive text, positive (text + "!") with
+    | (false, _), _, _ -> 20
+    | (true, _), None, _ -> 30
+    | (true, v), Some n, _ -> v.MissedN + n
+
+let testMissedOutInTuplePattern () : int =
+    (if besideOne "x" = 20 && besideTwo "x" "ab" = 20 then 100 else 0) + (if besideOne "a" = 3 then 10 else 0) + (if besideTwo "a" "ab" = 3 then 1 else 0)
+
 // ── List.zip ──────────────────────────────────────────────────────────────
 
 /// Test: List.zip [1;2;3] [10;20;30] |> List.head = (1, 10), sum = 11
@@ -4897,6 +4920,21 @@ let testTrimChars () : int =
     let e = "abc".TrimEnd('0') = "abc"
     let f = "  padded ".Trim() = "padded"                                 // the ones without an argument still work
     (if a then 1 else 0) + (if b then 10 else 0) + (if c then 100 else 0) + (if d then 1000 else 0) + (if e then 10000 else 0) + (if f then 100000 else 0)    // 111111
+
+/// `IndexOfAny` with a set of characters, from a start and within a count; what is outside the text is refused
+let testStringIndexOfAny () : int =
+    let marks = [| '/'; '?'; '#' |]
+    let text = "a.b/c?d#"
+    let refused (search: unit -> int) =
+        try
+            search () |> ignore
+            false
+        with _ -> true
+    let digit (place: int) (holds: bool) = if holds then place else 0
+    digit 1 (text.IndexOfAny marks = 3)
+    + digit 10 (text.IndexOfAny(marks, 4) = 5 && text.IndexOfAny(marks, 6) = 7)
+    + digit 100 (text.IndexOfAny(marks, 4, 1) = -1 && text.IndexOfAny(marks, 8) = -1 && "".IndexOfAny marks = -1 && text.IndexOfAny [||] = -1)
+    + digit 1000 (refused (fun () -> text.IndexOfAny(marks, 9)) && refused (fun () -> text.IndexOfAny(marks, -1)) && refused (fun () -> text.IndexOfAny(marks, 4, 5)))
 
 // An array pattern over an array of unions: the test that the array is not null was a call of the union array's structural equality with a null (the module did not validate)
 type PatV =

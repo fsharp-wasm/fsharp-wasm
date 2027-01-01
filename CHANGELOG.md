@@ -5,6 +5,7 @@ All notable changes to the compiler are documented here (newest first). The sibl
 ## [Unreleased]
 
 ### Added
+- 2026-12-31: **`String.IndexOfAny`** (with a start and a count): the compiler stopped with WGC008 on it. A start or count outside the text throws, as on .NET. QuickTest `testStringIndexOfAny`.
 - **`bool[]`, `byte[]` and their ResizeArrays are stored in 8 bits** (`(array (mut i8))`, read with `array.get_u`) instead of 32: a quarter of the memory,
   and the benchmark's sieve — a `bool[]` written with a stride — runs in 44 ms instead of 69 (1.08× JavaScript instead of 0.63×). `getOrAddArrayTypeFor` /
   `getOrAddResizeArrayTypeFor` decide, from the F# element type, which array type a value has; the arrays a library routine makes for itself stay 32-bit.

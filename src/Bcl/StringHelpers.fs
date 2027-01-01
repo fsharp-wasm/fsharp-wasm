@@ -100,6 +100,22 @@ let makeStrLastIndexOfHelper () : WFuncDecl =
     q "$strLastIndexOf"
         <@ fun (ha: WasmStr) (ne: WasmStr) -> strLastIndexOfUpTo ha ne (wsLen ha - 1) @>
 
+/// Runtime helper: $strIndexOfAny(s, set, from, count) → the first position among the `count` at `from` that holds one of `set`, or -1.
+let makeStrIndexOfAnyHelper () : WFuncDecl =
+    q "$strIndexOfAny"
+        <@ fun (src: WasmStr) (set: WasmStr) (from: int) (count: int) ->
+            let n = wsLen set
+            let stop = from + count
+            let mutable i = from
+            let mutable at = -1
+            while at < 0 && i < stop do
+                let c = wsGet src i
+                let mutable k = 0
+                while k < n && wsGet set k <> c do k <- k + 1
+                if k < n then at <- i
+                i <- i + 1
+            at @>
+
 /// Runtime helper: $strSubstring(src, start, len) → new string slice.
 let makeStrSubstringHelper () : WFuncDecl =
     q "$strSubstring"

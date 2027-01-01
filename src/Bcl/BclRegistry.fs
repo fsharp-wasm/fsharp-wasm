@@ -57,6 +57,7 @@ let private deps : (string * string list) list = [
     "$strTrimStartChar", []
     "$strTrimEndChar",   []
     "$strTrimSet",       []
+    "$strIndexOfAny",    []
 ]
 
 /// Compute the transitive closure of used helpers under the dependency graph.
@@ -102,6 +103,7 @@ let forModule (ctx: Ctx) : (string * (unit -> WFuncDecl)) list =
         "$strTrimStartChar",  StringHelpers.makeStrTrimStartCharHelper
         "$strTrimEndChar",    StringHelpers.makeStrTrimEndCharHelper
         "$strTrimSet",        StringHelpers.makeStrTrimSetHelper
+        "$strIndexOfAny",     StringHelpers.makeStrIndexOfAnyHelper
         "$fmtPad",            StringHelpers.makeFmtPadHelper
         "$strPad",            StringHelpers.makeStrPadHelper
         "$strReplace",        StringHelpers.makeStrReplaceHelper

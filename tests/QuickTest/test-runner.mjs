@@ -269,6 +269,7 @@ check("the instances of a class are equal when they are the same object: Referen
 check("Option.orElse and Option.flatten: numbers, strings and records, Some and None", 11110, exp.testOptionOrElseFlatten());
 check("List.iter2 and List.iteri2: the two lists in lockstep, the index from 0, empty lists, strings and records", 11111, exp.testListIter2());
 check("a struct record as a missing value: the out variable of TryGetValue and Unchecked.defaultof, with a struct record inside", 1111, exp.testStructRecordDefault());
+check("a missed out variable beside other values in a pattern is not read", 111, exp.testMissedOutInTuplePattern());
 check("two-dimensional arrays: create, zeroCreate, init, the indexer, lengths, GetLength, iter, iteri, map, copy; numbers, strings and records", 11111111, exp.testArray2D());
 check("Dictionary and HashSet with a comparer: StringComparer.OrdinalIgnoreCase and Ordinal, a comparer of our own, with a capacity", 11111, exp.testComparerCollections());
 check("StringComparer as an IEqualityComparer and an IComparer of strings", 111, exp.testStringComparer());
@@ -1037,6 +1038,7 @@ check("Math and MathF: asin, acos, atan, sinh, cosh, tanh agree with the exact v
 check("Double.IsNaN, IsInfinity, IsPositiveInfinity and IsNegativeInfinity, for float and float32", 524287, exp.testFloatPredicates());
 check("a list / array comprehension over a HashSet and a Dictionary (with a TryGetValue match inside, and nested)", 1111, exp.testComprehensionOverCollections());
 check("Trim, TrimStart and TrimEnd with a character", 111111, exp.testTrimChars());
+check("IndexOfAny, from a start and within a count", 1111, exp.testStringIndexOfAny());
 check("an array pattern over an array of unions ([| A x |], [| A x; A y |], another case, empty)", 1172, exp.testArrayPatternOfUnions());
 check("string and ToString() of a union case without fields", 11111, exp.testUnionToString());
 check("Char.IsControl: U+0000..U+001F and U+007F..U+009F", 11111, exp.testCharIsControl());

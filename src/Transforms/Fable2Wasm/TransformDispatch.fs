@@ -351,10 +351,11 @@ let private specializeCore
                 match byFile with
                 | Some (_, _, a) -> a
                 | None -> (match ctx.GenericFuncAliases.TryGetValue funcName with | true, a -> a | _ -> ctx.FuncNameAlias)
-            // The caller's boxed locals are names of the caller's scope: a parameter of the specialised function that is called `m` is no cell because the caller has a captured `m`.
+            // The caller's locals, plain and boxed, are names of the caller's scope: a function the body names must not be taken for a local of the caller that has its name, and a
+            // parameter of the specialised function that is called `m` is no cell because the caller has a captured `m`.
             let ctx' =
                 { ctx with TypeSubst = subst; FableSubst = fableSubst; UsedFableTypes = ref false
-                           CurrentFunc = Some mangledName; Compiler = declCom; FuncNameAlias = declAlias; BoxedLocals = Map.empty }
+                           CurrentFunc = Some mangledName; Compiler = declCom; FuncNameAlias = declAlias; Locals = Map.empty; BoxedLocals = Map.empty }
             let ctx' =
                 (ctx', memberDecl.Args)
                 ||> List.fold (fun c a -> c.WithLocal(a.Name, mapTypeKnown c a.Type))
@@ -1012,6 +1013,22 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // String.indexOf(str, needle) → $strIndexOf, startsWith, endsWith
     | ("indexOf" | "startsWith" | "endsWith" as op), [str; needle], _ when (op <> "indexOf" || ty = WType.I32) && (searchString ctx op str needle None).IsSome ->
         (searchString ctx op str needle None).Value
+    // s.IndexOfAny(chars [, start [, count]]): what .NET refuses (a start outside the text, a count past its end) throws here too
+    | "indexOfAny", (str :: chars :: range), WType.I32 when range.Length <= 2 ->
+        wasm {
+            let! s = str
+            let! set = chars
+            let! from = List.tryHead range |> Option.defaultValue i32Zero
+            let rest = WExpr.Binary(WBinaryOp.Sub, arrayLen s, from, WType.I32)
+            let! count = List.tryItem 1 range |> Option.defaultValue rest
+            // a char[] is not a string: the helper takes its characters as one
+            let asText = WExpr.Call(ctx.UseHelper "$strFromChars", [ set; i32Const 0; i32Const -1 ], WType.Ref(StringTypeIdx, false))
+            let found = WExpr.Call(ctx.UseHelper "$strIndexOfAny", [ s; asText; from; count ], WType.I32)
+            // unsigned, so a negative start or count is past the end too
+            return
+                WExpr.If(WExpr.Compare(WCompareOp.GtU, from, arrayLen s), throwOutsideBounds ctx,
+                         WExpr.If(WExpr.Compare(WCompareOp.GtU, count, rest), throwOutsideBounds ctx, found, WType.I32), WType.I32)
+        }
     // String.substring(str, start, len) → $strSubstring
     | "substring", [str; start; len], _ ->
         WExpr.Call(ctx.UseHelper("$strSubstring"), [str; start; len], WType.Ref(StringTypeIdx, false))

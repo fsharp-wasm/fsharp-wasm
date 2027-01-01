@@ -21,6 +21,7 @@ check("Look.number of the program", 3, exp.ofTheProgram());
 check("a package inside the program's folder keeps its own functions", 1400, exp.ofThePackage());
 check("and they are no exports of the program", undefined, exp.shelved);
 check("a linked file outside the project is the program's own", 7, exp.ofALinkedFile?.());
+check("a generic of a library does not see the locals of its caller", 53, exp.callerNames?.());
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
