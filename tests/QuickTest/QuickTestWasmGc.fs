@@ -2383,6 +2383,29 @@ let testStructRecordDefault () : int =
     let z : SrOuter = Unchecked.defaultof<SrOuter>
     (if found = 7 then 1000 else 0) + (if missing = -1 then 100 else 0) + (if z.SrA = 0 then 10 else 0) + (if z.SrI.SrN = 0 then 1 else 0)
 
+/// A `TryGetValue` that stands beside other values in a pattern: a miss leaves the `out` variable unassigned, and nothing may read it then.
+type MissedRow = { MissedN: int }
+
+let private missedOutRows () =
+    let d = System.Collections.Generic.Dictionary<string, MissedRow>()
+    d["a"] <- { MissedN = 1 }
+    d
+
+let private besideOne (key: string) : int =
+    match (missedOutRows ()).TryGetValue key, 2 with
+    | (false, _), _ -> 20
+    | (true, v), k -> v.MissedN + k
+
+let private besideTwo (key: string) (text: string) : int =
+    let positive (t: string) = if t.Length > 0 then Some t.Length else None
+    match (missedOutRows ()).TryGetValue key, positive text, positive (text + "!") with
+    | (false, _), _, _ -> 20
+    | (true, _), None, _ -> 30
+    | (true, v), Some n, _ -> v.MissedN + n
+
+let testMissedOutInTuplePattern () : int =
+    (if besideOne "x" = 20 && besideTwo "x" "ab" = 20 then 100 else 0) + (if besideOne "a" = 3 then 10 else 0) + (if besideTwo "a" "ab" = 3 then 1 else 0)
+
 // ── List.zip ──────────────────────────────────────────────────────────────
 
 /// Test: List.zip [1;2;3] [10;20;30] |> List.head = (1, 10), sum = 11

@@ -269,6 +269,7 @@ check("the instances of a class are equal when they are the same object: Referen
 check("Option.orElse and Option.flatten: numbers, strings and records, Some and None", 11110, exp.testOptionOrElseFlatten());
 check("List.iter2 and List.iteri2: the two lists in lockstep, the index from 0, empty lists, strings and records", 11111, exp.testListIter2());
 check("a struct record as a missing value: the out variable of TryGetValue and Unchecked.defaultof, with a struct record inside", 1111, exp.testStructRecordDefault());
+check("a missed out variable beside other values in a pattern is not read", 111, exp.testMissedOutInTuplePattern());
 check("two-dimensional arrays: create, zeroCreate, init, the indexer, lengths, GetLength, iter, iteri, map, copy; numbers, strings and records", 11111111, exp.testArray2D());
 check("Dictionary and HashSet with a comparer: StringComparer.OrdinalIgnoreCase and Ordinal, a comparer of our own, with a capacity", 11111, exp.testComparerCollections());
 check("StringComparer as an IEqualityComparer and an IComparer of strings", 111, exp.testStringComparer());
