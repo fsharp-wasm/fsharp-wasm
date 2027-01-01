@@ -52,7 +52,7 @@ let private unverified (ctx: Ctx) (result: WType) (text: WExpr) : WExpr =
     | WType.I64 -> WExpr.Unary(WUnaryOp.ExtendI32S, read "$parseInt" WType.I32, WType.I64)
     | _ -> read "$parseInt" WType.I32
 
-let tryImport (ctx: Ctx) (importStem: string) (sel: string) (args: Expr list) (wArgs: WExpr list) (result: WType) : WExpr option =
+let tryImport (ctx: Ctx) (importStem: string) (sel: string) (args: Expr list) (wArgs: Lazy<WExpr list>) (result: WType) : WExpr option =
     let call name (a: WExpr list) ty = WExpr.Call("ParseHelpers_" + name, a, ty)
     let isWhole a = call "isWhole" a WType.I32
     let isNumber a = call "isNumber" a WType.I32
@@ -61,7 +61,7 @@ let tryImport (ctx: Ctx) (importStem: string) (sel: string) (args: Expr list) (w
     let whole (target: WType) t = narrowWhole target (call "wholeValue" [ t ] WType.I64)
     let number (target: WType) t = narrowNumber target (call "numberValue" [ t ] WType.F64)
     let checkedParse = ctx.Functions.Exists(fun f -> f.Name = "ParseHelpers_parseWhole")
-    match importStem, sel, wArgs with
+    match importStem, sel, (match sel with "parse" | "tryParse" -> wArgs.Value | _ -> []) with
     | ("Int32" | "Long" | "Double"), "parse", text :: _ when not checkedParse -> Some(unverified ctx result text)
     // 8 to 32 bits (module Int32) and 64 bits (module Long): text, style, unsigned, bit size, and the out cell of TryParse
     | ("Int32" | "Long"), "tryParse", [ text; WExpr.Const(WConst.I32 style); unsigned; bits; cell ] when style <> hexNumber ->

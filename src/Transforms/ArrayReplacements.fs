@@ -160,7 +160,7 @@ let tryArrayInline
         (ctx       : Ctx)
         (selector  : string)
         (fableArgs : Fable.Expr list)
-        (wArgs     : WExpr list)       // pre-compiled args (for trivial cases)
+        (wArgs     : Lazy<WExpr list>) // the translated args, forced by the arms that use them
         (resultFableType : Fable.Type)
         : WExpr option =
 
@@ -171,7 +171,7 @@ let tryArrayInline
     match selector with
     // Array.create n initVal
     | "create" ->
-        match arrElemT resultFableType, wArgs with
+        match arrElemT resultFableType, wArgs.Value with
         | Some elemFableT, [wSize; wInit] ->
             let elemT = mapTypeKnown ctx elemFableT
             let arrTypeIdx = getOrAddArrayTypeFor ctx elemFableT elemT
@@ -179,7 +179,7 @@ let tryArrayInline
         | _ -> None
     // Array.zeroCreate n
     | "zeroCreate" ->
-        match arrElemT resultFableType, wArgs with
+        match arrElemT resultFableType, wArgs.Value with
         | Some elemFableT, [wSize] ->
             let elemT = mapTypeKnown ctx elemFableT
             let arrTypeIdx = getOrAddArrayTypeFor ctx elemFableT elemT
@@ -189,7 +189,7 @@ let tryArrayInline
     | "length" ->
         match fableArgs with
         | [arrArg] when arrElemT arrArg.Type |> Option.isSome ->
-            Some(arrayLen (List.head wArgs))
+            Some(arrayLen (List.head wArgs.Value))
         | _ -> None
     // Array.get / Array.item
     | ("get" | "item") ->
@@ -198,7 +198,7 @@ let tryArrayInline
             | [a; _] when arrElemT a.Type |> Option.isSome -> a, 0, 1
             | [_; a] when arrElemT a.Type |> Option.isSome -> a, 1, 0
             | _ -> List.head fableArgs, 0, 1
-        match arrElemT arrFableArg.Type, wArgs with
+        match arrElemT arrFableArg.Type, wArgs.Value with
         | Some elemFableT, [w0; w1] ->
             let elemT = mapTypeKnown ctx elemFableT
             let wArr = if arrWArgIdx = 0 then w0 else w1
@@ -216,7 +216,7 @@ let tryArrayInline
             match arrElemT arrArg.Type with
             | Some elemFableT ->
                 let elemT = mapTypeKnown ctx elemFableT
-                match wArgs with
+                match wArgs.Value with
                 | [wArr; wIdx; wVal] ->
                     match arrArg.Type with
                     | ResizeArrayOf _ ->
@@ -231,7 +231,7 @@ let tryArrayInline
     | "set" ->
         match fableArgs with
         | [arrArg; _; _] when arrElemT arrArg.Type |> Option.isSome ->
-            match wArgs with
+            match wArgs.Value with
             | [wArr; wIdx; wVal] -> Some(arraySet wArr wIdx wVal)
             | _ -> None
         | _ -> None
@@ -244,7 +244,7 @@ let tryArrayInline
                 let elemT = mapTypeKnown ctx elemFableT
                 let arrTypeIdx = getOrAddArrayTypeFor ctx elemFableT elemT
                 let arrRef = WType.Ref(arrTypeIdx, false)
-                let wSrc = List.head wArgs
+                let wSrc = List.head wArgs.Value
                 let gen = LabelGen("acpy")
                 Some(wasm {
                     let! src = wSrc
@@ -256,7 +256,7 @@ let tryArrayInline
         | _ -> None
     // System.Array.IndexOf(a, x [, start [, count]]): the first index whose element is structurally equal to x, or -1
     | "indexOf" ->
-        match fableArgs, wArgs with
+        match fableArgs, wArgs.Value with
         | arrArg :: _, wArr :: wItem :: rest0 when (arrElemT arrArg.Type).IsSome ->
             let rest = rest0 |> List.filter (fun w -> exprWType w = WType.I32)     // start, count; Fable also passes the (unused) equality comparer
             let elemFableT = (arrElemT arrArg.Type).Value
@@ -290,7 +290,7 @@ let tryArrayInline
                 let! count = n
                 do! WExpr.ArrayCopy(d, di, s, si, count)
             }
-        match wArgs with
+        match wArgs.Value with
         | [ wSrc; wSrcIdx; wDst; wDstIdx; wCount ] -> Some(copy wSrc wSrcIdx wDst wDstIdx wCount)
         | [ wSrc; wDst; wCount ] -> Some(copy wSrc (i32Const 0) wDst (i32Const 0) wCount)
         | _ -> None
@@ -305,13 +305,13 @@ let tryArrayInline
                 match v, elemT with
                 | WExpr.Const(WConst.Null _), (WType.I32 | WType.I64 | WType.F32 | WType.F64) -> WasmGc.Builder.Core.makeNumericZero elemT
                 | _ -> v
-            match wArgs with
+            match wArgs.Value with
             | [_; _; wCount; wValue] -> Some(arrayNew arrTypeIdx wCount (fillValue wValue) arrRefT)
             | [_; wCount; wValue]    -> Some(arrayNew arrTypeIdx wCount (fillValue wValue) arrRefT)
             | [wCount; wValue]       -> Some(arrayNew arrTypeIdx wCount (fillValue wValue) arrRefT)
             | _ -> None
         | None ->
-            match fableArgs, wArgs with
+            match fableArgs, wArgs.Value with
             | [arrArg; _; _; _], [wArr; wStart; wCount; wVal] when arrElemT arrArg.Type |> Option.isSome ->
                 let gen = LabelGen("fill")
                 Some(wasm {
@@ -419,7 +419,7 @@ let tryArrayInline
                 let arrTypeIdx = getOrAddArrayTypeFor ctx elemFableT elemT
                 let a = mkArrayShape elemT arrTypeIdx
                 let gen = LabelGen("afold")
-                let wArr = List.last wArgs
+                let wArr = List.last wArgs.Value
                 let wInit = transform ctx initArg
                 let accT = mapTypeKnown ctx initArg.Type
                 let ctx' = ctx.WithLocal(farg1.Name, accT).WithLocal(farg2.Name, elemT)
@@ -434,7 +434,7 @@ let tryArrayInline
     // take / skip raise when the count leaves the array (negative: ArgumentException, too large:
     // InvalidOperationException); truncate clamps to [0, length].
     | "take" | "skip" | "truncate" ->
-        match fableArgs, wArgs with
+        match fableArgs, wArgs.Value with
         | [ _; arrArg ], [ wN; wSrc ] ->
             match arrElemT arrArg.Type with
             | Some elemFableT ->
@@ -496,7 +496,7 @@ let tryArrayInline
         | _ -> None
     // Array.head / Array.last: the element, ArgumentException on an empty array
     | "head" | "last" ->
-        match fableArgs, wArgs with
+        match fableArgs, wArgs.Value with
         | [ arrArg ], [ wSrc ] ->
             match arrElemT arrArg.Type with
             | Some elemFableT ->
@@ -511,25 +511,25 @@ let tryArrayInline
             | None -> None
         | _ -> None
     | "tryItem" | "tryLast" | "tryHead" ->
-        match fableArgs, wArgs with
+        match fableArgs, wArgs.Value with
         | (arrArg :: _), _ ->
             match arrElemT (List.last fableArgs).Type with
             | Some elemFableT ->
                 let elemT = mapTypeKnown ctx elemFableT
                 let a = mkArrayShape elemT (getOrAddArrayTypeFor ctx elemFableT elemT)
                 let optT, some, none = optionRepr ctx elemT
-                let wSrc = List.last wArgs
+                let wSrc = List.last wArgs.Value
                 Some(wasm {
                     let! src = wSrc
                     let! len = arrayLen src
-                    let! i = match selector with "tryLast" -> sub len (i32Const 1) | "tryHead" -> i32Const 0 | _ -> List.head wArgs
+                    let! i = match selector with "tryLast" -> sub len (i32Const 1) | "tryHead" -> i32Const 0 | _ -> List.head wArgs.Value
                     return! wasmIf (wasmOr (ltS i (i32Const 0)) (geS i len)) none (some (a.Get(src, i)))
                 })
             | None -> None
         | _ -> None
     // ── Array.exactlyOne / tryExactlyOne: the one element of an array of one (ArgumentException / None for any other length) ──
     | "exactlyOne" | "tryExactlyOne" ->
-        match fableArgs, wArgs with
+        match fableArgs, wArgs.Value with
         | [ arrArg ], [ wSrc ] ->
             match arrElemT arrArg.Type with
             | Some eFT ->
@@ -551,7 +551,7 @@ let tryArrayInline
         | _ -> None
     // ── Array.takeWhile / skipWhile: the elements before the first one that fails the predicate / from it on ──
     | "takeWhile" | "skipWhile" ->
-        match fableArgs, wArgs with
+        match fableArgs, wArgs.Value with
         | [ UnaryLambda(farg, fbody); arrArg ], [ _; wSrc ] ->
             match arrElemT arrArg.Type with
             | Some eFT ->
@@ -573,7 +573,7 @@ let tryArrayInline
         | _ -> None
     // ── Array.splitAt n arr — (the first n, the rest); ArgumentException when n leaves the array ──
     | "splitAt" ->
-        match fableArgs, wArgs, ty with
+        match fableArgs, wArgs.Value, ty with
         | [ _; arrArg ], [ wN; wSrc ], WType.Ref(tupleIdx, _) ->
             match arrElemT arrArg.Type with
             | Some eFT ->
@@ -594,7 +594,7 @@ let tryArrayInline
         | _ -> None
     // ── Array.partition pred arr — (the elements that satisfy it, the others), each in order; the predicate runs once per element ──
     | "partition" ->
-        match fableArgs, wArgs, ty with
+        match fableArgs, wArgs.Value, ty with
         | [ UnaryLambda(farg, fbody); arrArg ], [ _; wSrc ], WType.Ref(tupleIdx, _) ->
             match arrElemT arrArg.Type with
             | Some eFT ->
@@ -676,7 +676,7 @@ let tryArrayInline
                 let accT = mapTypeKnown ctx initArg.Type
                 let wBody = transform (ctx.WithLocal(farg.Name, elemT).WithLocal(sacc.Name, accT)) fbody
                 Some(wasm {
-                    let! src = List.item 1 wArgs
+                    let! src = List.item 1 wArgs.Value
                     let! acc = mutTy accT (transform ctx initArg)
                     let! i = mut (sub (a.Len src) (i32Const 1))
                     while! (geS i.Val (i32Const 0)) do
@@ -688,7 +688,7 @@ let tryArrayInline
         | _ -> None
     // Array.sub arr start count  (Fable: getSubArray) — ArgumentException when the range leaves the array
     | "getSubArray" ->
-        match fableArgs, wArgs with
+        match fableArgs, wArgs.Value with
         | [arrArg; _; _], [wSrc; wStart; wCount] ->
             match arrElemT arrArg.Type with
             | Some elemFableT ->
@@ -910,7 +910,7 @@ let tryArrayInline
         | _ -> None
     // ── Array.windowed size arr — the runs of `size` neighbours: [| a0..a(size-1); a1..a(size); … |], none when the array is shorter; ArgumentException for a size below 1 ──
     | "windowed" ->
-        match fableArgs, wArgs, ty with
+        match fableArgs, wArgs.Value, ty with
         | [ _; arrArg ], [ wSize; wSrc ], WType.Ref(resArrIdx, _) ->
             match arrElemT arrArg.Type with
             | Some eFT ->
@@ -932,7 +932,7 @@ let tryArrayInline
         | _ -> None
     // ── Array.chunkBySize size arr — consecutive pieces of `size` elements, the last one shorter; ArgumentException for a size below 1 ──
     | "chunkBySize" ->
-        match fableArgs, wArgs, ty with
+        match fableArgs, wArgs.Value, ty with
         | [ _; arrArg ], [ wSize; wSrc ], WType.Ref(resArrIdx, _) ->
             match arrElemT arrArg.Type with
             | Some eFT ->
@@ -955,7 +955,7 @@ let tryArrayInline
         | _ -> None
     // ── Array.splitInto count arr — at most `count` pieces as even as they can be, the first (length % pieces) of them one longer; ArgumentException for a count below 1 ──
     | "splitInto" ->
-        match fableArgs, wArgs, ty with
+        match fableArgs, wArgs.Value, ty with
         | [ _; arrArg ], [ wCount; wSrc ], WType.Ref(resArrIdx, _) ->
             match arrElemT arrArg.Type with
             | Some eFT ->
@@ -981,7 +981,7 @@ let tryArrayInline
         | _ -> None
     // ── Array.zip3 / unzip3 — arrays of triples and back; ArgumentException when the lengths differ ──
     | "zip3" ->
-        match fableArgs, wArgs with
+        match fableArgs, wArgs.Value with
         | [ xs; ys; zs ], [ wX; wY; wZ ] ->
             match arrElemT xs.Type, arrElemT ys.Type, arrElemT zs.Type with
             | Some xFT, Some yFT, Some zFT ->
@@ -1057,7 +1057,7 @@ let tryArrayInline
         match arrElemT (List.last fableArgs).Type with
         | Some eFT when fableArgs.Length = (if selector = "removeAt" then 2 else 3) ->
             let elem = arrayAccessFor ctx eFT (mapTypeKnown ctx eFT)
-            let wI, wSrc = List.head wArgs, List.last wArgs
+            let wI, wSrc = List.head wArgs.Value, List.last wArgs.Value
             match selector with
             | "removeAt" ->
                 Some(wasm {
@@ -1073,7 +1073,7 @@ let tryArrayInline
             | "insertAt" ->
                 Some(wasm {
                     let! i = wI
-                    let! v = List.item 1 wArgs
+                    let! v = List.item 1 wArgs.Value
                     let! src = wSrc
                     let! len = arrayLen src
                     do! wasmWhen (wasmOr (ltS i i32Zero) (gtS i len)) (raiseNet Net.Argument)
@@ -1086,7 +1086,7 @@ let tryArrayInline
             | _ ->
                 Some(wasm {
                     let! i = wI
-                    let! v = List.item 1 wArgs
+                    let! v = List.item 1 wArgs.Value
                     let! src = wSrc
                     let! len = arrayLen src
                     do! wasmWhen (wasmOr (ltS i i32Zero) (geS i len)) (raiseNet Net.Argument)
@@ -1120,7 +1120,7 @@ let tryArrayInline
         | _ -> None
     // ── Array.replicate n x — n copies of x (x is evaluated once); ArgumentException for a negative count ──
     | "replicate" when (match resultFableType with ArrayOf _ -> true | _ -> false) ->
-        match fableArgs, wArgs, resultFableType with
+        match fableArgs, wArgs.Value, resultFableType with
         | [ _; _ ], [ wN; wX ], ArrayOf eFT ->
             let eT = mapTypeKnown ctx eFT
             let arrIdx = getOrAddArrayTypeFor ctx eFT eT
@@ -1939,19 +1939,3 @@ let tryArrayInstanceCall
             })
         | None -> None
     | _ -> None
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Unified entry point (preferred over calling individual try* functions)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Primary dispatch entry: routes all Array.* selectors to the correct handler.
-let tryArr
-        (transform       : TransformFn)
-        (ctx             : Ctx)
-        (selector        : string)
-        (fableArgs       : Fable.Expr list)
-        (resultFableType : Fable.Type)
-        : WExpr option =
-    let wArgs = fableArgs |> List.map (transform ctx)
-    tryArrayInline transform ctx selector fableArgs wArgs resultFableType

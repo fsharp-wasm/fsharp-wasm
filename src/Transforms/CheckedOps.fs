@@ -133,10 +133,10 @@ let private fromFloat (width: int, signed: bool) (x: WExpr) : WExpr =
         return guarded (unary WUnaryOp.Eqz (both atLeast below) WType.I32) (narrow width whole)
     }
 
-let tryImport (importStem: string) (sel: string) (args: Fable.Expr list) (wArgs: WExpr list) (result: Fable.Type) : WExpr option =
+let tryImport (importStem: string) (sel: string) (args: Fable.Expr list) (wArgs: Lazy<WExpr list>) (result: Fable.Type) : WExpr option =
     match importStem, shape result with
     | "Checked", Some target ->
-        match sel, args, wArgs with
+        match sel, args, wArgs.Value with
         | ("op_Addition" | "op_Subtraction" | "op_Multiply"), _, [ x; y ] -> arithmetic sel target x y
         | "op_UnaryNegation", _, [ x ] -> Some(negation (fst target) x)
         | _, [ source ], [ x ] ->

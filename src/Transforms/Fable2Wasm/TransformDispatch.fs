@@ -529,7 +529,7 @@ let private recordDefault (ctx: Ctx) (typ: Type) (fields: WExpr list) : WExpr =
 /// `Outer(0, "", Inner(0))`: the default of a struct record or struct (the `out` variable of `TryGetValue`, a `let mutable v = Unchecked.defaultof<…>`) is written by the
 /// front end as a call of the record's own name with the default of each field, and that of a struct union as a call of its name with nothing; not as expressions.
 /// None when the call is not one of these.
-let private structDefault (ctx: Ctx) (name: string) (info: CallInfo) (typ: Type) (args: WExpr list) : WExpr option =
+let private structDefault (ctx: Ctx) (name: string) (info: CallInfo) (typ: Type) (args: Lazy<WExpr list>) : WExpr option =
     match typ with
     | Fable.Type.DeclaredType(entRef, genArgs) when info.ThisArg.IsNone ->
         match ctx.Compiler.TryGetEntity entRef with
@@ -537,7 +537,7 @@ let private structDefault (ctx: Ctx) (name: string) (info: CallInfo) (typ: Type)
             if ent.IsFSharpUnion then
                 if ent.IsValueType && info.Args.IsEmpty then Some(TransformConstruct.unionDefault ctx typ entRef genArgs) else None
             // (`S()` of a struct that is no record is written the same way)
-            elif (ent.IsFSharpRecord || ent.IsValueType) && (instanceFields ent).Length = info.Args.Length then Some(recordDefault ctx typ args)
+            elif (ent.IsFSharpRecord || ent.IsValueType) && (instanceFields ent).Length = info.Args.Length then Some(recordDefault ctx typ args.Value)
             else None
         | _ -> None
     | _ -> None
@@ -660,14 +660,14 @@ let private isLazyType (t: Type) =
     | DeclaredType(entity, _) -> isLazyEntity entity.FullName
     | _ -> false
 
-let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) (wArgs: WExpr list) : WExpr =
+let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: ImportInfo) (info: CallInfo) (typ: Type) (wArgs: Lazy<WExpr list>) : WExpr =
     match structDefault ctx importInfo.Selector info typ wArgs with
     | Some zero -> zero
     | None ->
     let ty = mapTypeKnown ctx typ
     let path = importInfo.Path
     // ── External Wasm FFI — [<Import("name","module")>] on nativeOnly, before anything that matches by name ──
-    if WasmGc.Util.FableQuery.isHostImport importInfo then HostInterop.call ctx path importInfo.Selector info wArgs typ ty else
+    if WasmGc.Util.FableQuery.isHostImport importInfo then HostInterop.call ctx path importInfo.Selector info wArgs.Value typ ty else
     let importStem = FileKeys.keyOfImport ctx importInfo.Path
     // A function of the compiled program (or of a referenced library such as a runtime) that happens to be named like
     // an F# core function — `append`, `iter`, `clear`, … — is that function, not the core one: the replacements below
@@ -683,9 +683,11 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             // ── Map/Set module: must come first to prevent List combinators matching Set/Map DeclaredTypes ──
             // String.replicate must not fall into the List.replicate handler below
             fun () ->
-                match importStem, sel, wArgs with
-                | "String", "replicate", [ count; str ] ->
-                    Some(WExpr.Call(ctx.UseHelper "$strRepeat", [ str; count ], WType.Ref(StringTypeIdx, false)))
+                match importStem, sel with
+                | "String", "replicate" ->
+                    match wArgs.Value with
+                    | [ count; str ] -> Some(WExpr.Call(ctx.UseHelper "$strRepeat", [ str; count ], WType.Ref(StringTypeIdx, false)))
+                    | _ -> None
                 | _ -> None
             fun () -> tryBigIntInline ctx importStem sel wArgs (info.Args |> List.exists (fun a -> WasmGc.Util.FableQuery.isUnsignedInt a.Type) || WasmGc.Util.FableQuery.isUnsignedInt typ)
             fun () -> ResizeArrayOps.tryImport   eval ctx importStem sel info.Args typ
@@ -719,10 +721,10 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
             fun () -> tryResultInline             eval ctx sel info.Args ty
             // ── Array module primitives ────────────────────────────────────────────
             fun () -> tryArrayInline              eval ctx sel info.Args wArgs typ
-            // ── List/Option primitives ─────────────────────────────────────────────
-            fun () -> tryListPrimitiveInline      ctx sel wArgs ty info.Args
-            fun () -> tryListTryHeadInline        eval ctx sel wArgs ty info.Args
             fun () -> tryListFindIndexInline      eval ctx sel info.Args ty
+            // ── List/Option primitives: they translate every argument, so they come after the inliners of the lambdas ──
+            fun () -> tryListPrimitiveInline      ctx sel wArgs.Value ty info.Args
+            fun () -> tryListTryHeadInline        eval ctx sel wArgs.Value ty info.Args
         ]
     match r with
     | Some result -> result
@@ -731,8 +733,8 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     let wArgs =
         match sel with
         | "equals" | "op_Equality" | "equalArrays" | "equalsWith" | "compare" | "compareArrays" | "numberHash" | "safeHash" | "structuralHash" | "arrayHash" | "fastStructuralHash" ->
-            wArgs |> List.map (fun w -> collectionBindings ctx eval w |> Option.defaultValue w)
-        | _ -> wArgs
+            wArgs.Value |> List.map (fun w -> collectionBindings ctx eval w |> Option.defaultValue w)
+        | _ -> wArgs.Value
     match sel, wArgs, ty with
     // ── lazy values: the front end hands them to its library's `Util` ──
     | "Lazy", factory :: _, _ when isLazyType typ -> LazyValues.create ctx ty factory
@@ -1457,13 +1459,16 @@ let private transformCallCore
     // TODO: for better diagnostics, we could match on the callee expression and print more info about it here
     // eprintfn "[WasmGc] Call callee=%A in func=%A" callee ctx.CurrentFunc
     let ty = mapTypeKnown ctx typ
+    // Translated when something first asks, and then once: an inliner or the instantiation of a generic translates the arguments (a lambda's body) itself,
+    // and a translation made here as well doubles the work at every level of nesting (`a @ b @ …`, a `List.collect` inside a `List.collect`)
     let wArgs =
-        let evaluated = info.Args |> List.map (eval ctx)
-        // an array passed where the signature says `seq<'T>` (F# coerces silently) becomes the list a seq is
-        if info.SignatureArgTypes.Length = evaluated.Length then
-            List.zip3 info.SignatureArgTypes (info.Args |> List.map (fun a -> a.Type)) evaluated
-            |> List.map (fun (declared, actual, w) -> if isSeqType declared then coerceToSeq ctx actual w else w)
-        else evaluated
+        lazy
+            (let evaluated = info.Args |> List.map (eval ctx)
+             // an array passed where the signature says `seq<'T>` (F# coerces silently) becomes the list a seq is
+             if info.SignatureArgTypes.Length = evaluated.Length then
+                 List.zip3 info.SignatureArgTypes (info.Args |> List.map (fun a -> a.Type)) evaluated
+                 |> List.map (fun (declared, actual, w) -> if isSeqType declared then coerceToSeq ctx actual w else w)
+             else evaluated)
 
     // ── Interface vtable dispatch ─────────────────────────────────────────────
     // Detect `iface.Method(args)` where the receiver is a known vtable-boxed interface.
@@ -1482,7 +1487,7 @@ let private transformCallCore
                 match methodNames |> List.tryFindIndex (fun n -> n = methodName) with
                 | Some methodIdx ->
                     let boxExpr = eval ctx thisArg
-                    let wArgsFilt  = wArgs |> List.filter (fun a -> exprWType a <> WType.Void)
+                    let wArgsFilt  = wArgs.Value |> List.filter (fun a -> exprWType a <> WType.Void)
                     Some (VT.emitCallVirtual ifaceName vtableTypeIdx boxTypeIdx funcTypeIndices methodIdx boxExpr wArgsFilt ty)
                 | None -> None
             | false, _ -> None
@@ -1508,8 +1513,8 @@ let private transformCallCore
     | None ->
         match callee with
         // `String(x)`: what Fable emits for `x.ToString()` on a float / bool / …
-        | IdentExpr { Name = "String" } when (match wArgs with [ _ ] -> true | _ -> false) ->
-            valueToString ctx info.Args.Head.Type wArgs.Head
+        | IdentExpr { Name = "String" } when info.Args.Length = 1 ->
+            valueToString ctx info.Args.Head.Type wArgs.Value.Head
         | IdentExpr ident ->
             // A local variable typed as a closure (ref $AnyFn) is a higher-order call: ClosureApply, not a direct Call.
             // It comes first: a local `add` or `append` shadows a module function of the same name, and the generic
@@ -1520,7 +1525,7 @@ let private transformCallCore
                 let wClosure = WExpr.LocalGet(ident.Name, WType.Ref(AnyFnTypeIdx, false))
                 // Func type from the callee's declared type (see ClosureBuilder.applyClosure);
                 // the ClosureBase is created on demand so closureTypeIdx is never 0.
-                ClosureBuilder.applyClosure ctx ident.Type wClosure (info.Args |> List.map (fun a -> a.Type)) wArgs ty
+                ClosureBuilder.applyClosure ctx ident.Type wClosure (info.Args |> List.map (fun a -> a.Type)) wArgs.Value ty
             | _ ->
             // the default of a struct of this file, written as a call of its name (see structDefault)
             match structDefault ctx ident.Name info typ wArgs with
@@ -1534,16 +1539,18 @@ let private transformCallCore
                 // expression (`Counter(5).Next()`) carries its receiver in `ThisArg`; the function takes it first.
                 let actualName = ctx.FuncNameAlias |> Map.tryFind ident.Name |> Option.defaultValue ident.Name
                 let receiver = match info.ThisArg with Some t -> [ eval ctx t ] | None -> []
-                WExpr.Call(actualName, receiver @ wArgs, ty)
+                WExpr.Call(actualName, receiver @ wArgs.Value, ty)
 
         | Import(importInfo, _, _) ->
             // For string instance methods (IndexOf, Substring, etc.), Fable puts the
             // receiver in info.ThisArg rather than info.Args. Prepend it so our dispatch
             // patterns see [receiver; arg1; ...] like module-level functions do.
             let fullWArgs =
-                match info.ThisArg with
-                | Some t -> eval ctx t :: wArgs
-                | None -> wArgs
+                lazy
+                    (let args = wArgs.Value
+                     match info.ThisArg with
+                     | Some t -> eval ctx t :: args
+                     | None -> args)
             dispatchImportCall ctx eval importInfo info typ fullWArgs
 
         // ── console.log/info/warn/error/debug ────────────────────────────────────
@@ -1553,12 +1560,12 @@ let private transformCallCore
             when (match fi.Name with
                   | "log" | "info" | "warn" | "error" | "debug" -> true
                   | _ -> false) ->
-            match wArgs with
+            match wArgs.Value with
             | [ str ] when (match exprWType str with
                             | WType.Ref(si, _) -> si = StringTypeIdx
                             | _ -> false) ->
                 WExpr.Call("consolePrint", [ str ], WType.Void)
-            | _ -> indirectCall ctx eval callee info wArgs ty
+            | _ -> indirectCall ctx eval callee info wArgs.Value ty
         // ── `x.Equals y`, `x.GetHashCode()`, `x.ToString()` of a type that overrides it: the override ───────────
         | Fable.Expr.Get(recv, GetKind.FieldGet fi, _, _)
             when (fi.Name = "Equals" || fi.Name = "GetHashCode" || fi.Name = "ToString")
@@ -1567,14 +1574,14 @@ let private transformCallCore
                      | _ -> false) ->
             let (Fable.Type.DeclaredType(e, _)) = recv.Type
             let fn = ctx.Functions |> Seq.findBack (fun f -> f.Name = e.FullName + "_" + fi.Name)
-            WExpr.Call(fn.Name, eval ctx recv :: wArgs, fn.Result)
+            WExpr.Call(fn.Name, eval ctx recv :: wArgs.Value, fn.Result)
         // ── `a.Equals b` of two Sets or two Maps (what `=` is for them): their bindings are equal ───────────────
         | Fable.Expr.Get(a, GetKind.FieldGet fi, _, _)
             when fi.Name = "Equals" && info.Args.Length = 1
                  && (match a.Type with Type.DeclaredType(e, _) -> libraryTypeName e.FullName <> e.FullName | _ -> false) ->
             match collectionBindings ctx eval (eval ctx a), collectionBindings ctx eval (eval ctx info.Args.Head) with
             | Some left, Some right -> structuralEquals ctx left right
-            | _ -> indirectCall ctx eval callee info wArgs ty
+            | _ -> indirectCall ctx eval callee info wArgs.Value ty
         // ── Encoding.GetBytes(string) / GetString(bytes) / GetString(bytes, index, count) ──
         // the instance is the code page (see `get_UTF8` above), so an encoding kept in a value works as the property does
         | Fable.Expr.Get(encoding, GetKind.FieldGet fi, _, _)
@@ -1588,14 +1595,14 @@ let private transformCallCore
                     WExpr.Call(ctx.UseHelper utf16, args, result),
                     WExpr.Call(ctx.UseHelper utf8, args, result), result)
             let text = WType.Ref(StringTypeIdx, false)
-            match fi.Name, info.Args |> List.map (fun a -> a.Type), wArgs with
+            match fi.Name, info.Args |> List.map (fun a -> a.Type), wArgs.Value with
             | "getBytes", [ Fable.Type.String ], [ s ] ->
-                byCodePage "$utf8Encode" "$utf16Encode" wArgs (mapTypeKnown ctx (Fable.Type.Array(Fable.Type.Number(NumberKind.UInt8, NumberInfo.Empty), ArrayKind.MutableArray)))
+                byCodePage "$utf8Encode" "$utf16Encode" wArgs.Value (mapTypeKnown ctx (Fable.Type.Array(Fable.Type.Number(NumberKind.UInt8, NumberInfo.Empty), ArrayKind.MutableArray)))
             | "getString", [ _ ], [ bytes ] ->
                 let name = freshName ()
                 let held = WExpr.LocalGet(name, exprWType bytes)
                 WExpr.Let(name, bytes, byCodePage "$utf8Decode" "$utf16Decode" [ held; i32Const 0; WExpr.ArrayLen held ] text)
-            | "getString", [ _; _; _ ], _ -> byCodePage "$utf8Decode" "$utf16Decode" wArgs text
+            | "getString", [ _; _; _ ], _ -> byCodePage "$utf8Decode" "$utf16Decode" wArgs.Value text
             | _ ->
                 WasmGc.Core.Diagnostics.unsupported ctx.Diagnostics ("Encoding." + fi.Name + " with these arguments (a string, or a byte[] with an optional range, is what there is)")
                 WExpr.Nop
@@ -1633,70 +1640,70 @@ let private transformCallCore
         // ── Math.pow → $pown (i32) or $powF64 (f64 repeated-squaring) ────────
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "pow" && ty = WType.I32 ->
-            WExpr.Call(ctx.UseHelper("$pown"), wArgs, WType.I32)
+            WExpr.Call(ctx.UseHelper("$pown"), wArgs.Value, WType.I32)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "pow" && ty = WType.F32 ->
             let up e = WExpr.Unary(WUnaryOp.PromoteF32, e, WType.F64)
-            WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$powF64"), List.map up wArgs, WType.F64), WType.F32)
+            WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$powF64"), List.map up wArgs.Value, WType.F64), WType.F32)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "pow" && ty = WType.F64 ->
-            WExpr.Call(ctx.UseHelper("$powF64"), wArgs, WType.F64)
+            WExpr.Call(ctx.UseHelper("$powF64"), wArgs.Value, WType.F64)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "exp" ->
-            match ty, wArgs with
+            match ty, wArgs.Value with
             | WType.F32, [a] -> WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$mathExp"),  [WExpr.Unary(WUnaryOp.PromoteF32, a, WType.F64)], WType.F64), WType.F32)
-            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathExp"), wArgs, WType.F64)
+            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathExp"), wArgs.Value, WType.F64)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "log" ->
-            match ty, wArgs with
+            match ty, wArgs.Value with
             | WType.F32, [a] -> WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$mathLog"),  [WExpr.Unary(WUnaryOp.PromoteF32, a, WType.F64)], WType.F64), WType.F32)
-            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathLog"), wArgs, WType.F64)
+            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathLog"), wArgs.Value, WType.F64)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "log10" ->
-            match wArgs with
+            match wArgs.Value with
             | [a] -> WExpr.Binary(WBinaryOp.DivS, WExpr.Call(ctx.UseHelper("$mathLog"), [a], WType.F64), WExpr.Const(WConst.F64 2.302585092994046), WType.F64)
             | _ -> f64Const 0.0
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "log2" ->
-            match wArgs with
+            match wArgs.Value with
             | [a] -> WExpr.Binary(WBinaryOp.DivS, WExpr.Call(ctx.UseHelper("$mathLog"), [a], WType.F64), WExpr.Const(WConst.F64 0.6931471805599453), WType.F64)
             | _ -> f64Const 0.0
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "sin" ->
-            match ty, wArgs with
+            match ty, wArgs.Value with
             | WType.F32, [a] -> WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$mathSin"),  [WExpr.Unary(WUnaryOp.PromoteF32, a, WType.F64)], WType.F64), WType.F32)
-            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathSin"), wArgs, WType.F64)
+            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathSin"), wArgs.Value, WType.F64)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "cos" ->
-            match ty, wArgs with
+            match ty, wArgs.Value with
             | WType.F32, [a] -> WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$mathCos"),  [WExpr.Unary(WUnaryOp.PromoteF32, a, WType.F64)], WType.F64), WType.F32)
-            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathCos"), wArgs, WType.F64)
+            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathCos"), wArgs.Value, WType.F64)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "tan" ->
-            match ty, wArgs with
+            match ty, wArgs.Value with
             | WType.F32, [a] -> WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$mathTan"),  [WExpr.Unary(WUnaryOp.PromoteF32, a, WType.F64)], WType.F64), WType.F32)
-            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathTan"), wArgs, WType.F64)
+            | _,         _   -> WExpr.Call(ctx.UseHelper("$mathTan"), wArgs.Value, WType.F64)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "atan2" ->
-            match ty, wArgs with
+            match ty, wArgs.Value with
             | WType.F32, [y; x] ->
                 let yD = WExpr.Unary(WUnaryOp.PromoteF32, y, WType.F64)
                 let xD = WExpr.Unary(WUnaryOp.PromoteF32, x, WType.F64)
                 WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$mathAtan2"), [yD; xD], WType.F64), WType.F32)
-            | _,         _      -> WExpr.Call(ctx.UseHelper("$mathAtan2"), wArgs, WType.F64)
+            | _,         _      -> WExpr.Call(ctx.UseHelper("$mathAtan2"), wArgs.Value, WType.F64)
         // BitOperations.LeadingZeroCount → Math.clz32 (GlobalCall "Math" route)
         // `char n` / `string.fromCharCode` : chars already ARE i32 code points
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "String" }, GetKind.FieldGet fi, _, _)
-            when (fi.Name = "fromCharCode" || fi.Name = "fromCodePoint") && wArgs.Length = 1 ->
-            List.head wArgs
+            when (fi.Name = "fromCharCode" || fi.Name = "fromCodePoint") && wArgs.Value.Length = 1 ->
+            List.head wArgs.Value
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "clz32" ->
-            bitCount WUnaryOp.Clz (List.head wArgs)
+            bitCount WUnaryOp.Clz (List.head wArgs.Value)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _) ->
-            dispatchMathCall fi.Name wArgs ty (info.Args |> List.exists (fun a -> WasmGc.Util.FableQuery.isUnsignedInt a.Type))
+            dispatchMathCall fi.Name wArgs.Value ty (info.Args |> List.exists (fun a -> WasmGc.Util.FableQuery.isUnsignedInt a.Type))
         // Double.IsNaN is `Number.isNaN` in Fable's output
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Number" }, GetKind.FieldGet fi, _, _) when fi.Name = "isNaN" ->
-            dispatchMathCall fi.Name wArgs ty false
+            dispatchMathCall fi.Name wArgs.Value ty false
         // ── String instance methods: indexOf, startsWith, endsWith, substring ──────
         // These come as Get(strExpr, FieldGet "indexOf") callee with args=[needle].
         // We intercept before the general FieldGet handler.
@@ -1781,26 +1788,26 @@ let private transformCallCore
                     let vtableTypeIdx, _, funcTypeIndices, methodNames = ctx.VTableRegistry.[ifaceName]
                     match methodNames |> List.tryFindIndex (fun n -> n = fi.Name) with
                     | Some methodIdx ->
-                        VT.emitCallVirtual ifaceName vtableTypeIdx boxTypeIdx funcTypeIndices methodIdx wReceiver wArgs ty
+                        VT.emitCallVirtual ifaceName vtableTypeIdx boxTypeIdx funcTypeIndices methodIdx wReceiver wArgs.Value ty
                     | None ->
                         // Method not in vtable — fall through to array instance/indirect
                         match tryArrayMember eval ctx fi.Name arrExpr info.Args typ with
                         | Some result -> result
                         | None ->
-                            indirectCall ctx eval callee info wArgs ty
+                            indirectCall ctx eval callee info wArgs.Value ty
                 | None ->
                     match tryArrayMember eval ctx fi.Name arrExpr info.Args typ with
                     | Some result -> result
                     | None ->
-                        indirectCall ctx eval callee info wArgs ty
+                        indirectCall ctx eval callee info wArgs.Value ty
             | _ ->
                 match tryArrayMember eval ctx fi.Name arrExpr info.Args typ with
                 | Some result -> result
                 | None ->
-                    indirectCall ctx eval callee info wArgs ty
+                    indirectCall ctx eval callee info wArgs.Value ty
 
         | _ ->
-            indirectCall ctx eval callee info wArgs ty
+            indirectCall ctx eval callee info wArgs.Value ty
 
 /// Entry point for every Fable call.  A seq pipeline that is consumed eagerly (`[ for … ]`, `[a .. b]`, `Seq.toArray …`)
 /// is fused into loops BEFORE its lazy, closure-based arguments are compiled; everything else takes the normal route.

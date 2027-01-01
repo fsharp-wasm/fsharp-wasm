@@ -12,7 +12,7 @@ open WasmGc.Transforms.NumericCasts
 open WasmGc.Transforms.TransformHelpers
 open WasmGc.Runtime.Equality
 
-let tryBigIntInline (ctx: Ctx) (stem: string) (sel: string) (wArgs: WExpr list) (unsigned: bool) : WExpr option =
+let tryBigIntInline (ctx: Ctx) (stem: string) (sel: string) (wArgs: Lazy<WExpr list>) (unsigned: bool) : WExpr option =
     if stem <> "BigInt" then None
     else
         let i64 = WType.I64
@@ -24,7 +24,7 @@ let tryBigIntInline (ctx: Ctx) (stem: string) (sel: string) (wArgs: WExpr list) 
         let bin op a b = Some(WExpr.Binary(op, wide a, wide b, i64))
         let pick s u = if unsigned then u else s
         let wrap32 x = WExpr.Unary(WUnaryOp.WrapI64, wide x, WType.I32)
-        match sel, wArgs with
+        match sel, wArgs.Value with
         // arithmetic and bitwise operators (an i64 wraps by itself)
         | "op_Addition", [ a; b ] -> bin WBinaryOp.Add a b
         | "op_Subtraction", [ a; b ] -> bin WBinaryOp.Sub a b
