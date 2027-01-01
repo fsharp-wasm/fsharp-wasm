@@ -2504,6 +2504,14 @@ let testPownCube () : int = pown 5 3
 /// Test: pown 1 100 = 1
 let testPownOne () : int = pown 1 100
 
+// The exponent of `pown` is an int whatever the base is (each of these was an invalid module)
+let testPownFloat () : int = int (pown 1.1 3 * 1000000.0 + 0.5)
+let testPownFloatNegative () : int = int (pown 2.0 -3 * 1000.0)
+let testPownFloat32 () : int = int (pown 1.5f 3 * 1000.0f)
+/// 3^30 = 205891132094649
+let testPownInt64 () : int = int (pown 3L 30 % 1000000L)
+let testPownUInt64 () : int = int (pown 2UL 63 >>> 40)
+
 // ── Math.Pow (float exponentiation) ───────────────────────────────────────
 
 /// Test: 2.0 ** 10.0 = 1024.0 → truncate to int

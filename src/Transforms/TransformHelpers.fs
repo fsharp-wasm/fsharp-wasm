@@ -64,6 +64,23 @@ let strJoin (ctx: Ctx) (sep: WExpr) (items: WExpr) : WExpr =
         | _ -> "$strJoin"
     WExpr.Call(ctx.UseHelper helper, [ sep; items ], WType.Ref(StringTypeIdx, false))
 
+/// `x ** y` and `pown x n`: integers by repeated squaring in 64 bits ($pown), floats by $powF64.  The exponent of `pown` is an int whatever
+/// the base is, the one of `**` has the base's type.  A float32 power goes through the f64 helper and back, as exp and log do.
+let power (ctx: Ctx) (ty: WType) (x: WExpr) (n: WExpr) : WExpr =
+    let unary op t e = WExpr.Unary(op, e, t)
+    let whole x = WExpr.Call(ctx.UseHelper "$pown", [ x; n ], WType.I64)
+    match ty with
+    | WType.I64 -> whole x
+    | WType.I32 -> x |> unary WUnaryOp.ExtendI32S WType.I64 |> whole |> unary WUnaryOp.WrapI64 WType.I32
+    | _ ->
+        let toF64 e =
+            match exprWType e with
+            | WType.F32 -> unary WUnaryOp.PromoteF32 WType.F64 e
+            | WType.I32 -> unary WUnaryOp.ConvertI32S WType.F64 e
+            | _ -> e
+        let result = WExpr.Call(ctx.UseHelper "$powF64", [ toF64 x; toF64 n ], WType.F64)
+        if ty = WType.F32 then unary WUnaryOp.DemoteF64 WType.F32 result else result
+
 /// `string (x: int64)` / `%d` of an int64 — the whole 64 bits (a 32-bit conversion truncated them).
 let int64ToString (ctx: Ctx) (x: WExpr) (unsigned: bool) : WExpr =
     WExpr.Call(ctx.UseHelper "$int64ToStr", [ x; WExpr.Const(WConst.I32(if unsigned then 1 else 0)) ], WType.Ref(StringTypeIdx, false))
