@@ -13,12 +13,12 @@ open WasmGc.Builder.Core
 // Tier 1 — integer math helpers
 // ─────────────────────────────────────────────────────────────────
 
-/// Runtime helper: $pown(x, n) → integer exponentiation by repeated squaring.
-/// For n ≤ 0 returns 1 (consistent with F#'s pown for nonneg exponents).
+/// Runtime helper: $pown(x, n) → integer exponentiation by repeated squaring, in 64 bits: cut to 32 bits it is the power of an int as well
+/// (products modulo 2^64 agree modulo 2^32).  For n ≤ 0 returns 1 (consistent with F#'s pown for nonneg exponents).
 let makePownHelper () : WFuncDecl =
     q "$pown"
-        <@ fun (x: int) (n: int) ->
-            let mutable result = 1
+        <@ fun (x: int64) (n: int) ->
+            let mutable result = 1L
             let mutable b = x
             let mutable e = n
             while e > 0 do

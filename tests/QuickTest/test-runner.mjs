@@ -631,6 +631,11 @@ check("pown 2 10 = 1024", 1024, exp.testPown2_10());
 check("pown 3 0 = 1", 1, exp.testPownZero());
 check("pown 5 3 = 125", 125, exp.testPownCube());
 check("pown 1 100 = 1", 1, exp.testPownOne());
+check("pown 1.1 3", 1331000, exp.testPownFloat());
+check("pown 2.0 -3", 125, exp.testPownFloatNegative());
+check("pown 1.5f 3", 3375, exp.testPownFloat32());
+check("pown 3L 30", 94649, exp.testPownInt64());
+check("pown 2UL 63", 8388608, exp.testPownUInt64());
 
 console.log("\n─── Math.Pow / ** float exponentiation ──────────\n");
 check("2.0 ** 10.0 = 1024", 1024, exp.testPowF64_2_10());

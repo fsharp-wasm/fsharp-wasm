@@ -6,6 +6,14 @@ All notable changes to the compiler are documented here (newest first). The sibl
 
 ## [Unreleased]
 
+## [0.2.10-preview] - 2027-01-01
+
+### Fixed
+
+- 2027-01-01: **`pown` on a `float`, `float32` or `int64` base** emitted an invalid module (fsharp-wasm#84): the exponent is an `int` whatever the base is. `**`, `pown` and `Math.Pow` are lowered by one function, `$pown` works in 64 bits, and the quotation walker, which wrote `i32.mul` for `int64` operands, follows their type. QuickTest `testPownFloat` and four siblings.
+
+## [0.2.9-preview] - 2027-01-01
+
 ### Fixed
 
 - 2027-01-01: **`String.Split` with a separator array that is not one literal** took its first element as a string and ignored the options: invalid WebAssembly for a `char[]`, wrong pieces otherwise (fsharp-wasm#80). Every form .NET has is there: chars or strings, a count, `RemoveEmptyEntries`, `TrimEntries`, `null` for white space. QuickTest `testStringSplitForms`.

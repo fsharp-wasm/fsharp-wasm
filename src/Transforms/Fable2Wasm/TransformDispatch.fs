@@ -1650,17 +1650,10 @@ let private transformCallCore
                 eprintfn "[WasmGc] WARNING: unhandled char method '%s' — returning char unchanged" fi.Name
                 wChar
         // ── Math.* (JS GlobalCall("Math", ...) from replacements) ─────
-        // ── Math.pow → $pown (i32) or $powF64 (f64 repeated-squaring) ────────
+        // ── Math.pow (`**`, `pown`, `Math.Pow`) ──────────────────────────────
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
-            when fi.Name = "pow" && ty = WType.I32 ->
-            WExpr.Call(ctx.UseHelper("$pown"), wArgs.Value, WType.I32)
-        | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
-            when fi.Name = "pow" && ty = WType.F32 ->
-            let up e = WExpr.Unary(WUnaryOp.PromoteF32, e, WType.F64)
-            WExpr.Unary(WUnaryOp.DemoteF64, WExpr.Call(ctx.UseHelper("$powF64"), List.map up wArgs.Value, WType.F64), WType.F32)
-        | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
-            when fi.Name = "pow" && ty = WType.F64 ->
-            WExpr.Call(ctx.UseHelper("$powF64"), wArgs.Value, WType.F64)
+            when fi.Name = "pow" && (ty = WType.I32 || ty = WType.I64 || ty = WType.F32 || ty = WType.F64) ->
+            power ctx ty (List.head wArgs.Value) (List.last wArgs.Value)
         | Fable.Expr.Get(Fable.Expr.IdentExpr { Name = "Math" }, GetKind.FieldGet fi, _, _)
             when fi.Name = "exp" ->
             match ty, wArgs.Value with

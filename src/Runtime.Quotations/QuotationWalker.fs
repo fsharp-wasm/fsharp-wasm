@@ -209,6 +209,12 @@ let private localPfx (v: Var) = "$" + v.Name
 // Core translator
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// An arithmetic operator on operands of type `t`: f64 and i64 by the type, i32 else.
+let private arithmetic (t: Type) (wide: WBinaryOp) (float64: WExpr -> WExpr -> WExpr) (int32: WExpr -> WExpr -> WExpr) (a: WExpr) (b: WExpr) : WExpr =
+    if t = typeof<float> then float64 a b
+    elif t = typeof<int64> then WExpr.Binary(wide, a, b, WType.I64)
+    else int32 a b
+
 let rec private tx (ctx: QCtx) (expr: Expr) : WExpr =
     match expr with
 
@@ -287,14 +293,10 @@ let rec private tx (ctx: QCtx) (expr: Expr) : WExpr =
     // ── Arithmetic operators ─────────────────────────────────────────────────r
     // SpecificCall uses GetGenericMethodDefinition(), so the int-typed and float-typed
     // annotations capture the same generic method.  Dispatch on a.Type at runtime.
-    | SpecificCall <@ (+) @> (_, _, [a; b]) ->
-        if a.Type = typeof<float> then addf64 (tx ctx a) (tx ctx b) else add  (tx ctx a) (tx ctx b)
-    | SpecificCall <@ (-) @> (_, _, [a; b]) ->
-        if a.Type = typeof<float> then subf64 (tx ctx a) (tx ctx b) else sub  (tx ctx a) (tx ctx b)
-    | SpecificCall <@ ( * ) @> (_, _, [a; b]) ->
-        if a.Type = typeof<float> then mulf64 (tx ctx a) (tx ctx b) else mul  (tx ctx a) (tx ctx b)
-    | SpecificCall <@ ( / ) @> (_, _, [a; b]) ->
-        if a.Type = typeof<float> then divf64 (tx ctx a) (tx ctx b) else div_ (tx ctx a) (tx ctx b)
+    | SpecificCall <@ (+) @> (_, _, [a; b]) -> arithmetic a.Type WBinaryOp.Add  addf64 add  (tx ctx a) (tx ctx b)
+    | SpecificCall <@ (-) @> (_, _, [a; b]) -> arithmetic a.Type WBinaryOp.Sub  subf64 sub  (tx ctx a) (tx ctx b)
+    | SpecificCall <@ ( * ) @> (_, _, [a; b]) -> arithmetic a.Type WBinaryOp.Mul  mulf64 mul  (tx ctx a) (tx ctx b)
+    | SpecificCall <@ ( / ) @> (_, _, [a; b]) -> arithmetic a.Type WBinaryOp.DivS divf64 div_ (tx ctx a) (tx ctx b)
     | SpecificCall <@ (%) @> (_, _, [a; b]) ->
         rem_ (tx ctx a) (tx ctx b)
 
