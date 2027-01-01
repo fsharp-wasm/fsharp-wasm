@@ -118,7 +118,7 @@ Active patterns that reduce to supported constructs should work. Total active pa
 is needed for Component Model output.
 
 Install via `cargo install wasm-tools` or download from the
-[Bytecode Alliance releases](https://github.com/nickhutchinson/nickhutchinson.github.io/releases).
+[Bytecode Alliance releases](https://github.com/bytecodealliance/wasm-tools/releases).
 
 ### How do I debug the generated code?
 
