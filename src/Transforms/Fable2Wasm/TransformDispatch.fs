@@ -424,6 +424,40 @@ let private (|CharFunction|_|) (name: string) =
 let private (|CharFunctionAt|_|) (name: string) =
     if name.StartsWith "is" && name.EndsWith "2" then (|CharFunction|_|) (name.Substring(0, name.Length - 1)) else None
 
+/// `Split` of a string: `args` are what stands behind the string, as written and as translated: the separators (chars or strings), then a count and the options.
+let private splitString (ctx: Ctx) (str: WExpr) (args: (Fable.Expr * WExpr) list) : WExpr =
+    let strArrTypeIdx = getOrAddArrayType ctx (WType.Ref(StringTypeIdx, false))
+    let arrRef = WType.Ref(strArrTypeIdx, false)
+    let words (items: WExpr list) = WExpr.ArrayNewFixed(strArrTypeIdx, items, arrRef)
+    let separators =
+        match List.tryHead args with
+        // none given, or `null`: white space separates
+        | None | Some(_, WExpr.Const(WConst.Null _)) -> words []
+        // written out: a char is the text of one (a single char that is no constant comes in an array the front end types as one of strings)
+        | Some(Fable.Expr.Value(Fable.ValueKind.NewArray(Fable.NewArrayKind.ArrayValues xs, _, _), _), WExpr.ArrayNewFixed(_, items, _)) ->
+            words (List.map2 (fun (x: Fable.Expr) item -> if x.Type = Fable.Type.Char then charToString item else item) xs items)
+        | Some(e, array) ->
+            match e.Type with
+            | Fable.Type.Array(Fable.Type.Char, _) ->
+                let asText = WExpr.Call(ctx.UseHelper "$strFromChars", [ array; i32Const 0; i32Const -1 ], WType.Ref(StringTypeIdx, false))
+                WExpr.Call(ctx.UseHelper "$strEachChar", [ asText ], arrRef)
+            | _ -> array
+    // behind them: a count (a number) and the options (an enum); the front end writes `None` for a count that is not there
+    let numbers = args |> List.skip (min 1 args.Length) |> List.choose (fun (e, w) -> match e.Type with Fable.Type.Number(_, info) -> Some(info, w) | _ -> None)
+    let options = numbers |> List.tryPick (function Fable.NumberInfo.IsEnum _, w -> Some w | _ -> None) |> Option.defaultValue i32Zero
+    let count = numbers |> List.tryPick (function Fable.NumberInfo.IsEnum _, _ -> None | _, w -> Some w)
+    let split (s: WExpr) (sep: WExpr) (n: WExpr) (o: WExpr) = WExpr.Call(ctx.UseHelper "$strSplitBy", [ s; sep; n; o ], arrRef)
+    match count with
+    | None -> split str separators (i32Const System.Int32.MaxValue) options
+    | Some count ->
+        wasm {
+            let! s = str
+            let! sep = separators
+            let! n = count
+            do! wasmWhen (WExpr.Compare(WCompareOp.LtS, n, i32Zero)) (raiseNet Net.ArgumentOutOfRange)
+            return split s sep n options
+        }
+
 /// `PadLeft` and `PadRight`, with the fill character when one is given (a space without); a width below zero raises, as in .NET.
 let private padString (ctx: Ctx) (str: WExpr) (width: WExpr) (fill: WExpr option) (left: bool) : WExpr =
     let fill = fill |> Option.filter (fun c -> exprWType c = WType.I32) |> Option.defaultValue (WExpr.Const(WConst.I32 32))
@@ -1134,31 +1168,10 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // String.replace (all occurrences)
     | "replace", [str; oldSub; newSub], _ ->
         WExpr.Call(ctx.UseHelper("$strReplace"), [str; charAsText oldSub; charAsText newSub], WType.Ref(StringTypeIdx, false))
-    // String.split — Fable emits LibCall(String, "split", [str; sepArr; option; splitOptions])
-    // We only support the simple str + single-separator case.
-    | "split", str :: rest, _ ->
-        let strArrTypeIdx = getOrAddArrayType ctx (WType.Ref(StringTypeIdx, false))
-        let arrRef = WType.Ref(strArrTypeIdx, false)
-        // Extract the separator: rest[0] is an array-of-strings; get its first element
-        let sepArr = List.tryHead rest
-        // `s.Split('c')`: the separator array is a literal of CHARS — read the element from the Fable AST
-        let literalSep =
-            match info.Args with
-            | _ :: Fable.Expr.Value(Fable.ValueKind.NewArray(Fable.NewArrayKind.ArrayValues [ sep ], _, _), _) :: _ ->
-                let w = eval ctx sep
-                Some(if sep.Type = Fable.Type.Char then charToString w else w)
-            | _ -> None
-        match sepArr with
-        | Some _ when literalSep.IsSome ->
-            WExpr.Call(ctx.UseHelper("$strSplit"), [str; literalSep.Value], arrRef)
-        | Some sepArrExpr ->
-            // sepArrExpr is array of strings; take first element as the delimiter
-            let delim = arrayGet sepArrExpr i32Zero (WType.Ref(StringTypeIdx, false))
-            WExpr.Call(ctx.UseHelper("$strSplit"), [str; delim], arrRef)
-        | None ->
-            // No separator — split on whitespace (use " " as separator)
-            let space = WExpr.ArrayNewFixed(StringTypeIdx, [i32Const 32], WType.Ref(StringTypeIdx, false))
-            WExpr.Call(ctx.UseHelper("$strSplit"), [str; space], arrRef)
+    // `s.Split(…)` in the forms .NET has: the separators as the array they are, a count and the options (one literal separator alone is `split` of the instance, below)
+    | "split", str :: rest, _ when importStem = "String" ->
+        let exprs = Option.toList info.ThisArg @ info.Args |> List.tail
+        splitString ctx str (List.zip exprs rest)
     // ── printf-style format strings: "interpolate" (printfn/%d/%s/%f) ─────────
     // Fable emits: LibCall(String, "interpolate", [StringConst fmt; NewArray(ArrayValues vals)])
     // We intercept info.Args (raw Fable AST) before transformation to parse the format.
