@@ -6,6 +6,12 @@ All notable changes to the compiler are documented here (newest first). The sibl
 
 ## [Unreleased]
 
+## [0.2.12-preview] - 2027-01-02
+
+### Fixed
+
+- 2027-01-02: **no more warnings `local '…' is bound with conflicting types` for names that are reused in separate scopes** (fsharp-wasm#79): they came before the renaming pass that gives each binder its own local. A conflict that is left after that pass is an error now and stops the build.
+
 ## [0.2.10-preview] - 2027-01-01
 
 ### Fixed

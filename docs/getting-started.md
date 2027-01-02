@@ -44,6 +44,7 @@ node run.mjs
 fibonacci 10          = 55
 isPrime 97, 100       = 1 0
 sum of odd squares 9  = 165
+squares modulo 13     = 7
 ```
 
 `hello.fs` is ordinary F#; its public top-level functions are the exports of the module (a `bool` is an `i32` on the other side, hence `1 0`). The names follow the folder you give `-o`.

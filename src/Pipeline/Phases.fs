@@ -294,7 +294,7 @@ let phase6_Validate (opts: PipelineOptions) (wmod: WModule) =
         let typeDefs = new ResizeArray<WTypeDeclEntry>(wmod.Types)
         // let typeDefs = ResizeArray wmod.Types
         // let typeDefs = wmod.Types
-        let errors   = Valid.validate false typeDefs wmod.Functions
+        let errors   = Valid.validateUniqueNames false typeDefs wmod.Functions
         if errors.IsEmpty then Ok wmod
         else
             errors |> List.iter (fun e ->
