@@ -121,6 +121,9 @@ type Ctx =
         /// Key: typeIdx (in TypeDefs); Value: generated function name ($equals_N).
         /// Pre-registered before body generation to allow recursive types.
         EqualityRegistry: System.Collections.Generic.Dictionary<int, string>
+
+        /// The same for the method `Equals` (a NaN equals a NaN), by type index: only types that can hold a float have an entry of their own.
+        ReflexiveEqualityRegistry: System.Collections.Generic.Dictionary<int, string>
         /// Structural ordering functions (`$compare_N`), by struct / DU type index.
         CompareRegistry: System.Collections.Generic.Dictionary<int, string>
         /// Structural hash functions (`$hash_N`), by struct / DU / array type index — consistent with EqualityRegistry.
@@ -335,6 +338,7 @@ type Ctx =
             ClosureBaseTypeMap = System.Collections.Generic.Dictionary<int, int>()
             UsedHelpers = System.Collections.Generic.HashSet<string>()
             EqualityRegistry = System.Collections.Generic.Dictionary<int, string>()
+            ReflexiveEqualityRegistry = System.Collections.Generic.Dictionary<int, string>()
             CompareRegistry = System.Collections.Generic.Dictionary<int, string>()
             UnionBases = System.Collections.Generic.HashSet<int>()
             ClassInits = System.Collections.Generic.Dictionary<string, string * WType list>()

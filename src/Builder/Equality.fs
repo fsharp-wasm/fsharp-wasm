@@ -39,11 +39,58 @@ let strEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
 let private hostSame (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
     WExpr.Call(ctx.RegisterExternFunc("global", "Object.is", [ WType.Externref; WType.Externref ], WType.I32), [ a; b ], WType.I32)
 
+/// Which of .NET's two equalities is compiled: `=` (a NaN equals nothing), or the method `Equals` (equivalence-relation semantics: a NaN equals a NaN, wherever it stands).
+type Equality =
+    | Ieee
+    | Reflexive
+
+/// Whether a value of `ty` can hold a NaN: only then do the two equalities differ, and only then has a type a second equality function.
+let private holdsFloat (ctx: Ctx) (ty: WType) : bool =
+    let seen = System.Collections.Generic.HashSet<int>()
+    let rec at (ty: WType) : bool =
+        match ty with
+        | WType.F32 | WType.F64 -> true
+        | WType.Ref(idx, _) when idx = StringTypeIdx -> false
+        // the element types of lists are told apart at run time only
+        | WType.Ref(idx, _) when idx = ListBaseTypeIdx -> ctx.ListRegistry.Values |> Seq.exists (fun cons -> at (WType.Ref(cons, false)))
+        | WType.Ref(idx, _) when idx < ctx.TypeDefs.Count && seen.Add idx ->
+            match ctx.TypeDefs.[idx].Def with
+            | WTypeDef.Struct(fields, _) ->
+                fields |> List.exists (fun f -> at f.Type)
+                || (match unionCases ctx idx with Some cases -> cases |> List.exists (fun c -> at (WType.Ref(c, false))) | None -> false)
+            | WTypeDef.Array(elemT, _) -> at elemT
+            | _ -> false
+        | _ -> false
+    at ty
+
+/// `a` and `b` are the same number, or both are not one.
+let private sameNumber (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
+    let name = if ty = WType.F32 then "$equalsER_f32" else "$equalsER_f64"
+    if not (ctx.Functions.Exists(fun f -> f.Name = name)) then
+        let x, y = WExpr.LocalGet("$eq_a", ty), WExpr.LocalGet("$eq_b", ty)
+        let nan v = WExpr.Compare(WCompareOp.Ne, v, v)
+        ctx.Functions.Add
+            { Name = name; Params = [ "$eq_a", ty; "$eq_b", ty ]; Result = WType.I32; Locals = []
+              Body = or_ (WExpr.Compare(WCompareOp.Eq, x, y)) (and_ (nan x) (nan y)); Exported = false }
+    WExpr.Call(name, [ a; b ], WType.I32)
+
+/// Names of the functions of one equality: `$equals_…` for `=`, `$equalsER_…` for `Equals`.
+let private prefix (equality: Equality) =
+    match equality with
+    | Ieee -> "$equals"
+    | Reflexive -> "$equalsER"
+
+let private registry (ctx: Ctx) (equality: Equality) =
+    match equality with
+    | Ieee -> ctx.EqualityRegistry
+    | Reflexive -> ctx.ReflexiveEqualityRegistry
+
 /// Return a WExpr (result: i32) that compares two WExprs of the given WType.
 /// Uses registered equality functions for nested struct/DU types.
-let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
+let rec compareWith (equality: Equality) (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
     match ty with
     | WType.Void -> WExpr.Sequence [ a; b; i32Const 1 ]
+    | WType.F32 | WType.F64 when equality = Reflexive -> sameNumber ctx ty a b
     | WType.I32 | WType.I64 | WType.F32 | WType.F64 ->
         WExpr.Compare(WCompareOp.Eq, a, b)
     | WType.Ref(idx, _) when idx = StringTypeIdx -> strEquals ctx a b
@@ -52,14 +99,14 @@ let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
         match collectionBindingsHook ctx a, collectionBindingsHook ctx b with
         | Some la, Some lb ->
             let lt, na, nb = exprWType la, $"$col_a{idx}", $"$col_b{idx}"
-            WExpr.Let(na, la, WExpr.Let(nb, lb, compareByWType ctx lt (WExpr.LocalGet(na, lt)) (WExpr.LocalGet(nb, lt))))
+            WExpr.Let(na, la, WExpr.Let(nb, lb, compareWith equality ctx lt (WExpr.LocalGet(na, lt)) (WExpr.LocalGet(nb, lt))))
         | _ -> WExpr.Compare(WCompareOp.RefEq, a, b)
     // a type that overrides Equals: the override decides (the other object is passed as the `obj` it is)
     | WType.Ref(idx, false) when (match ctx.EqualityOverrides.TryGetValue idx with | true, (Some _, _) -> true | _ -> false) ->
         WExpr.Call((fst ctx.EqualityOverrides.[idx]).Value, [ a; b ], WType.I32)
     | WType.Ref(idx, false) ->
         // Non-nullable ref: look up or generate structural equality (records, unions, tuples, arrays)
-        match getOrAddStructuralEquals ctx idx with
+        match getOrAddEquals equality ctx idx with
         | Some funcName -> WExpr.Call(funcName, [a; b], WType.I32)
         | None ->
             // Not a structural type (closure, class, …) — reference equality
@@ -73,9 +120,9 @@ let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
             (wasmIf (or_ nullA nullB)
                 (i32Const 0)
                 // both non-null: cast to non-nullable and compare
-                (match (if ctx.CollectionTypes.ContainsKey idx || ctx.EqualityOverrides.ContainsKey idx then None else getOrAddStructuralEquals ctx idx) with
+                (match (if ctx.CollectionTypes.ContainsKey idx || ctx.EqualityOverrides.ContainsKey idx then None else getOrAddEquals equality ctx idx) with
                  | None when ctx.CollectionTypes.ContainsKey idx || ctx.EqualityOverrides.ContainsKey idx ->
-                     compareByWType ctx (WType.Ref(idx, false)) (WExpr.Cast(a, WType.Ref(idx, false))) (WExpr.Cast(b, WType.Ref(idx, false)))
+                     compareWith equality ctx (WType.Ref(idx, false)) (WExpr.Cast(a, WType.Ref(idx, false))) (WExpr.Cast(b, WType.Ref(idx, false)))
                  | Some funcName ->
                      let aFixed = WExpr.Cast(a, WType.Ref(idx, false))
                      let bFixed = WExpr.Cast(b, WType.Ref(idx, false))
@@ -87,7 +134,7 @@ let rec compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr =
 
 /// Generate an equality function for a record struct type.
 /// `typeIdx` must be in ctx.TypeDefs; `fields` are the struct fields.
-and makeRecordEqualsFunc (ctx: Ctx) (funcName: string) (typeIdx: int) (fields: WField list) : WFuncDecl =
+and private makeRecordEqualsFunc (equality: Equality) (ctx: Ctx) (funcName: string) (typeIdx: int) (fields: WField list) : WFuncDecl =
     let refT = WType.Ref(typeIdx, false)
     let aGet = WExpr.LocalGet("$eq_a", refT)
     let bGet = WExpr.LocalGet("$eq_b", refT)
@@ -99,7 +146,7 @@ and makeRecordEqualsFunc (ctx: Ctx) (funcName: string) (typeIdx: int) (fields: W
                 fields |> List.mapi (fun i field ->
                     let fa = WExpr.StructGet(aGet, i, field.Type)
                     let fb = WExpr.StructGet(bGet, i, field.Type)
-                    compareByWType ctx field.Type fa fb)
+                    compareWith equality ctx field.Type fa fb)
             comps |> List.fold (fun acc cmp -> and_ acc cmp) (i32Const 1)
     let parms = [("$eq_a", refT); ("$eq_b", refT)]
     let paramNames = parms |> List.map fst |> Set.ofList
@@ -110,7 +157,7 @@ and makeRecordEqualsFunc (ctx: Ctx) (funcName: string) (typeIdx: int) (fields: W
 /// Generate an equality function for a data-carrying DU base type.
 /// `baseIdx` = type index of the base struct (tag field only).
 /// `caseTypeIdxs` = type indices of case structs (baseIdx+1, baseIdx+2, ...).
-and makeDuEqualsFunc (ctx: Ctx) (funcName: string) (baseIdx: int) (caseTypeIdxs: int list) : WFuncDecl =
+and private makeDuEqualsFunc (equality: Equality) (ctx: Ctx) (funcName: string) (baseIdx: int) (caseTypeIdxs: int list) : WFuncDecl =
     let baseRefT = WType.Ref(baseIdx, false)
     let aGet = WExpr.LocalGet("$eq_a", baseRefT)
     let bGet = WExpr.LocalGet("$eq_b", baseRefT)
@@ -139,7 +186,7 @@ and makeDuEqualsFunc (ctx: Ctx) (funcName: string) (baseIdx: int) (caseTypeIdxs:
                             caseFields |> List.mapi (fun fi field ->
                                 let fa = WExpr.StructGet(castedA, fi + 1, field.Type)
                                 let fb = WExpr.StructGet(castedB, fi + 1, field.Type)
-                                compareByWType ctx field.Type fa fb)
+                                compareWith equality ctx field.Type fa fb)
                         comps |> List.fold (fun acc cmp -> and_ acc cmp) (i32Const 1)
                 WExpr.If(
                     WExpr.Compare(WCompareOp.Eq, tagLocal, WExpr.Const(WConst.I32 i)),
@@ -157,12 +204,12 @@ and makeDuEqualsFunc (ctx: Ctx) (funcName: string) (baseIdx: int) (caseTypeIdxs:
       Locals = collectLocals paramNames body |> List.distinctBy fst |> List.filter (fun (_, t) -> t <> WType.Void)
       Body = body; Exported = false }
 
-/// Get or create a structural equality function for the struct/DU at `typeIdx`.
-/// Registers in ctx.EqualityRegistry and adds to ctx.Functions.
-/// Returns the function name.
-and getOrAddStructuralEquals (ctx: Ctx) (typeIdx: int) : string option =
-    if typeIdx = ListBaseTypeIdx then Some(getOrAddListEquals ctx) else
-    match ctx.EqualityRegistry.TryGetValue(typeIdx) with
+/// Get or create the equality function of one kind for the struct / union / array / list at `typeIdx`, and return its name.  A type that cannot hold a NaN
+/// has one function for both kinds.
+and private getOrAddEquals (equality: Equality) (ctx: Ctx) (typeIdx: int) : string option =
+    let equality = if equality = Reflexive && not (holdsFloat ctx (WType.Ref(typeIdx, false))) then Ieee else equality
+    if typeIdx = ListBaseTypeIdx then Some(getOrAddListEquals equality ctx) else
+    match (registry ctx equality).TryGetValue(typeIdx) with
     | true, funcName -> Some funcName
     | false, _ ->
         if typeIdx >= ctx.TypeDefs.Count then None else
@@ -180,25 +227,25 @@ and getOrAddStructuralEquals (ctx: Ctx) (typeIdx: int) : string option =
                     | WType.Ref(i, _) when i < ctx.TypeDefs.Count -> (match (ctx.TypeDefs :> System.Collections.Generic.IList<_>).[i].Def with WTypeDef.Func _ -> true | _ -> false)
                     | _ -> false)
             if (cases.IsNone && hasSubtypes ctx typeIdx) || holdsFunction then None else
-            let funcName = $"$equals_{typeIdx}"
+            let funcName = $"{prefix equality}_{typeIdx}"
             // Pre-register to prevent infinite recursion on recursive types
-            ctx.EqualityRegistry.[typeIdx] <- funcName
+            (registry ctx equality).[typeIdx] <- funcName
             let func =
                 match cases with
-                | Some caseIdxs -> makeDuEqualsFunc ctx funcName typeIdx caseIdxs
-                | None -> makeRecordEqualsFunc ctx funcName typeIdx fields
+                | Some caseIdxs -> makeDuEqualsFunc equality ctx funcName typeIdx caseIdxs
+                | None -> makeRecordEqualsFunc equality ctx funcName typeIdx fields
             ctx.Functions.Add(func)
             Some funcName
         | WTypeDef.Array(elemT, _) ->
-            let funcName = $"$equals_{typeIdx}"
-            ctx.EqualityRegistry.[typeIdx] <- funcName
-            let func = makeArrayEqualsFunc ctx funcName typeIdx elemT
+            let funcName = $"{prefix equality}_{typeIdx}"
+            (registry ctx equality).[typeIdx] <- funcName
+            let func = makeArrayEqualsFunc equality ctx funcName typeIdx elemT
             ctx.Functions.Add(func)
             Some funcName
         | _ -> None
 
 /// Equality function of an array type: same length and equal elements, left to right (stops at the first difference).
-and makeArrayEqualsFunc (ctx: Ctx) (funcName: string) (typeIdx: int) (elemT: WType) : WFuncDecl =
+and private makeArrayEqualsFunc (equality: Equality) (ctx: Ctx) (funcName: string) (typeIdx: int) (elemT: WType) : WFuncDecl =
     let refT = WType.Ref(typeIdx, false)
     let a, b = WExpr.LocalGet("$eq_a", refT), WExpr.LocalGet("$eq_b", refT)
     let i, ok = WExpr.LocalGet("$eq_i", WType.I32), WExpr.LocalGet("$eq_ok", WType.I32)
@@ -207,7 +254,7 @@ and makeArrayEqualsFunc (ctx: Ctx) (funcName: string) (typeIdx: int) (elemT: WTy
     let at arr = WExpr.ArrayGet(arr, i, valueT)
     let loop =
         whileLoop "$eq_loop" (and_ ok (WExpr.Compare(WCompareOp.LtS, i, WExpr.ArrayLen a)))
-            (WExpr.Sequence [ WExpr.Assign("$eq_ok", compareByWType ctx valueT (at a) (at b))
+            (WExpr.Sequence [ WExpr.Assign("$eq_ok", compareWith equality ctx valueT (at a) (at b))
                               WExpr.Assign("$eq_i", add i (i32Const 1)) ])
     let body =
         wasmIf (WExpr.Compare(WCompareOp.Ne, WExpr.ArrayLen a, WExpr.ArrayLen b))
@@ -282,19 +329,25 @@ and private listDispatch (ctx: Ctx) (name: string) (walkerPrefix: string) (walk:
             perCons whenNoMatch
     addOnce ctx (listFunc ctx name WType.I32 dispatch)
 
-/// `$equals_list_vN(a, b)` for two NON-NULL lists: same length, equal heads.
-and getOrAddListEquals (ctx: Ctx) : string =
-    let name = $"$equals_list_v{(consTypes ctx).Length}"
-    match ctx.EqualityRegistry.TryGetValue ListBaseTypeIdx with
+/// `$equals_list_vN(a, b)` (or `$equalsER_…`) for two NON-NULL lists: same length, equal heads.
+and private getOrAddListEquals (equality: Equality) (ctx: Ctx) : string =
+    let name = $"{prefix equality}_list_v{(consTypes ctx).Length}"
+    match (registry ctx equality).TryGetValue ListBaseTypeIdx with
     | true, n when n = name -> n                    // built, or being built (a list of lists asks for itself)
     | _ ->
-        ctx.EqualityRegistry.[ListBaseTypeIdx] <- name
-        listDispatch ctx name "$equals_list_c"
+        (registry ctx equality).[ListBaseTypeIdx] <- name
+        listDispatch ctx name $"{prefix equality}_list_c"
             (fun consIdx headT ->
                 walkLists consIdx headT 1
-                    (fun hx hy -> compareByWType ctx headT hx hy)
+                    (fun hx hy -> compareWith equality ctx headT hx hy)
                     (fun x y -> and_ (WExpr.RefIsNull x) (WExpr.RefIsNull y)))
             (i32Const 1)
+
+/// `=` of two values of `ty` (what arrays, lists, dictionaries and `distinct` ask).
+let compareByWType (ctx: Ctx) (ty: WType) (a: WExpr) (b: WExpr) : WExpr = compareWith Ieee ctx ty a b
+
+/// Get or create the function of `=` for the struct / union / array / list at `typeIdx`.
+let getOrAddStructuralEquals (ctx: Ctx) (typeIdx: int) : string option = getOrAddEquals Ieee ctx typeIdx
 
 /// Get or create a structural equality function for a tuple type.
 /// The tuple struct is in ctx.TupleRegistry by its wTypesKey.
@@ -471,10 +524,10 @@ let lessThan (ctx: Ctx) (ty: WType) (unsigned: bool) (a: WExpr) (b: WExpr) : WEx
     | WType.I32 | WType.I64 | WType.F32 | WType.F64 -> WExpr.Compare((if unsigned then WCompareOp.LtU else WCompareOp.LtS), a, b)
     | _ -> WExpr.Compare(WCompareOp.LtS, compareValues ctx ty a b, i32Const 0)
 
-/// `a = b` for two values of a struct / union / tuple / option type (anything but strings and primitives falls back
+/// `a = b` (or `a.Equals b`) for two values of a struct / union / tuple / option type (anything but strings and primitives falls back
 /// to reference equality).  An option is a NULLABLE reference — None is null — so both operands are bound once and
 /// compared with the null-aware `compareByWType`.
-let structuralEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
+let private equalsWith (equality: Equality) (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
     let isNullConst (e: WExpr) = match e with WExpr.Const(WConst.Null _) -> true | _ -> false
     // `x = null` / `x <> null` (what an array pattern `[| a |]` tests first): a null check, not a call of the structural equality of the type, whose parameters are not nullable
     if isNullConst b then WExpr.RefIsNull a
@@ -484,25 +537,32 @@ let structuralEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr =
     match ty with
     // `() = ()`: unit has the one value, so the two are equal; they are still evaluated
     | WType.Void -> WExpr.Sequence [ a; b; i32Const 1 ]
-    | WType.Ref(idx, _) when ctx.CollectionTypes.ContainsKey idx -> compareByWType ctx ty a b     // a Set or a Map: by its bindings
-    | WType.Ref(idx, _) when (match ctx.EqualityOverrides.TryGetValue idx with | true, (Some _, _) -> true | _ -> false) -> compareByWType ctx ty a b     // an override of Equals
+    | WType.Ref(idx, _) when ctx.CollectionTypes.ContainsKey idx -> compareWith equality ctx ty a b     // a Set or a Map: by its bindings
+    | WType.Ref(idx, _) when (match ctx.EqualityOverrides.TryGetValue idx with | true, (Some _, _) -> true | _ -> false) -> compareWith equality ctx ty a b     // an override of Equals
     | WType.Ref(idx, nullable) when idx <> StringTypeIdx ->
-        getOrAddStructuralEquals ctx idx |> ignore
+        let func = getOrAddEquals equality ctx idx
         ctx.UseHelper "$strEq" |> ignore                      // fields may be strings
         if nullable then
             // one local per type: a function that compares an option and a list would otherwise bind `$eqn_a` at two types
             let na, nb = $"$eqn_a{idx}", $"$eqn_b{idx}"
             WExpr.Let(na, a, WExpr.Let(nb, b,
-                compareByWType ctx ty (WExpr.LocalGet(na, ty)) (WExpr.LocalGet(nb, ty))))
+                compareWith equality ctx ty (WExpr.LocalGet(na, ty)) (WExpr.LocalGet(nb, ty))))
         else
-            match ctx.EqualityRegistry.TryGetValue idx with
-            | true, funcName -> WExpr.Call(funcName, [ a; b ], WType.I32)
-            | _ -> WExpr.Compare(WCompareOp.RefEq, a, b)       // a class, a closure: the same object
+            match func with
+            | Some funcName -> WExpr.Call(funcName, [ a; b ], WType.I32)
+            | None -> WExpr.Compare(WCompareOp.RefEq, a, b)       // a class, a closure: the same object
     // strings compare by content (generic code reaches `=` with a string only once instantiated)
     | WType.Ref(idx, _) when idx = StringTypeIdx -> strEquals ctx a b
     | WType.EqRef -> WExpr.Compare(WCompareOp.RefEq, a, b)
     | WType.Externref -> hostSame ctx a b
+    | WType.F32 | WType.F64 when equality = Reflexive -> sameNumber ctx ty a b
     | _ -> WExpr.Compare(WCompareOp.Eq, a, b)
+
+/// `a = b` of two values of a struct, a union, a tuple, an option, a list or an array.
+let structuralEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr = equalsWith Ieee ctx a b
+
+/// `a.Equals b`: as `=`, but a NaN equals a NaN.
+let reflexiveEquals (ctx: Ctx) (a: WExpr) (b: WExpr) : WExpr = equalsWith Reflexive ctx a b
 
 // ─────────────────────────────────────────────────────────────────
 // Structural hashing — `hash x`, Dictionary / HashSet keys

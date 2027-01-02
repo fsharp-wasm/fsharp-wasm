@@ -1385,6 +1385,8 @@ check("System.Random: arguments out of range", 15, exp.testRandomOutOfRange());
 check("System.Random: unseeded and Shared take the host's seed", 1, exp.testRandomUnseeded());
 check("System.Random.Shared is one generator", 1, exp.testRandomSharedIsOne());
 
+check("Equals takes NaN as equal to NaN, = does not", 255, exp.testEqualsIsNotTheOperator());
+
 console.log(`\n────────────────────────────────────────────────`);
 console.log(`  ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

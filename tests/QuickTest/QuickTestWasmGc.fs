@@ -7315,3 +7315,22 @@ let testStructMembers () : int =
       StxPoint 1 = StxPoint 1 && StxPoint 1 <> StxPoint 2
       keyed.[StxPoint 1] = 10 ]
     |> List.fold (fun n ok -> n * 2 + (if ok then 1 else 0)) 0
+
+// ── `Equals` is not `=` (fsharp-wasm#90): a NaN equals a NaN for the method, wherever it stands ──
+type EqSeries = { Name: string; Ys: float[]; Lo: float option }
+type EqReading = { V: float }
+type EqSignal = | EqLevel of float * string
+
+let testEqualsIsNotTheOperator () : int =
+    let a = { Name = "x"; Ys = [| 1.0; nan; 3.0 |]; Lo = None }
+    let b = { Name = "x"; Ys = [| 1.0; nan; 3.0 |]; Lo = None }
+    let f, g = { V = nan }, { V = nan }
+    [ a.Ys.Length = 3
+      (EqLevel(nan, "l")).Equals(EqLevel(nan, "l"))
+      not (a = b)
+      not (f = g)
+      Array.forall2 (fun (x: EqSeries) y -> x.Equals y) [| a |] [| b |]
+      a.Equals b
+      f.Equals g
+      nan.Equals nan ]
+    |> List.fold (fun n ok -> n * 2 + (if ok then 1 else 0)) 0

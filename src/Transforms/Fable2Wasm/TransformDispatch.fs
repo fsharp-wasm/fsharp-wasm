@@ -766,7 +766,7 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
     // `=`, `compare` and `hash` of a Set or a Map are those of their bindings in key order: the tree has a shape of its own, which two equal collections need not share
     let wArgs =
         match sel with
-        | "equals" | "op_Equality" | "equalArrays" | "equalsWith" | "compare" | "compareArrays" | "numberHash" | "safeHash" | "structuralHash" | "arrayHash" | "fastStructuralHash" ->
+        | "equals" | "equalsER" | "op_Equality" | "equalArrays" | "equalsWith" | "compare" | "compareArrays" | "numberHash" | "safeHash" | "structuralHash" | "arrayHash" | "fastStructuralHash" ->
             wArgs.Value |> List.map (fun w -> collectionBindings ctx eval w |> Option.defaultValue w)
         | _ -> wArgs.Value
     match sel, wArgs, ty with
@@ -784,13 +784,15 @@ let dispatchImportCall (ctx: Ctx) (eval: Ctx -> Expr -> WExpr) (importInfo: Impo
         concat (concat (lit "[") (strJoin ctx (lit "; ") (stringifyItems ctx (List.last info.Args).Type items))) (lit "]")
     // ── Structural equality: Fable compiles record/DU/tuple `=` as Util.equals/equalArrays ──
     // `a = b` of two objects of a class: the same object (a record, a union or a tuple is compared by its content)
-    | ("equals" | "op_Equality" | "equalArrays"), [a; b], WType.I32
+    | ("equals" | "equalsER" | "op_Equality" | "equalArrays"), [a; b], WType.I32
         when (match info.Args with x :: _ -> isClassInstance ctx x | [] -> false)
              && (match exprWType a with WType.Ref(idx, _) -> not (ctx.EqualityOverrides.ContainsKey idx) | _ -> true) ->
         WExpr.Compare(WCompareOp.RefEq, a, b)
     | ("equals" | "op_Equality" | "equalArrays"), [a; b], WType.I32
     | "equalsWith", [_; a; b], WType.I32 ->
         structuralEquals ctx a b
+    // the method `Equals`, which the front end names apart from `=`: a NaN equals a NaN
+    | "equalsER", [a; b], WType.I32 -> reflexiveEquals ctx a b
     // ── out / byref argument of a mutable local (`d.TryGetValue(k, &v)`): Fable passes `FSharpRef(fun () -> v, fun x -> v <- x)`.
     //    `v` is captured and assigned, so it already lives in a cell (BoxedLocals) — and the cell is the byref ──
     | "FSharpRef", [ _; _ ], _
