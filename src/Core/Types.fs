@@ -174,6 +174,9 @@ type Ctx =
         /// Top-level functions of the file being compiled are wasm exports.  False for the files of a referenced
         /// project (a runtime library): their functions are internal, and are dropped when unreachable.
         ExportFunctions: bool
+        /// The file is one the entry project lists from outside its folder: of its functions only those that name themselves for the host
+        /// (`[<CompiledName>]`) are exports; the rest are internal like a library's.
+        ExportNamed: bool
 
         /// Filename stem of the current source file (e.g. "Map" for Map.fs).
         /// Used to key KnownFuncsByPath for cross-file import resolution.
@@ -353,6 +356,7 @@ type Ctx =
             Compiler = com
             IsLibraryContext = false
             ExportFunctions = true
+            ExportNamed = false
             CurrentFileStem = ""
             NamePrefix = ""
             FuncNameAlias = Map.empty

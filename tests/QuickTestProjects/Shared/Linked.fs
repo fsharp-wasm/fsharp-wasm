@@ -2,3 +2,5 @@
 module Shared.Linked
 
 let ofALinkedFile () : int = App.Look.number 4 + 4 // 7
+
+let callsTheEarlyFile () : int = Shared.Early.early () + Shared.Early.ofALinkedFile () // 107

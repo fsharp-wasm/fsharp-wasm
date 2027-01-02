@@ -21,6 +21,10 @@ check("Look.number of the program", 3, exp.ofTheProgram());
 check("a package inside the program's folder keeps its own functions", 1400, exp.ofThePackage());
 check("and they are no exports of the program", undefined, exp.shelved);
 check("a linked file outside the project is the program's own", 7, exp.ofALinkedFile?.());
+check("one that is not the last file exports what it names for the host", 8, exp.fromAnEarlyFile?.());
+check("and nothing else of it", undefined, exp.early);
+check("the program calls both kinds of its functions", 107, exp.callsTheEarlyFile?.());
+check("a referenced project's functions are no exports of the program", undefined, exp.only);
 check("a generic of a library does not see the locals of its caller", 53, exp.callerNames?.());
 
 console.log(`\n${pass} passed, ${fail} failed`);

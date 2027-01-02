@@ -24,7 +24,7 @@ module Phases    = WasmGc.Pipeline.Phases
 
 /// A source file whose F# → Fable step is done and which waits for the others (see compileFile).
 type private PendingFile =
-    { Com: Compiler; File: Fable.File; IsLibrary: bool; IsEntry: bool; OutPath: string }
+    { Com: Compiler; File: Fable.File; IsLibrary: bool; IsEntry: bool; IsListed: bool; OutPath: string }
 
 // Per-project files that have been through the front-end, keyed by project file, then by full source path.
 let private pendingFiles = ConcurrentDictionary<string, ConcurrentDictionary<string, PendingFile>>()
@@ -128,6 +128,24 @@ let private requireLibraryHelpers (ctx: T.Ctx) =
             $"'{name}' is in FSharp.Wasm.Core, which this program does not compile",
             "import FSharp.Wasm.Core.props (FSharpWasmCoreOnly picks the groups: MathHelpers_ is Math, ParseHelpers_ comes with every one), or reference FSharp.Wasm.Core.fsproj")
 
+/// The sources the entry project lists itself, wherever they lie (`<Compile Include="../Shared/Exports.fs" />`).  The cracker hands over one list with the
+/// sources of the referenced projects in it, so the project file is asked.  Items that MSBuild would have to evaluate (a property, a wildcard, an imported
+/// .props) name no file here, and for them the folder decides.
+let private listedSources =
+    let read (project: string) =
+        if not (project.EndsWith ".fsproj") then Set.empty else
+        let dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath project)
+        System.Xml.Linq.XDocument.Load(project).Descendants()
+        |> Seq.filter (fun e -> e.Name.LocalName = "Compile")
+        |> Seq.choose (fun e -> e.Attribute(System.Xml.Linq.XName.Get "Include") |> Option.ofObj)
+        |> Seq.collect (fun a -> a.Value.Split(';', System.StringSplitOptions.RemoveEmptyEntries ||| System.StringSplitOptions.TrimEntries))
+        |> Seq.map (fun item -> System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, item.Replace('\\', System.IO.Path.DirectorySeparatorChar))))
+        |> Set.ofSeq
+    // read once for all files of a build; a watch reads it again when the project file was written
+    let cache = ConcurrentDictionary<struct (string * System.DateTime), Lazy<Set<string>>>()
+    fun (project: string) ->
+        cache.GetOrAdd(struct (project, System.IO.File.GetLastWriteTimeUtc project), fun _ -> lazy read project).Value
+
 /// Compile one file of a Fable project into a WasmGC output.
 /// On all files except the last: accumulates declarations into the shared Ctx.
 /// On the last file: finalizes and emits WAT + .wasm binary.
@@ -169,9 +187,14 @@ let compileFile (com: Compiler) (projectFile: string) (isSilent: bool) (outPath:
             not isLibraryFile
             && (let dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath projectFile)
                 let file = System.IO.Path.GetFullPath currentFile
-                file.StartsWith(dir.TrimEnd(System.IO.Path.DirectorySeparatorChar) + string System.IO.Path.DirectorySeparatorChar, System.StringComparison.Ordinal)
-                && not (WasmGc.Runtime.Types.isInNuGetPackage file)
+                let inFolder = file.StartsWith(dir.TrimEnd(System.IO.Path.DirectorySeparatorChar) + string System.IO.Path.DirectorySeparatorChar, System.StringComparison.Ordinal)
+                inFolder && not (WasmGc.Runtime.Types.isInNuGetPackage file)
                 || (com.SourceFiles |> Array.tryFindBack isSource |> Option.map System.IO.Path.GetFullPath) = Some file)
+        // A linked file that is not the last one stays internal, except for the functions it names for the host: what it names was dropped without a
+        // word (fsharp-wasm#89).
+        let isListedFile =
+            not (isLibraryFile || isEntryFile || WasmGc.Runtime.Types.isInNuGetPackage currentFile)
+            && (listedSources projectFile).Contains(System.IO.Path.GetFullPath currentFile)
 
         // The Fable host hands the files over in parallel and in ANY order, but lowering is order-dependent: a type must
         // be declared before the code that uses it, a function before its callers.  So each file is parked here after
@@ -184,7 +207,7 @@ let compileFile (com: Compiler) (projectFile: string) (isSilent: bool) (outPath:
                 let parked = pendingFiles.GetOrAdd(projectFile, fun _ -> ConcurrentDictionary<string, PendingFile>())
                 let key (f: string) = System.IO.Path.GetFullPath f
                 parked[key currentFile] <-
-                    { Com = com; File = fableFile; IsLibrary = isLibraryFile; IsEntry = isEntryFile; OutPath = outPath }
+                    { Com = com; File = fableFile; IsLibrary = isLibraryFile; IsEntry = isEntryFile; IsListed = isListedFile; OutPath = outPath }
                 if parked.Count < totalFiles then None
                 else
                     pendingFiles.TryRemove projectFile |> ignore
@@ -214,7 +237,7 @@ let compileFile (com: Compiler) (projectFile: string) (isSilent: bool) (outPath:
                 files
                 |> List.fold
                     (fun (ctx: T.Ctx) p ->
-                        Lowering.processFileIntoCtx { ctx with ExportFunctions = p.IsEntry } p.Com p.File p.IsEntry)
+                        Lowering.processFileIntoCtx { ctx with ExportFunctions = p.IsEntry; ExportNamed = p.IsListed } p.Com p.File p.IsEntry)
                     { T.Ctx.Create(files.Head.Com, stringMode, stringAbi) with FileKeys = T.FileKeys.assign (files |> List.map (fun p -> p.Com.CurrentFile)) }
 
             let wasmModule =

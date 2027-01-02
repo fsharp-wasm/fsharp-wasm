@@ -134,6 +134,12 @@ let private isComputedValue (m: MemberDecl) =
 let private isTypeFunction (ctx: Ctx) (m: MemberDecl) =
     ctx.Compiler.TryGetMember m.MemberRef |> Option.exists (fun info -> info.GenericParameters |> List.exists (fun p -> not p.IsMeasure))
 
+/// In a file linked from outside the project, `[<CompiledName("…")>]` is how a function says that the host calls it.
+let private isNamedForHost (ctx: Ctx) (m: MemberDecl) =
+    ctx.ExportNamed
+    && ctx.Compiler.TryGetMember m.MemberRef
+       |> Option.exists (fun info -> info.Attributes |> Seq.exists (fun a -> a.Entity.FullName = Fable.Transforms.Atts.compiledName))
+
 /// The slot a record or a union already has in the registry, if `fullName` was reserved by `reserveTypes` (the slot still carries its name).
 let private reservedSlot (ctx: Ctx) (fullName: string) : int option =
     match Map.tryFind fullName ctx.TypeRegistry with
@@ -218,8 +224,8 @@ let rec processDecl (ctx: Ctx) (decl: Declaration) : Ctx =
         let isGenericOriginal = memberDecl.Args |> List.exists (fun a -> hasGeneric a.Type) || hasGeneric memberDecl.Body.Type
         let func = { func with
                         Name = qualifiedName
-                        // Library functions are internal — only last-file functions are exported.
-                        Exported = if isLibFunc || isGenericOriginal then false else func.Exported }
+                        // Library functions are internal; exports are the entry project's, and what a file linked into it names for the host.
+                        Exported = not (isLibFunc || isGenericOriginal) && (func.Exported || isNamedForHost ctx memberDecl) }
         ctx.Functions.Add(func)
         let paramTypes = func.Params |> List.map snd
         let kf = ctx.KnownFuncs |> Map.add qualifiedName (paramTypes, func.Result)
@@ -601,20 +607,21 @@ let processFileIntoCtx (ctx: Ctx) (com: ICompilerCore) (file: Fable.File) (isLas
     let ctx =
         // Fable puts file-level module functions at the top level (NOT inside ModuleDeclaration), so they are collected here
         // and prefixed with the file stem to avoid name collisions.
-        let rec collectMembers (keep: string -> bool) acc decls =
+        let rec collectMembers (prefixed: MemberDecl -> bool) acc decls =
             (acc, decls) ||> List.fold (fun a d ->
                 match d with
-                | MemberDeclaration m when keep m.Name -> Map.add m.Name (stem + "_" + m.Name) a
-                | ModuleDeclaration md -> collectMembers keep a md.Members
+                | MemberDeclaration m when prefixed m -> Map.add m.Name (stem + "_" + m.Name) a
+                | ModuleDeclaration md -> collectMembers prefixed a md.Members
                 | _ -> a)
+        let taken (name: string) = baseCtx.KnownFuncs.ContainsKey name || baseCtx.MutableGlobals.ContainsKey name
         if not isLastFile then
-            // a library file: every function is internal and prefixed with the file stem
-            { baseCtx with FuncNameAlias = collectMembers (fun _ -> true) Map.empty file.Declarations }
+            // a library file: every function is internal and prefixed with the file stem, but for the ones a linked file names for the host
+            let prefixed (m: MemberDecl) = taken m.Name || not (isNamedForHost baseCtx m)
+            { baseCtx with FuncNameAlias = collectMembers prefixed Map.empty file.Declarations }
         else
             // a file of the entry project keeps its names (they are the exports), except where a file before it has the same
             // name already — `let tests` in several test modules is legal F#; the later ones are prefixed like library functions
-            let taken (name: string) = baseCtx.KnownFuncs.ContainsKey name || baseCtx.MutableGlobals.ContainsKey name
-            { baseCtx with FuncNameAlias = collectMembers taken Map.empty file.Declarations }
+            { baseCtx with FuncNameAlias = collectMembers (fun m -> taken m.Name) Map.empty file.Declarations }
     let declarations, genericOwners =
         let isGeneric (e: EntityRef) = com.GetEntity(e).GenericParameters |> List.exists (fun p -> not p.IsMeasure)
         let declarations, fields, generic = FableNormalize.staticFields stem isGeneric file.Declarations

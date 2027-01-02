@@ -6,6 +6,10 @@ All notable changes to the compiler are documented here (newest first). The sibl
 
 ## [Unreleased]
 
+### Fixed
+
+- 2027-01-02: **a `[<CompiledName>]` function of a linked file outside the project's folder is an export wherever the file stands in the project** (fsharp-wasm#89), not only when it is the last file. A shared `Exports.fs` can be linked into several programs.
+
 ## [0.2.12-preview] - 2027-01-02
 
 ### Fixed
