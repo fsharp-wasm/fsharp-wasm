@@ -132,21 +132,23 @@ let castJoinParams (func: WFuncDecl) : WFuncDecl =
 // resolveLocals / makeFunc
 // ─────────────────────────────────────────────────────────────────
 
-let resolveLocals (func: WFuncDecl) : WFuncDecl =
-    let paramNames = func.Params |> List.map fst |> Set.ofList
+let private parameterNames (func: WFuncDecl) = func.Params |> List.map fst |> Set.ofList
 
-    let declaredAll =
-        collectLocals paramNames func.Body
-        |> List.filter (fun (name, ty) -> ty <> WType.Void && not (isInternal name))
+/// The bindings of `func` that need a local, every one of them: a name bound twice is there twice.
+let private bindings (func: WFuncDecl) =
+    collectLocals (parameterNames func) func.Body |> List.filter (fun (_, ty) -> ty <> WType.Void)
 
-    // Same name bound with two different WASM types cannot be a single local.
-    declaredAll
+/// Names that one WASM local would have to hold at two types.  Until Phase 4c the builders may reuse a name in another scope (an `eta0` for each
+/// inlined lambda), so this means something only afterwards, where every binder has a name of its own: there it is a fault of the compiler.
+let conflictingLocals (func: WFuncDecl) : (string * WType list) list =
+    bindings func
+    |> List.distinct
     |> List.groupBy fst
-    |> List.iter (fun (n, xs) ->
-        if (xs |> List.map snd |> List.distinct |> List.length) > 1 then
-            eprintfn "[WasmGc] WARNING: local '%s' in '%s' is bound with conflicting types %A" n func.Name (xs |> List.map snd |> List.distinct))
+    |> List.choose (fun (name, xs) -> if List.length xs > 1 then Some(name, List.map snd xs) else None)
 
-    let declared = declaredAll |> List.distinctBy fst
+let resolveLocals (func: WFuncDecl) : WFuncDecl =
+    let paramNames = parameterNames func
+    let declared = bindings func |> List.distinctBy fst
     let declaredSet = declared |> List.map fst |> Set.ofList
 
     let additional =

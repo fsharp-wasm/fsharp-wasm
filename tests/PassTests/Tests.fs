@@ -8,6 +8,7 @@ open Fable.Transforms
 open WasmGc.Transforms
 
 module Q = WasmGc.Util.FableQuery
+module W = WasmGc.Core.AST
 
 let intT = Number(NumberKind.Int32, NumberInfo.Empty)
 let ident n t : Ident =
@@ -368,6 +369,15 @@ let main _ =
         redexes <- redexes + remainingBeta q + singleUseLambdaLets q
     check (sprintf "property: %d random programs preserved + unique binders" N) (bad = 0)
     check "property: no CurriedApply(Lambda) redex / single-use lambda Let survives" (redexes = 0)
+    // one name at two types is one WASM local that cannot hold both: an error once Phase 4c made the names unique (#79), none before
+    let bindX param heap = W.WExpr.Let("x", W.WExpr.LocalGet(param, W.WType.Ref(heap, true)), W.WExpr.Nop)
+    let twoScopes : W.WFuncDecl =
+        { Name = "f"; Params = [ "a", W.WType.Ref(5, true); "b", W.WType.Ref(6, true) ]; Result = W.WType.Void; Locals = []; Exported = false
+          Body = W.WExpr.Sequence [ bindX "a" 5; bindX "b" 6 ] }
+    let errors f =
+        WasmGc.Pipeline.Validator.validateUniqueNames false (System.Collections.Generic.List<_>()) [ WasmGc.Runtime.Locals.resolveLocals f ] |> List.length
+    check "conflicting types of one name are an error" (errors twoScopes = 1)
+    check "... and none once the names are unique" (errors (WasmGc.Pipeline.UniqueLocals.uniqueFunc twoScopes) = 0)
     WT.tests ()
     printfn "%s" (if failures = 0 then "ALL OK" else sprintf "%d FAILURES" failures)
     failures

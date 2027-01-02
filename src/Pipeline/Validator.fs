@@ -147,13 +147,8 @@ let internal checkFunc (name: string) (arity: Map<int, int>) (known: Set<string>
 // Public API
 // ─────────────────────────────────────────────────────────────────
 
-/// Validate all functions in the module.
-/// strict=true → raise after printing; false → warn-only (for CI gates).
-let validate
-        (strict   : bool)
-        (typeDefs : ResizeArray<WTypeDeclEntry>)
-        (funcs    : WFuncDecl list)
-        : ValidationError list =
+/// What holds for a module at any stage.
+let private structural (typeDefs: ResizeArray<WTypeDeclEntry>) (funcs: WFuncDecl list) : ValidationError list =
 
     let arity  = arityIndex typeDefs
 
@@ -174,12 +169,21 @@ let validate
                     eprintfn "[WasmGc] WARNING: '%s' reads unbound variable '%s' (%A) — it will silently be zero/null" f.Name n ty
                     None))
 
-    let errors =
-        unbound
-        @ (funcs |> List.collect (fun f ->
-            let known = (f.Params |> List.map fst) @ (f.Locals |> List.map fst) |> Set.ofList
-            checkFuncTyped f.Name (Some typeDefs) arity known f.Body))
+    unbound
+    @ (funcs |> List.collect (fun f ->
+        let known = (f.Params |> List.map fst) @ (f.Locals |> List.map fst) |> Set.ofList
+        checkFuncTyped f.Name (Some typeDefs) arity known f.Body))
 
+/// What holds only once every binder has a name of its own (Phase 4c): a name left at two types is one local that cannot hold both,
+/// a missing null check or a cast that fails at run time.
+let private conflictingNames (funcs: WFuncDecl list) : ValidationError list =
+    funcs |> List.collect (fun f ->
+        WasmGc.Runtime.Locals.conflictingLocals f
+        |> List.map (fun (n, types) ->
+            { FuncName = f.Name; NodeDesc = "Let"; Message = sprintf "local '%s' is bound with conflicting types %A" n types }))
+
+/// strict=true → raise after printing; false → warn-only (for CI gates).
+let private report (strict: bool) (errors: ValidationError list) : ValidationError list =
     if not errors.IsEmpty then
         let severity = if strict then "✗ ERROR" else "⚠ WARNING"
         eprintfn "\n[Validator] %s — %d issue(s):" severity errors.Length
@@ -197,4 +201,8 @@ let validate
             failwithf "[Validator] %d error(s) — aborting" errors.Length
     errors
 
+/// Validate all functions in the module.
+let validate strict typeDefs funcs = structural typeDefs funcs |> report strict
 
+/// `validate` for a module whose names are unique.
+let validateUniqueNames strict typeDefs funcs = structural typeDefs funcs @ conflictingNames funcs |> report strict
